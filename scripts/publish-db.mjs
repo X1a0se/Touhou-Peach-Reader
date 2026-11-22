@@ -640,6 +640,23 @@ function isProgramAsset(name) {
   return name.startsWith(APP + '-') && !DB_ASSET_RE.test(name);
 }
 
+/** 从程序资产名里取出版本号：TouhouPeachReader-0.1.18-portable.exe → 0.1.18 */
+function programVersionOf(name) {
+  const matched = /^TouhouPeachReader-(\d+\.\d+\.\d+)-(?:portable|x64-setup)\.exe$/i.exec(name);
+  return matched ? matched[1] : null;
+}
+
+/** 版本号比较（只比数字段，够用）。 */
+function compareVersion(left, right) {
+  const a = left.split('.').map(Number);
+  const b = right.split('.').map(Number);
+  for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
+    const diff = (a[i] ?? 0) - (b[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
 function dbVersionOf(release) {
   if (release === null) return null;
   if (typeof release.tag_name === 'string' && release.tag_name.trim().length > 0) {
@@ -796,9 +813,23 @@ async function main() {
     needUpload = true;
     source = findSourceRelease(releases, opts.fromTag);
     if (source !== null) {
-      program = source.assets
-        .filter((asset) => isProgramAsset(asset.name))
-        .sort((a, b) => a.name.localeCompare(b.name));
+      // 只继承"当前程序版本"的那两个资产（portable + setup）。
+      // 以前这里是全量继承：源 Release 挂几个旧 exe，新的就再带几个，一代代堆下去。
+      const available = source.assets.filter((asset) => isProgramAsset(asset.name));
+      const currentVersion = available.filter((asset) => programVersionOf(asset.name) === appVersion);
+      const newestVersion = available
+        .map((asset) => programVersionOf(asset.name))
+        .filter((version) => version !== null)
+        .sort(compareVersion)
+        .pop();
+      const inherited =
+        currentVersion.length > 0
+          ? currentVersion
+          : available.filter((asset) => newestVersion !== undefined && programVersionOf(asset.name) === newestVersion);
+      if (inherited.length === 0) {
+        console.log('  ⚠ 源 Release 里没有可继承的程序资产（' + source.tag_name + '），本次只发数据库');
+      }
+      program = inherited.sort((a, b) => a.name.localeCompare(b.name));
     }
     const summary = buildSummary(newManifest, dbName, tag, appVersion);
     if (opts.notes !== null) body = readNotes(opts.notes);
