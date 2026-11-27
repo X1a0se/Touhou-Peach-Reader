@@ -7,7 +7,7 @@ import { useServices } from '../context.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
 import { canonicalPath } from '../motion/interaction.js';
 import { useLocalFlash } from '../motion/useLocalEnter.js';
-import { prefersReducedMotion } from '../motion/viewTransition.js';
+import { useReducedMotion } from '../motion/useReducedMotion.js';
 import { readTagIntent, resolveTagAck, type TagAck } from '../search/tagIntent.js';
 import { useSettingsContext } from '../settings/SettingsProvider.js';
 import { SearchResults } from '../search/SearchResults.js';
@@ -60,7 +60,7 @@ export function SearchPage() {
     nav.current = { key: location.key, path, previousPath: nav.current?.path ?? null };
   }
   const { settings } = useSettingsContext();
-  const reduced = prefersReducedMotion(settings.reduceMotion);
+  const reduced = useReducedMotion(settings.reduceMotion);
   const intent = useMemo(() => readTagIntent(location.state), [location.state]);
   const [consumedKey, setConsumedKey] = useState<string | null>(null);
   const [ack, setAck] = useState<TagAck | null>(null);

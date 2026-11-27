@@ -1,7 +1,8 @@
 /* ------------------------------------------------------------------ *
- * 动效 token 与通用动效类（前端重构 Task 3/8）。
+ * 动效 token 与通用动效类（前端重构 Task 3/8，Task 6 收敛）。
  * 规矩：只动 transform / opacity，不动物理尺寸与颜色；时长与曲线来自主题 token。
  * 所有位移类动效在 [data-motion='reduced'] 与系统 prefers-reduced-motion 下关闭。
+ * 首屏入场只覆盖列表前 6 项，后续项立即可见，避免为长列表排队排动画。
  * ------------------------------------------------------------------ */
 
 @keyframes tpr-fade-in {
@@ -66,31 +67,36 @@
   }
 }
 
-@keyframes tpr-shimmer {
-  from {
-    background-position: -160% 0;
-  }
-  to {
-    background-position: 260% 0;
-  }
+/* 列表入场：只有前 6 个孩子参与，每项 120ms、间隔 12ms；
+ * 第 7 项及以后不加动画，滚动到时就已可见。 */
+.tpr-stagger > :nth-child(-n + 6) {
+  animation: tpr-rise-in 120ms var(--ease-out) both;
 }
 
-/* 列表入场：给子元素写 style={{ '--i': index }} 即可逐个错开 */
-.tpr-stagger > * {
-  animation: tpr-rise-in var(--dur-base) var(--ease-out) both;
-  animation-delay: calc(var(--i, 0) * 16ms);
+.tpr-stagger > :nth-child(2) {
+  animation-delay: 12ms;
 }
 
-/* 单条入场：父级不是 .tpr-stagger 时用，样式同列表项 */
-.tpr-enter-rise {
-  animation: tpr-rise-in var(--dur-base) var(--ease-out) both;
-  animation-delay: calc(var(--i, 0) * 16ms);
+.tpr-stagger > :nth-child(3) {
+  animation-delay: 24ms;
+}
+
+.tpr-stagger > :nth-child(4) {
+  animation-delay: 36ms;
+}
+
+.tpr-stagger > :nth-child(5) {
+  animation-delay: 48ms;
+}
+
+.tpr-stagger > :nth-child(6) {
+  animation-delay: 60ms;
 }
 
 /* 收藏星标：切换为已收藏时弹一下 */
 .tpr-star {
   display: inline-block;
-  animation: tpr-star-bounce var(--dur-slow) var(--ease-out) both;
+  animation: tpr-star-bounce 160ms var(--ease-out) both;
 }
 
 /* 顶部横幅入场：从上方轻落 */
@@ -106,7 +112,7 @@
 }
 
 .tpr-slide-down {
-  animation: tpr-drop-in var(--dur-base) var(--ease-out) both;
+  animation: tpr-drop-in 120ms var(--ease-out) both;
 }
 
 /* 可按下元素：按钮、卡片、导航项 */
@@ -118,46 +124,9 @@
   transform: scale(0.97);
 }
 
-/* 骨架屏微光：只跑背景位置，不触发重排 */
+/* 骨架屏占位：静态底色，不做无限微光动画（避免持续重绘） */
 .tpr-shimmer {
-  background-image: linear-gradient(
-    90deg,
-    var(--muted) 0%,
-    var(--surface-strong) 45%,
-    var(--muted) 90%
-  );
-  background-size: 220% 100%;
-  animation: tpr-shimmer calc(var(--dur-slow) * 3) linear infinite;
-}
-
-/* ---- 页面切换（Task 8 的 viewTransition 使用） ----
- * 只给 <main> 命名 page 做过渡；root 默认不动画，侧边栏与壁纸不跟着闪。
- */
-::view-transition-old(root),
-::view-transition-new(root) {
-  animation: none;
-}
-
-::view-transition-old(page) {
-  animation: tpr-fade-out var(--dur-fast) var(--ease-in) both;
-}
-
-::view-transition-new(page) {
-  animation: tpr-rise-in var(--dur-base) var(--ease-out) both;
-}
-
-/* 侧边栏选中块：同名元素在两帧之间由浏览器补间位置，表现为滑动 */
-.tpr-nav-indicator {
-  view-transition-name: nav-indicator;
-}
-
-/* 设置里换风格/配色/明暗：整屏慢速交叉淡入，只在过渡期间生效 */
-html[data-vt='appearance']::view-transition-old(root) {
-  animation: tpr-fade-out var(--dur-slow) var(--ease-in) both;
-}
-
-html[data-vt='appearance']::view-transition-new(root) {
-  animation: tpr-fade-in var(--dur-slow) var(--ease-out) both;
+  background-color: var(--muted);
 }
 
 /* 设置里的「减少动效」：位移归零，淡入淡出保留最短时长 */
@@ -167,8 +136,7 @@ html[data-vt='appearance']::view-transition-new(root) {
   --dur-fast: 120ms;
 }
 
-[data-motion='reduced'] .tpr-stagger > *,
-[data-motion='reduced'] .tpr-enter-rise,
+[data-motion='reduced'] .tpr-stagger > :nth-child(-n + 6),
 [data-motion='reduced'] .tpr-slide-down,
 [data-motion='reduced'] .tpr-star {
   animation: none;
@@ -181,12 +149,6 @@ html[data-vt='appearance']::view-transition-new(root) {
   transform: none;
 }
 
-[data-motion='reduced'] .tpr-shimmer {
-  animation: none;
-  background-image: none;
-  background-color: var(--muted);
-}
-
 @media (prefers-reduced-motion: reduce) {
   [data-style] {
     --dur-slow: 0ms;
@@ -194,8 +156,7 @@ html[data-vt='appearance']::view-transition-new(root) {
     --dur-fast: 120ms;
   }
 
-  .tpr-stagger > *,
-  .tpr-enter-rise,
+  .tpr-stagger > :nth-child(-n + 6),
   .tpr-slide-down,
   .tpr-star {
     animation: none;
@@ -207,26 +168,8 @@ html[data-vt='appearance']::view-transition-new(root) {
     transition: none;
     transform: none;
   }
-
-  .tpr-shimmer {
-    animation: none;
-    background-image: none;
-    background-color: var(--muted);
-  }
-
-  ::view-transition-old(page) {
-    animation: tpr-fade-out 100ms linear both;
-  }
-
-  ::view-transition-new(page) {
-    animation: tpr-fade-in 120ms linear both;
-  }
-
-  html[data-vt='appearance']::view-transition-old(root),
-  html[data-vt='appearance']::view-transition-new(root) {
-    animation: none;
-  }
 }
+
 /* 浮层进出场（引导、确认弹窗）：遮罩淡入淡出，卡片缩放 */
 .tpr-tour-mask[data-state='entering'] {
   animation: tpr-fade-in var(--dur-base) var(--ease-out) both;
@@ -246,17 +189,19 @@ html[data-vt='appearance']::view-transition-new(root) {
   animation: tpr-pop-out var(--dur-fast) var(--ease-in) both;
 }
 
-[data-motion='reduced'] .tpr-tour-mask,
-[data-motion='reduced'] .tpr-tour-card,
-[data-motion='reduced'] .tpr-dialog-panel {
-  animation: none;
-}
 .tpr-dialog-mask[data-state='entering'] {
   animation: tpr-fade-in var(--dur-base) var(--ease-out) both;
 }
 
 .tpr-dialog-mask[data-state='exiting'] {
   animation: tpr-fade-out var(--dur-fast) var(--ease-in) both;
+}
+
+[data-motion='reduced'] .tpr-tour-mask,
+[data-motion='reduced'] .tpr-tour-card,
+[data-motion='reduced'] .tpr-dialog-mask,
+[data-motion='reduced'] .tpr-dialog-panel {
+  animation: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

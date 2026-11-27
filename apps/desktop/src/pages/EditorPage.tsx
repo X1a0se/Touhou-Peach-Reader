@@ -66,7 +66,7 @@ import { useDraftAutosave, useDraftBox, useDraftStore } from '../editor/useDraft
 import { useLibraryContext } from '../library/LibraryProvider.js';
 import { editorEnter, type EditorEnter, type EditorEnterKind } from '../motion/editorMotion.js';
 import { useEditorEnter } from '../motion/useEditorEnter.js';
-import { prefersReducedMotion } from '../motion/viewTransition.js';
+import { useReducedMotion } from '../motion/useReducedMotion.js';
 import { useSettingsContext } from '../settings/SettingsProvider.js';
 import { useSearchParams } from 'react-router';
 
@@ -345,7 +345,7 @@ function EditorPageBody() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [activeHit, setActiveHit] = useState(0);
   const [focus, setFocus] = useState<{ kind: EditorKind; id: string; token: number } | null>(null);
-  const reduced = prefersReducedMotion(useSettingsContext().settings.reduceMotion);
+  const reduced = useReducedMotion(useSettingsContext().settings.reduceMotion);
   // 页签工具切换：激活标记闪一次，面板内容不参与入场。
   const receiptSeq = useRef(0);
   const [receiptEvent, setReceiptEvent] = useState<EditorEnter | null>(null);
@@ -1102,7 +1102,7 @@ function ArticleForm({
 }) {
   const services = useServices();
   const { refresh } = useLibraryContext();
-  const reduced = prefersReducedMotion(useSettingsContext().settings.reduceMotion);
+  const reduced = useReducedMotion(useSettingsContext().settings.reduceMotion);
   // 表单挂载即代表打开/新建成功：只在标题一行闪一次，正文与其余字段保持静态。
   const titleEnterRef = useEditorEnter<HTMLLabelElement>(
     editorEnter('article', initial?.id ?? 'new', 0),
@@ -1769,7 +1769,7 @@ function SeriesForm({
 }) {
   const services = useServices();
   const { refresh } = useLibraryContext();
-  const reduced = prefersReducedMotion(useSettingsContext().settings.reduceMotion);
+  const reduced = useReducedMotion(useSettingsContext().settings.reduceMotion);
   const titleEnterRef = useEditorEnter<HTMLLabelElement>(
     editorEnter('series', initial?.id ?? 'new', 0),
     reduced,
@@ -2147,7 +2147,7 @@ function AuthorsPanel({
   } | null>(null);
   const [openToken, setOpenToken] = useState(0);
   const [draftNotice, setDraftNotice] = useState<string | null>(null);
-  const reduced = prefersReducedMotion(useSettingsContext().settings.reduceMotion);
+  const reduced = useReducedMotion(useSettingsContext().settings.reduceMotion);
   // 打开作者表单时闪一次标题；同一作者重复点（提前 return）不会改变 token。
   const titleEnterRef = useEditorEnter<HTMLLabelElement>(
     editing ? editorEnter('author', editing.id ?? 'new', openToken) : null,
@@ -2416,7 +2416,7 @@ function TagsPanel({
   const [filter, setFilter] = useState<'all' | TagCategory>('all');
   const [openToken, setOpenToken] = useState(0);
   const [merging, setMerging] = useState(false);
-  const reduced = prefersReducedMotion(useSettingsContext().settings.reduceMotion);
+  const reduced = useReducedMotion(useSettingsContext().settings.reduceMotion);
   const titleEnterRef = useEditorEnter<HTMLLabelElement>(
     editing ? editorEnter('tag', editing.id ?? 'new', openToken) : null,
     reduced,
@@ -2863,6 +2863,7 @@ function ImagesPanel({
   const [busy, setBusy] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, { kind: ImageKind; caption: string }>>({});
   const loaded = services.library.current();
+  const reduced = useReducedMotion(useSettingsContext().settings.reduceMotion);
   const toUrl = (image: { id: string; file: string }) =>
     loaded ? imageSource(services.platform, loaded.dir, image) : '';
   // 最近用过（上传 / 改过元数据）的图片排最前，其余仍按修改时间倒序
@@ -2876,7 +2877,7 @@ function ImagesPanel({
   useFocusJump(focus, (id) => {
     document
       .querySelector(`[data-image-id="${id}"]`)
-      ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      ?.scrollIntoView({ block: 'center', behavior: reduced ? 'auto' : 'smooth' });
   });
 
   return (
@@ -3339,6 +3340,7 @@ function CreditsPanel({
 }) {
   const services = useServices();
   const databaseId = services.library.current()?.databaseId ?? '';
+  const reduced = useReducedMotion(useSettingsContext().settings.reduceMotion);
   const store = useDraftStore(databaseId);
   const box = useDraftBox<CreditsDraftPayload>(store, 'credits');
   // 行需要稳定的 React key：数组中用下标做 key，删除/上移时输入框状态会串行
@@ -3350,7 +3352,7 @@ function CreditsPanel({
     const index = id.slice('credits:'.length);
     document
       .querySelector(`[data-credits-index="${index}"]`)
-      ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      ?.scrollIntoView({ block: 'center', behavior: reduced ? 'auto' : 'smooth' });
   });
 
   const move = (index: number, delta: number) => {

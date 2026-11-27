@@ -9,7 +9,7 @@ import { WallpaperLayer } from '../components/WallpaperLayer.js';
 import { useServices } from '../context.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
 import { useDelayedFlag } from '../motion/useDelayedFlag.js';
-import { prefersReducedMotion } from '../motion/viewTransition.js';
+import { useReducedMotion } from '../motion/useReducedMotion.js';
 import { OnboardingProvider } from '../onboarding/OnboardingProvider.js';
 import { useSettingsContext } from '../settings/SettingsProvider.js';
 import { Sidebar } from '../shell/Sidebar.js';
@@ -48,7 +48,7 @@ export function Layout() {
   const slot = location.pathname.startsWith('/article/') ? 'article' : 'home';
   const collapsed = useCollapsedSidebar();
   const title = findNavItem(location.pathname)?.label ?? services.app.getName();
-  const reducedMotion = prefersReducedMotion(settings.reduceMotion);
+  const reducedMotion = useReducedMotion(settings.reduceMotion);
 
   return (
     <OnboardingProvider>
@@ -57,7 +57,7 @@ export function Layout() {
 
         <div className="relative z-10 flex min-h-screen">
           <aside className="sticky top-0 z-30 h-screen shrink-0">
-            <Sidebar collapsed={collapsed} reducedMotion={reducedMotion} />
+            <Sidebar collapsed={collapsed} />
           </aside>
 
           <div className="flex min-w-0 flex-1 flex-col">
@@ -79,11 +79,7 @@ export function Layout() {
               </div>
             </header>
 
-            {/* view-transition-name 让换页只过渡主内容区，侧边栏与壁纸保持不动 */}
-            <main
-              className="relative z-10 mx-auto flex w-full max-w-6xl flex-1 flex-col gap-8 px-6 py-8"
-              style={{ viewTransitionName: 'page' }}
-            >
+            <main className="relative z-10 mx-auto flex w-full max-w-6xl flex-1 flex-col gap-8 px-6 py-8">
               <DatabaseUpdateBanner />
               <Suspense fallback={<RouteFallback />}>
                 <Outlet />

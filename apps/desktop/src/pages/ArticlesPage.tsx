@@ -14,7 +14,6 @@ import { WordCount } from '../components/WordCount.js';
 import { useServices } from '../context.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
 import { imageSource } from '../lib/images.js';
-import { staggerStyle } from '../motion/stagger.js';
 
 type TypeFilter = 'all' | 'short' | 'series-entry';
 
@@ -39,13 +38,11 @@ function ArticleCard({
   position,
   snapshot,
   toUrl,
-  index = 0,
 }: {
   article: ArticleMeta;
   position: number | null;
   snapshot: DBSnapshot | null;
   toUrl: (image: ImageAsset) => string;
-  index?: number;
 }) {
   const series = article.seriesId ? snapshot?.maps.series.get(article.seriesId) : undefined;
   const cover = article.coverImageId ? snapshot?.maps.images.get(article.coverImageId) : undefined;
@@ -53,7 +50,6 @@ function ArticleCard({
 
   return (
     <li
-      style={staggerStyle(index)}
       className="group flex flex-col overflow-hidden rounded-xl border border-border bg-surface/70 shadow-sm backdrop-blur-sm transition-shadow hover:shadow-md"
     >
       <Link
@@ -171,14 +167,13 @@ function ArticleSeriesGroup({
         hidden={!expanded}
         className="tpr-stagger grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
       >
-        {row.items.map((item, index) => (
+        {row.items.map((item) => (
           <ArticleCard
             key={item.article.id}
             article={item.article}
             position={item.position}
             snapshot={snapshot}
             toUrl={toUrl}
-            index={index}
           />
         ))}
       </ul>
@@ -286,7 +281,7 @@ export function ArticlesPage() {
         className="tpr-stagger grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
       >
         {snapshot
-          ? rows.map((row, index) =>
+          ? rows.map((row) =>
               row.kind === 'article' ? (
                 <ArticleCard
                   key={row.item.article.id}
@@ -294,14 +289,9 @@ export function ArticlesPage() {
                   position={row.item.position}
                   snapshot={snapshot}
                   toUrl={toUrl}
-                  index={index}
                 />
               ) : (
-                <li
-                  key={`series:${row.series.id}`}
-                  style={staggerStyle(index)}
-                  className="col-span-full"
-                >
+                <li key={`series:${row.series.id}`} className="col-span-full">
                   <ArticleSeriesGroup
                     row={row}
                     snapshot={snapshot}

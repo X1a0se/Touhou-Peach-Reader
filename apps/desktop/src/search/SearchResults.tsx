@@ -5,7 +5,6 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { TagLinks } from '../components/TagLinks.js';
 import { WordCount } from '../components/WordCount.js';
-import { staggerStyle } from '../motion/stagger.js';
 
 const KIND_STYLE: Record<string, string> = {
   article: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
@@ -26,14 +25,11 @@ function ResultRow({
   snapshot,
   index,
   nested = false,
-  motionIndex,
 }: {
   item: SearchItem;
   snapshot: DBSnapshot | null;
   index?: number | undefined;
   nested?: boolean;
-  /** 列表逐条入场的序号，由外层容器传入 */
-  motionIndex?: number;
 }) {
   const to =
     item.kind === 'article'
@@ -58,7 +54,6 @@ function ResultRow({
 
   return (
     <li
-      style={nested || motionIndex === undefined ? undefined : staggerStyle(motionIndex)}
       className={cn(
         'flex flex-col gap-1.5 px-4 py-3 transition-colors hover:bg-surface-strong/60',
         nested ? 'bg-surface/30 pl-8' : null,
@@ -131,7 +126,6 @@ function SeriesGroup({
   snapshot,
   expanded,
   onToggle,
-  motionIndex,
 }: {
   series: NonNullable<SearchItem['series']>;
   items: readonly SearchItem[];
@@ -139,7 +133,6 @@ function SeriesGroup({
   snapshot: DBSnapshot | null;
   expanded: boolean;
   onToggle(): void;
-  motionIndex?: number;
 }) {
   const panelId = `search-series-${series.id}`;
   const entity = snapshot?.maps.series.get(series.id);
@@ -150,10 +143,7 @@ function SeriesGroup({
   const r18 = snapshot && entity ? hasR18PlotTag(snapshot, entity.plotTagIds) : false;
 
   return (
-    <li
-      style={motionIndex === undefined ? undefined : staggerStyle(motionIndex)}
-      className="flex flex-col"
-    >
+    <li className="flex flex-col">
       <div className="flex flex-col gap-1.5 px-4 py-3 transition-colors hover:bg-surface-strong/60">
         <div className="flex flex-wrap items-center gap-2">
           <span className="rounded-full bg-violet-500/10 px-2 py-0.5 text-[0.65rem] font-medium text-violet-700 dark:text-violet-300">
@@ -239,14 +229,13 @@ function SearchResultList({
   };
 
   return (
-    <ul className="tpr-stagger flex flex-col divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface/70 shadow-sm backdrop-blur-sm">
-      {rows.map((row, index) =>
+    <ul className="flex flex-col divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface/70 shadow-sm backdrop-blur-sm">
+      {rows.map((row) =>
         row.kind === 'item' ? (
           <ResultRow
             key={`${row.item.kind}:${row.item.id}`}
             item={row.item}
             snapshot={snapshot}
-            motionIndex={index}
           />
         ) : (
           <SeriesGroup
@@ -257,7 +246,6 @@ function SearchResultList({
             snapshot={snapshot}
             expanded={expanded.has(row.series.id)}
             onToggle={() => toggle(row.series.id)}
-            motionIndex={index}
           />
         ),
       )}

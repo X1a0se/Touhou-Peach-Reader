@@ -10,7 +10,6 @@ import {
 } from 'react';
 import { useServices } from '../context.js';
 import { READING_FONT_STACKS, fontStack, syncFontFaces } from '../fonts/fonts.js';
-import { prefersReducedMotion, runViewTransition } from '../motion/viewTransition.js';
 import { applyAppearance, applyReadingTypography, resolveDark } from './appearance.js';
 
 export { READING_FONT_STACKS };
@@ -66,33 +65,16 @@ export function SettingsProvider({
     };
   }, [services, initialSettings]);
 
-  // 外观变化：首次挂载直接套用；之后换风格 / 配色 / 明暗时用 View Transition 交叉淡入。
-  const styleKey = `${settings.uiStyle}|${settings.palette}|${settings.theme}`;
-  const previousStyleKey = useRef<string | null>(null);
-
+  // 外观变化：直接套用 token，不做整屏交叉淡入；局部确认反馈交给选择器自己。
   useEffect(() => {
     const media = window.matchMedia('(prefers-color-scheme: dark)');
     const apply = (): void => applyAppearance(settings);
-    const previous = previousStyleKey.current;
-    previousStyleKey.current = styleKey;
-    const reduced = prefersReducedMotion(settings.reduceMotion);
-    const first = previous === null;
-
-    if (first || previous === styleKey || reduced) {
-      apply();
-    } else {
-      const root = document.documentElement;
-      root.dataset.vt = 'appearance';
-      runViewTransition(apply, { reduced });
-      window.setTimeout(() => {
-        delete root.dataset.vt;
-      }, 600);
-    }
+    apply();
 
     if (settings.theme !== 'system') return;
     media.addEventListener('change', apply);
     return () => media.removeEventListener('change', apply);
-  }, [settings, styleKey]);
+  }, [settings]);
 
   useEffect(() => {
     let cancelled = false;

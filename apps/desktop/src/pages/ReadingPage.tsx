@@ -1,7 +1,6 @@
 import { Button, EmptyState, PageHeader, Panel, R18Badge } from '@tpr/ui';
 import { Link } from 'react-router';
 import { TagLinks } from '../components/TagLinks.js';
-import { staggerStyle } from '../motion/stagger.js';
 import { useReading } from '../reading/ReadingProvider.js';
 
 function formatTime(iso: string): string {
@@ -65,10 +64,9 @@ export function ReadingPage() {
         />
       ) : (
         <Panel className="tpr-stagger divide-y divide-border p-0">
-          {history.map((entry, index) => (
+          {history.map((entry) => (
             <div
               key={entry.articleId}
-              style={staggerStyle(index)}
               className="flex items-start gap-3 p-4"
             >
               <div className="flex min-w-0 flex-1 flex-col gap-1.5">

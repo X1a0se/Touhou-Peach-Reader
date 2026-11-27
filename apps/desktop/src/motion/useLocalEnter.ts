@@ -8,7 +8,7 @@ import {
   type LocalEnter,
   resolveEntryMotion,
 } from './interaction.js';
-import { prefersReducedMotion } from './viewTransition.js';
+import { useReducedMotion } from './useReducedMotion.js';
 
 /** 局部入场时长：短到不拖慢阅读，又足以看清方向。 */
 export const LOCAL_ENTER_MS = 150;
@@ -32,6 +32,7 @@ export function useEntryMotion(
   const location = useLocation();
   const navigationType = useNavigationType();
   const { settings } = useSettingsContext();
+  const reduced = useReducedMotion(settings.reduceMotion);
   const seen = useRef<{ key: string; path: string } | null>(null);
   const resolved = useRef<LocalEnter | null>(null);
   const path = canonicalPath(location.pathname, location.search);
@@ -45,7 +46,7 @@ export function useEntryMotion(
       path,
       previousPath: seen.current?.path ?? null,
       state: location.state,
-      reduced: prefersReducedMotion(settings.reduceMotion),
+      reduced,
       available,
     });
     seen.current = { key: location.key, path };

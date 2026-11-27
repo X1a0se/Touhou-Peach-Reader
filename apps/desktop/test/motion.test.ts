@@ -1,37 +1,65 @@
-import { describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
 import { presenceReducer } from '../src/motion/presence.js';
-import { STAGGER_LIMIT, staggerStyle } from '../src/motion/stagger.js';
-import { runViewTransition } from '../src/motion/viewTransition.js';
+import { resolveReducedMotion } from '../src/motion/useReducedMotion.js';
 
-describe('runViewTransition', () => {
-  it('环境不支持时直接执行更新', () => {
-    const update = vi.fn();
-    runViewTransition(update, { doc: {} as never });
-    expect(update).toHaveBeenCalledOnce();
-  });
+const css = readFileSync(
+  fileURLToPath(new URL('../../../packages/ui/src/motion.css', import.meta.url)),
+  'utf8',
+);
 
-  it('减少动效时不调用 startViewTransition', () => {
-    const start = vi.fn();
-    const update = vi.fn();
-    runViewTransition(update, { reduced: true, doc: { startViewTransition: start } as never });
-    expect(start).not.toHaveBeenCalled();
-    expect(update).toHaveBeenCalledOnce();
-  });
-
-  it('支持时交给 startViewTransition，并在回调里执行更新', () => {
-    const update = vi.fn();
-    const start = vi.fn((cb: () => void) => cb());
-    runViewTransition(update, { doc: { startViewTransition: start } as never });
-    expect(start).toHaveBeenCalledOnce();
-    expect(update).toHaveBeenCalledOnce();
+describe('减少动效判定', () => {
+  it('应用开关或系统偏好任一开启即减少', () => {
+    expect(resolveReducedMotion(false, false)).toBe(false);
+    expect(resolveReducedMotion(true, false)).toBe(true);
+    expect(resolveReducedMotion(false, true)).toBe(true);
+    expect(resolveReducedMotion(true, true)).toBe(true);
   });
 });
 
-describe('列表依次淡入', () => {
-  it('前 12 项按序号延迟，之后不动画', () => {
-    expect(staggerStyle(0)).toEqual({ '--i': 0 });
-    expect(staggerStyle(STAGGER_LIMIT - 1)).toEqual({ '--i': 11 });
-    expect(staggerStyle(STAGGER_LIMIT)).toEqual({ animation: 'none' });
+describe('动效样式契约', () => {
+  it('列表只给前 6 项入场，间隔 12ms、单项 120ms', () => {
+    expect(css).toContain('.tpr-stagger > :nth-child(-n + 6)');
+    expect(css).toContain('animation: tpr-rise-in 120ms');
+    for (const delay of ['12ms', '24ms', '36ms', '48ms', '60ms']) {
+      expect(css).toContain('animation-delay: ' + delay);
+    }
+    expect(css).not.toContain(':nth-child(7)');
+    expect(css).not.toContain('.tpr-enter-rise');
+  });
+
+  it('不再有整屏快照过渡与侧栏配对名', () => {
+    expect(css).not.toContain('view-transition-name');
+    expect(css).not.toContain('data-vt');
+    expect(css).not.toContain('::view-transition-new(page)');
+  });
+
+  it('骨架屏是静态底色，没有无限动画', () => {
+    const start = css.indexOf('.tpr-shimmer {');
+    const end = css.indexOf('}', start);
+    const block = css.slice(start, end);
+    expect(start).toBeGreaterThan(-1);
+    expect(block).toContain('background-color');
+    expect(block).not.toContain('animation');
+    expect(css).not.toContain('@keyframes tpr-shimmer');
+  });
+
+  it('两套减少动效覆盖都关掉位移类动效，且补齐弹窗遮罩', () => {
+    const reducedBlocks = css.split('[data-motion=\'reduced\']').length - 1;
+    expect(reducedBlocks).toBeGreaterThan(1);
+    const mediaStart = css.indexOf('@media (prefers-reduced-motion: reduce)');
+    expect(mediaStart).toBeGreaterThan(-1);
+    const mediaTail = css.slice(mediaStart);
+    expect(mediaTail).toContain('.tpr-dialog-mask');
+    expect(mediaTail).toContain('.tpr-stagger > :nth-child(-n + 6)');
+    expect(css).toContain('[data-motion=\'reduced\'] .tpr-dialog-mask');
+  });
+
+  it('所有时长都在局部反馈的 160ms 预算内', () => {
+    const durations = [...css.matchAll(/(\d+)ms/g)].map((m) => Number(m[1]));
+    expect(durations.length).toBeGreaterThan(0);
+    for (const value of durations) expect(value).toBeLessThanOrEqual(160);
   });
 });
 

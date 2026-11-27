@@ -25,9 +25,19 @@ describe('侧边栏', () => {
     expect(html).toContain('data-tour="nav-merge"');
   });
 
-  it('收起时文字标签保留给读屏，不做删除', () => {
-    const html = render(true);
-    expect(html).toContain('sr-only');
-    expect(html).toContain('文章库');
+  it('收起时只淡出文字，可访问名称由 aria-label 保留', () => {
+    const expanded = render(false);
+    const collapsed = render(true);
+    expect(expanded).not.toContain('opacity-0');
+    expect(collapsed).toContain('opacity-0');
+    expect(collapsed).toContain('aria-label="文章库"');
+    expect(collapsed).toContain('aria-hidden="true"');
+    // 文字节点仍然存在，读屏与折叠动画都依赖它
+    expect(collapsed).toContain('文章库');
+  });
+
+  it('折叠宽度只切两个端点，不做逐帧过渡', () => {
+    expect(render(false)).toContain('w-60');
+    expect(render(true)).toContain('w-14');
   });
 });

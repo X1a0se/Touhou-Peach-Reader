@@ -17,6 +17,7 @@ import type {
 import { Button, PageHeader, Panel, SectionHeading } from '@tpr/ui';
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
 import { useBlocklist } from '../blocklist/BlocklistProvider.js';
+import { prefersReducedMotion } from '../motion/viewTransition.js';
 import { StylePicker } from '../components/StylePicker.js';
 import { useOnboarding } from '../onboarding/OnboardingProvider.js';
 import { useServices } from '../context.js';
@@ -236,7 +237,7 @@ export function SettingsPage() {
 
   const scrollToSection = (id: string): void => {
     document.getElementById(`settings-${id}`)?.scrollIntoView({
-      behavior: settings.reduceMotion ? 'auto' : 'smooth',
+      behavior: prefersReducedMotion(settings.reduceMotion) ? 'auto' : 'smooth',
       block: 'start',
     });
   };

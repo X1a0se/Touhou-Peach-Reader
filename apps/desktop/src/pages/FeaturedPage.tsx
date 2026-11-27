@@ -6,7 +6,6 @@ import { WordCount } from '../components/WordCount.js';
 import { useServices } from '../context.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
 import { imageSource } from '../lib/images.js';
-import { staggerStyle } from '../motion/stagger.js';
 
 const TITLE: Record<FeaturedPageKind, string> = {
   short: '精选短文',
@@ -46,12 +45,9 @@ export function FeaturedPage({ page }: { page: FeaturedPageKind }) {
         />
       )}
 
-      {valid.map((card, index) => (
-        <Panel
-          key={card.key}
-          style={staggerStyle(index)}
-          className="tpr-enter-rise overflow-hidden p-0"
-        >
+      <div className="tpr-stagger flex flex-col gap-6">
+        {valid.map((card) => (
+          <Panel key={card.key} className="overflow-hidden p-0">
           <div className="flex flex-col gap-4 p-4 sm:flex-row">
             <Link to={card.to ?? '#'} className="shrink-0" aria-label={`打开《${card.title}》`}>
               {card.cover ? (
@@ -114,7 +110,8 @@ export function FeaturedPage({ page }: { page: FeaturedPageKind }) {
             )}
           </div>
         </Panel>
-      ))}
+        ))}
+      </div>
 
       {broken.length > 0 && (
         <section className="flex flex-col gap-3">
