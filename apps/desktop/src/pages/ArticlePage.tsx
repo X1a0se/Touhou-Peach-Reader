@@ -70,18 +70,19 @@ function SeriesPager({
       aria-label={where === 'top' ? '系列文章导航（文首）' : '系列文章导航（文尾）'}
       className="flex flex-col gap-2 rounded-xl border border-border bg-surface/60 p-2 text-sm shadow-sm backdrop-blur-sm"
     >
-      <div className="flex items-stretch gap-2">
+      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-stretch gap-2">
         {previous ? (
           <Link
             to={`/article/${previous.id}`}
             aria-label={`上一篇：${previous.title}`}
-            className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-lg px-3 py-2 transition-colors hover:bg-surface-strong"
+            title={previous.title}
+            className="flex min-w-0 flex-col gap-0.5 rounded-lg px-3 py-2 transition-colors hover:bg-surface-strong"
           >
             <span className="text-[0.68rem] text-muted-foreground">← 上一篇</span>
-            <span className="truncate font-medium">{previous.title}</span>
+            <span className="block w-full min-w-0 truncate font-medium">{previous.title}</span>
           </Link>
         ) : (
-          <span className="flex min-w-0 flex-1 items-center px-3 py-2 text-xs text-muted-foreground">
+          <span className="flex min-w-0 items-center px-3 py-2 text-xs text-muted-foreground">
             已是第一篇
           </span>
         )}
@@ -89,13 +90,14 @@ function SeriesPager({
           <Link
             to={`/article/${next.id}`}
             aria-label={`下一篇：${next.title}`}
-            className="flex min-w-0 flex-1 flex-col items-end gap-0.5 rounded-lg px-3 py-2 text-right transition-colors hover:bg-surface-strong"
+            title={next.title}
+            className="flex min-w-0 flex-col items-end gap-0.5 rounded-lg px-3 py-2 text-right transition-colors hover:bg-surface-strong"
           >
             <span className="text-[0.68rem] text-muted-foreground">下一篇 →</span>
-            <span className="truncate font-medium">{next.title}</span>
+            <span className="block w-full min-w-0 truncate font-medium">{next.title}</span>
           </Link>
         ) : (
-          <span className="flex min-w-0 flex-1 items-center justify-end px-3 py-2 text-xs text-muted-foreground">
+          <span className="flex min-w-0 items-center justify-end px-3 py-2 text-xs text-muted-foreground">
             已是最后一篇
           </span>
         )}
