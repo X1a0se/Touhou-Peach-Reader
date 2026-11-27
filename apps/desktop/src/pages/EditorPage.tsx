@@ -64,7 +64,7 @@ import {
 } from '../editor/search.js';
 import { useDraftAutosave, useDraftBox, useDraftStore } from '../editor/useDraft.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
-import { editorEnter } from '../motion/editorMotion.js';
+import { editorEnter, type EditorEnter, type EditorEnterKind } from '../motion/editorMotion.js';
 import { useEditorEnter } from '../motion/useEditorEnter.js';
 import { prefersReducedMotion } from '../motion/viewTransition.js';
 import { useSettingsContext } from '../settings/SettingsProvider.js';
@@ -347,6 +347,10 @@ function EditorPageBody() {
   const [focus, setFocus] = useState<{ kind: EditorKind; id: string; token: number } | null>(null);
   const reduced = prefersReducedMotion(useSettingsContext().settings.reduceMotion);
   // 页签工具切换：激活标记闪一次，面板内容不参与入场。
+  const receiptSeq = useRef(0);
+  const [receiptEvent, setReceiptEvent] = useState<EditorEnter | null>(null);
+  // 回执只在本次提交真正成功后闪一次；同样的文案连播两次也会各自闪。
+  const noticeRef = useEditorEnter<HTMLParagraphElement>(receiptEvent, reduced);
   const activeTabRef = useEditorEnter<HTMLButtonElement>(
     tabToken > 0 ? editorEnter('tool', tab, tabToken) : null,
     reduced,
@@ -431,6 +435,7 @@ function EditorPageBody() {
   const run = async (
     action: () => Promise<void>,
     done: string | (() => string),
+    receipt?: RunReceipt,
   ): Promise<boolean> => {
     setError(null);
     setNotice(null);
@@ -438,6 +443,11 @@ function EditorPageBody() {
       await action();
       await refresh();
       setNotice(typeof done === 'function' ? done() : done);
+      // 只有真正提交成功（refresh 之后）才发事件：快照刷新、切页回来、自动保存都不会走到这里。
+      if (receipt) {
+        receiptSeq.current += 1;
+        setReceiptEvent(editorEnter(receipt.kind, receipt.id, receiptSeq.current));
+      }
       return true;
     } catch (cause) {
       setError(errorText(cause));
@@ -469,7 +479,11 @@ function EditorPageBody() {
         </p>
       ) : null}
       {notice ? (
-        <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-700 dark:text-emerald-300">
+        <p
+          ref={noticeRef}
+          role="status"
+          className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-700 dark:text-emerald-300"
+        >
           {notice}
         </p>
       ) : null}
@@ -650,7 +664,16 @@ function EditorPageBody() {
   );
 }
 
-type Run = (action: () => Promise<void>, done: string | (() => string)) => Promise<boolean>;
+interface RunReceipt {
+  kind: EditorEnterKind;
+  id: string;
+}
+
+type Run = (
+  action: () => Promise<void>,
+  done: string | (() => string),
+  receipt?: RunReceipt,
+) => Promise<boolean>;
 
 /**
  * 搜索跳转：只在 focus.token 变化时执行一次。
@@ -973,7 +996,7 @@ function ArticlesPanel({
               await editor.saveArticle(draft);
               // 保存成功才算「用过」：作者/译者/系列/标签/图片提到各列表最前
               recent.touchUsage(articleUsage(draft));
-            }, '文章已保存');
+            }, '文章已保存', { kind: 'notice', id: editing?.id ?? 'new' });
             if (!ok) return;
             if (box.draftId) box.discard(box.draftId);
             closeForm();
@@ -989,7 +1012,7 @@ function ArticlesPanel({
                   const deletedId = editing.id;
                   const ok = await run(async () => {
                     await editor.deleteArticle(deletedId);
-                  }, '文章已删除');
+                  }, '文章已删除', { kind: 'notice', id: deletedId });
                   if (!ok) return;
                   box.discard(editDraftId('article', deletedId));
                   closeForm();
@@ -1667,7 +1690,7 @@ function SeriesPanel({
               seriesId = await editor.saveSeries(draft);
               // 保存成功才算「用过」：作者/译者/标签/图片提到各列表最前
               recent.touchUsage(seriesUsage(draft));
-            }, '系列已保存');
+            }, '系列已保存', { kind: 'notice', id: editing?.id ?? 'new' });
             if (!ok) return;
             if (box.draftId) box.discard(box.draftId);
             closeForm();
@@ -1682,6 +1705,7 @@ function SeriesPanel({
                 }
               },
               () => `系列已保存，同步了 ${synced} 处`,
+              { kind: 'notice', id: seriesId },
             );
           }}
           onDelete={
@@ -1692,7 +1716,7 @@ function SeriesPanel({
                   const ok = await run(async () => {
                     await editor.deleteSeries(deletedId);
                     recent.forget([deletedId]);
-                  }, '系列已删除');
+                  }, '系列已删除', { kind: 'notice', id: deletedId });
                   if (!ok) return;
                   box.discard(editDraftId('series', deletedId));
                   closeForm();
@@ -2276,7 +2300,7 @@ function AuthorsPanel({
                   notes: editing.notes,
                   sourceUrl: editing.sourceUrl,
                 });
-              }, '作者已保存');
+              }, '作者已保存', { kind: 'notice', id: editing.id ?? 'new' });
               if (!ok) return;
               if (box.draftId) box.discard(box.draftId);
               closeForm();
@@ -2338,7 +2362,7 @@ function AuthorsPanel({
                     const ok = await run(async () => {
                       await editor.deleteAuthor(deletedId);
                       recent.forget([deletedId]);
-                    }, '作者已删除');
+                    }, '作者已删除', { kind: 'notice', id: deletedId });
                     if (!ok) return;
                     box.discard(editDraftId('author', deletedId));
                     closeForm();
@@ -2573,7 +2597,7 @@ function TagsPanel({
                     .map((item) => item.trim())
                     .filter(Boolean),
                 });
-              }, '标签已保存');
+              }, '标签已保存', { kind: 'notice', id: editing.id ?? 'new' });
               if (!ok) return;
               if (box.draftId) box.discard(box.draftId);
               closeForm();
@@ -2634,7 +2658,7 @@ function TagsPanel({
                     const ok = await run(async () => {
                       await editor.deleteTag(deletedId);
                       recent.forget([deletedId]);
-                    }, '标签已删除');
+                    }, '标签已删除', { kind: 'notice', id: deletedId });
                     if (!ok) return;
                     box.discard(editDraftId('tag', deletedId));
                     closeForm();
@@ -2710,7 +2734,10 @@ function MergeTagsForm({
         );
         // 源标签已被删除：从所有「最近使用」桶里清掉，避免悬空 id 占着前排
         recent.forget(selected.map((tag) => tag.id));
-      }, `已合并 ${selected.length} 个标签到「${target.name}」`);
+      }, `已合并 ${selected.length} 个标签到「${target.name}」`, {
+        kind: 'notice',
+        id: target.id,
+      });
       if (ok) onDone();
     } finally {
       setBusy(false);
@@ -2877,6 +2904,7 @@ function ImagesPanel({
               setCaption('');
             },
             () => done,
+            { kind: 'notice', id: 'image-upload' },
           ).finally(() => setBusy(false));
         }}
       >
@@ -2976,7 +3004,7 @@ function ImagesPanel({
                           caption: draft.caption,
                         });
                         recent.touch('image', [image.id]);
-                      }, '图片已更新')
+                      }, '图片已更新', { kind: 'notice', id: image.id })
                     }
                   >
                     保存
@@ -2989,7 +3017,7 @@ function ImagesPanel({
                       void run(async () => {
                         await editor.deleteImage(image.id);
                         recent.forget([image.id]);
-                      }, '图片已删除');
+                      }, '图片已删除', { kind: 'notice', id: image.id });
                     }}
                   >
                     删除
@@ -3169,7 +3197,7 @@ function FeaturedPanel({
                 onClick={() =>
                   void run(async () => {
                     await editor.deleteFeatured(entry.targetType, entry.targetId);
-                  }, '推荐语已删除')
+                  }, '推荐语已删除', { kind: 'notice', id: entry.targetId })
                 }
               >
                 删除
@@ -3193,7 +3221,7 @@ function FeaturedPanel({
           const draftId = box.draftId;
           void run(async () => {
             await editor.saveFeatured(targetType, targetId, cleaned);
-          }, '推荐语已保存').then((ok) => {
+          }, '推荐语已保存', { kind: 'notice', id: targetId }).then((ok) => {
             if (ok && draftId) box.discard(draftId);
           });
         }}
@@ -3366,7 +3394,7 @@ function CreditsPanel({
         const draftId = box.draftId;
         void run(async () => {
           await editor.saveCredits(cleaned);
-        }, '鸣谢已保存').then((ok) => {
+        }, '鸣谢已保存', { kind: 'notice', id: 'credits' }).then((ok) => {
           if (ok && draftId) box.discard(draftId);
         });
       }}
