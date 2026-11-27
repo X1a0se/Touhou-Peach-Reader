@@ -25,7 +25,9 @@ export function SectionHeading({
             {eyebrow}
           </p>
         )}
-        <h2 className="mt-1 text-lg font-semibold tracking-tight text-foreground">{title}</h2>
+        <h2 className="tpr-heading mt-1 text-lg font-semibold tracking-tight text-foreground">
+          {title}
+        </h2>
         {description !== undefined && (
           <p className="mt-1 text-sm text-muted-foreground">{description}</p>
         )}

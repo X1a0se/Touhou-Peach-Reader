@@ -30,7 +30,7 @@ export function Button({ variant = 'secondary', size = 'md', className, type, ..
     <button
       type={type ?? 'button'}
       className={cn(
-        'inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:cursor-not-allowed',
+        'tpr-pressable inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:cursor-not-allowed',
         VARIANTS[variant],
         SIZES[size],
         className,

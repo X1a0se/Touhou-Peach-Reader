@@ -1,4 +1,4 @@
-import { createServices } from '@tpr/core';
+import { createServices, DEFAULT_SETTINGS } from '@tpr/core';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { RouterProvider } from 'react-router';
@@ -8,6 +8,8 @@ import { FavoritesProvider } from './favorites/FavoritesProvider.js';
 import { LibraryProvider } from './library/LibraryProvider.js';
 import { ReadingProvider } from './reading/ReadingProvider.js';
 import { SettingsProvider } from './settings/SettingsProvider.js';
+import { applyAppearance, applyReadingTypography } from './settings/appearance.js';
+import { fontStack } from './fonts/fonts.js';
 import { createPlatform } from './platform/index.js';
 import { router } from './router.js';
 import './styles.css';
@@ -23,10 +25,23 @@ if (import.meta.env.DEV) {
   (globalThis as { __tpr?: unknown }).__tpr = services;
 }
 
+// 先读设置再挂载：首帧就带正确的风格/配色/明暗，不闪。读失败则用默认外观，并抑制本会话的自动引导。
+let initialSettings: Awaited<ReturnType<typeof services.settings.load>> | undefined;
+let loadFailed = false;
+try {
+  initialSettings = await services.settings.load();
+} catch (error) {
+  loadFailed = true;
+  console.warn('设置读取失败，使用默认外观启动', error);
+}
+const bootSettings = initialSettings ?? DEFAULT_SETTINGS;
+applyAppearance(bootSettings);
+applyReadingTypography(bootSettings.reading, fontStack(bootSettings.reading));
+
 createRoot(rootElement).render(
   <StrictMode>
     <ServicesProvider value={services}>
-      <SettingsProvider>
+      <SettingsProvider initialSettings={initialSettings} loadFailed={loadFailed}>
         <LibraryProvider>
           <FavoritesProvider>
             <ReadingProvider>

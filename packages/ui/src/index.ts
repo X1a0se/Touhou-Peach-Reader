@@ -23,4 +23,26 @@ export type { EmptyStateProps } from './components/EmptyState.js';
 export { StatTile } from './components/StatTile.js';
 export type { StatTileProps } from './components/StatTile.js';
 export { ProgressBar, formatEta } from './components/ProgressBar.js';
-export type { ProgressBarProps } from './components/ProgressBar.js';
+export type { ProgressBarProps } from './components/ProgressBar.js';export { PageHeader } from './components/PageHeader.js';
+export type { PageHeaderProps } from './components/PageHeader.js';
+export { Skeleton } from './components/Skeleton.js';
+export type { SkeletonProps } from './components/Skeleton.js';
+export {
+  IconBook,
+  IconChevronLeft,
+  IconCompass,
+  IconDownload,
+  IconHeart,
+  IconHistory,
+  IconHome,
+  IconLayers,
+  IconLibrary,
+  IconMerge,
+  IconPencil,
+  IconSearch,
+  IconSettings,
+  IconStar,
+  IconUsers,
+  IconX,
+} from './icons/index.js';
+export type { IconProps } from './icons/index.js';

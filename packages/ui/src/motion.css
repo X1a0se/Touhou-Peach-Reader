@@ -1,0 +1,169 @@
+/* ------------------------------------------------------------------ *
+ * 动效 token 与通用动效类（前端重构 Task 3/8）。
+ * 规矩：只动 transform / opacity，不动物理尺寸与颜色；时长与曲线来自主题 token。
+ * 所有位移类动效在 [data-motion='reduced'] 与系统 prefers-reduced-motion 下关闭。
+ * ------------------------------------------------------------------ */
+
+@keyframes tpr-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes tpr-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes tpr-rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes tpr-pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes tpr-pop-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+
+@keyframes tpr-star-bounce {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  30% {
+    transform: translateY(-6px) scale(1.1);
+  }
+}
+
+@keyframes tpr-shimmer {
+  from {
+    background-position: -160% 0;
+  }
+  to {
+    background-position: 260% 0;
+  }
+}
+
+/* 列表入场：给子元素写 style={{ '--i': index }} 即可逐个错开 */
+.tpr-stagger > * {
+  animation: tpr-rise-in var(--dur-base) var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 16ms);
+}
+
+/* 可按下元素：按钮、卡片、导航项 */
+.tpr-pressable {
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.tpr-pressable:active {
+  transform: scale(0.97);
+}
+
+/* 骨架屏微光：只跑背景位置，不触发重排 */
+.tpr-shimmer {
+  background-image: linear-gradient(
+    90deg,
+    var(--muted) 0%,
+    var(--surface-strong) 45%,
+    var(--muted) 90%
+  );
+  background-size: 220% 100%;
+  animation: tpr-shimmer calc(var(--dur-slow) * 3) linear infinite;
+}
+
+/* 页面切换（Task 8 的 viewTransition 使用） */
+::view-transition-old(root) {
+  animation: tpr-fade-out var(--dur-fast) var(--ease-in) both;
+}
+
+::view-transition-new(root) {
+  animation: tpr-fade-in var(--dur-base) var(--ease-out) both;
+}
+
+/* 设置里的「减少动效」：位移归零，淡入淡出保留最短时长 */
+[data-motion='reduced'] {
+  --dur-slow: 0ms;
+  --dur-base: 0ms;
+  --dur-fast: 120ms;
+}
+
+[data-motion='reduced'] .tpr-stagger > * {
+  animation: none;
+  animation-delay: 0s;
+}
+
+[data-motion='reduced'] .tpr-pressable,
+[data-motion='reduced'] .tpr-pressable:active {
+  transition: none;
+  transform: none;
+}
+
+[data-motion='reduced'] .tpr-shimmer {
+  animation: none;
+  background-image: none;
+  background-color: var(--muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-style] {
+    --dur-slow: 0ms;
+    --dur-base: 0ms;
+    --dur-fast: 120ms;
+  }
+
+  .tpr-stagger > * {
+    animation: none;
+    animation-delay: 0s;
+  }
+
+  .tpr-pressable,
+  .tpr-pressable:active {
+    transition: none;
+    transform: none;
+  }
+
+  .tpr-shimmer {
+    animation: none;
+    background-image: none;
+    background-color: var(--muted);
+  }
+
+  ::view-transition-old(root) {
+    animation: tpr-fade-out 100ms linear both;
+  }
+
+  ::view-transition-new(root) {
+    animation: tpr-fade-in 120ms linear both;
+  }
+}

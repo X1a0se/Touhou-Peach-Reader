@@ -1,3 +1,8 @@
+@import './themes/paper.css';
+@import './themes/minimal.css';
+@import './themes/night.css';
+@import './motion.css';
+
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
@@ -19,177 +24,15 @@
 }
 
 /* ------------------------------------------------------------------ *
- * 配色（Goal 14）：[data-palette] 决定色系，.dark 决定明暗。
- * 声明顺序 = peach 浅色 → 其它浅色 → 统一深色 → 其它深色；
- * 后写的组合选择器 [data-palette='x'].dark 优先级最高。
+ * 配色与风格（前端重构 Task 3）
+ * - 风格层：[data-style='paper|minimal|night'] 决定中性色、形状、字体、动效
+ * - 配色层：[data-palette='peach|bamboo|moon|scarlet|ink'] 只决定主色与强调色
+ * - 明暗：.dark（由设置里的 theme 决定，system 跟随系统）
+ * 全部写在 packages/ui/src/themes/*.css，选择器保持平铺，便于测试解析。
  * ------------------------------------------------------------------ */
-
-:root {
-  --background: oklch(0.988 0.006 60);
-  --foreground: oklch(0.26 0.028 350);
-  --surface: oklch(1 0 0 / 92%);
-  --surface-strong: oklch(0.975 0.012 20);
-  --border: oklch(0.26 0.028 350 / 14%);
-  --muted: oklch(0.955 0.012 20);
-  --muted-foreground: oklch(0.52 0.03 350);
-  --primary: oklch(0.32 0.05 350);
-  --primary-foreground: oklch(0.99 0.004 60);
-  --accent: oklch(0.72 0.13 8);
-  --accent-foreground: oklch(0.28 0.05 350);
-  --accent-soft: oklch(0.72 0.13 8 / 14%);
-  --ring: oklch(0.72 0.13 8 / 55%);
-  --radius: 0.75rem;
-}
-
-:root[data-palette='bamboo'] {
-  --background: oklch(0.988 0.008 150);
-  --foreground: oklch(0.27 0.03 165);
-  --surface: oklch(1 0 0 / 92%);
-  --surface-strong: oklch(0.965 0.015 155);
-  --border: oklch(0.27 0.03 165 / 14%);
-  --muted: oklch(0.95 0.015 155);
-  --muted-foreground: oklch(0.5 0.035 165);
-  --primary: oklch(0.34 0.05 165);
-  --primary-foreground: oklch(0.99 0.006 150);
-  --accent: oklch(0.64 0.1 158);
-  --accent-foreground: oklch(0.26 0.05 165);
-  --accent-soft: oklch(0.64 0.1 158 / 15%);
-  --ring: oklch(0.64 0.1 158 / 55%);
-}
-
-:root[data-palette='moon'] {
-  --background: oklch(0.985 0.006 250);
-  --foreground: oklch(0.28 0.03 255);
-  --surface: oklch(1 0 0 / 92%);
-  --surface-strong: oklch(0.96 0.012 250);
-  --border: oklch(0.28 0.03 255 / 14%);
-  --muted: oklch(0.95 0.012 250);
-  --muted-foreground: oklch(0.52 0.03 255);
-  --primary: oklch(0.36 0.05 255);
-  --primary-foreground: oklch(0.99 0.004 250);
-  --accent: oklch(0.66 0.08 245);
-  --accent-foreground: oklch(0.27 0.05 255);
-  --accent-soft: oklch(0.66 0.08 245 / 15%);
-  --ring: oklch(0.66 0.08 245 / 55%);
-}
-
-:root[data-palette='scarlet'] {
-  --background: oklch(0.988 0.008 40);
-  --foreground: oklch(0.28 0.04 30);
-  --surface: oklch(1 0 0 / 92%);
-  --surface-strong: oklch(0.97 0.014 35);
-  --border: oklch(0.28 0.04 30 / 14%);
-  --muted: oklch(0.955 0.015 35);
-  --muted-foreground: oklch(0.53 0.045 30);
-  --primary: oklch(0.38 0.08 28);
-  --primary-foreground: oklch(0.99 0.006 60);
-  --accent: oklch(0.62 0.19 28);
-  --accent-foreground: oklch(0.99 0.006 60);
-  --accent-soft: oklch(0.62 0.19 28 / 13%);
-  --ring: oklch(0.62 0.19 28 / 55%);
-}
-
-:root[data-palette='ink'] {
-  --background: oklch(0.982 0.003 260);
-  --foreground: oklch(0.24 0.012 260);
-  --surface: oklch(1 0 0 / 94%);
-  --surface-strong: oklch(0.955 0.005 260);
-  --border: oklch(0.24 0.012 260 / 16%);
-  --muted: oklch(0.945 0.005 260);
-  --muted-foreground: oklch(0.48 0.014 260);
-  --primary: oklch(0.28 0.018 260);
-  --primary-foreground: oklch(0.985 0.003 260);
-  --accent: oklch(0.52 0.03 265);
-  --accent-foreground: oklch(0.99 0.003 260);
-  --accent-soft: oklch(0.52 0.03 265 / 14%);
-  --ring: oklch(0.52 0.03 265 / 50%);
-}
-
-.dark {
-  --background: oklch(0.19 0.014 345);
-  --foreground: oklch(0.95 0.008 60);
-  --surface: oklch(0.24 0.016 345 / 88%);
-  --surface-strong: oklch(0.29 0.02 345);
-  --border: oklch(0.95 0.008 60 / 14%);
-  --muted: oklch(0.28 0.018 345);
-  --muted-foreground: oklch(0.75 0.015 20);
-  --primary: oklch(0.9 0.03 20);
-  --primary-foreground: oklch(0.22 0.03 345);
-  --accent: oklch(0.8 0.1 10);
-  --accent-foreground: oklch(0.2 0.03 345);
-  --accent-soft: oklch(0.8 0.1 10 / 18%);
-  --ring: oklch(0.8 0.1 10 / 60%);
-}
-
-:root[data-palette='bamboo'].dark {
-  --background: oklch(0.18 0.018 165);
-  --foreground: oklch(0.95 0.01 150);
-  --surface: oklch(0.23 0.02 165 / 88%);
-  --surface-strong: oklch(0.28 0.024 165);
-  --border: oklch(0.95 0.01 150 / 13%);
-  --muted: oklch(0.27 0.022 165);
-  --muted-foreground: oklch(0.74 0.02 155);
-  --primary: oklch(0.88 0.04 155);
-  --primary-foreground: oklch(0.2 0.03 165);
-  --accent: oklch(0.76 0.1 158);
-  --accent-foreground: oklch(0.18 0.03 165);
-  --accent-soft: oklch(0.76 0.1 158 / 18%);
-  --ring: oklch(0.76 0.1 158 / 60%);
-}
-
-:root[data-palette='moon'].dark {
-  --background: oklch(0.17 0.02 258);
-  --foreground: oklch(0.94 0.008 250);
-  --surface: oklch(0.22 0.024 258 / 88%);
-  --surface-strong: oklch(0.27 0.028 258);
-  --border: oklch(0.94 0.008 250 / 13%);
-  --muted: oklch(0.26 0.026 258);
-  --muted-foreground: oklch(0.74 0.02 250);
-  --primary: oklch(0.88 0.03 245);
-  --primary-foreground: oklch(0.19 0.03 258);
-  --accent: oklch(0.76 0.08 245);
-  --accent-foreground: oklch(0.17 0.03 258);
-  --accent-soft: oklch(0.76 0.08 245 / 18%);
-  --ring: oklch(0.76 0.08 245 / 60%);
-}
-
-:root[data-palette='scarlet'].dark {
-  --background: oklch(0.18 0.025 25);
-  --foreground: oklch(0.95 0.01 45);
-  --surface: oklch(0.23 0.03 25 / 88%);
-  --surface-strong: oklch(0.29 0.04 25);
-  --border: oklch(0.95 0.01 45 / 13%);
-  --muted: oklch(0.27 0.035 25);
-  --muted-foreground: oklch(0.76 0.025 35);
-  --primary: oklch(0.86 0.06 40);
-  --primary-foreground: oklch(0.2 0.04 25);
-  --accent: oklch(0.72 0.17 28);
-  --accent-foreground: oklch(0.99 0.006 60);
-  --accent-soft: oklch(0.72 0.17 28 / 18%);
-  --ring: oklch(0.72 0.17 28 / 60%);
-}
-
-:root[data-palette='ink'].dark {
-  --background: oklch(0.16 0.008 260);
-  --foreground: oklch(0.93 0.004 260);
-  --surface: oklch(0.21 0.008 260 / 90%);
-  --surface-strong: oklch(0.26 0.01 260);
-  --border: oklch(0.93 0.004 260 / 14%);
-  --muted: oklch(0.24 0.008 260);
-  --muted-foreground: oklch(0.72 0.01 260);
-  --primary: oklch(0.88 0.006 260);
-  --primary-foreground: oklch(0.18 0.008 260);
-  --accent: oklch(0.7 0.02 265);
-  --accent-foreground: oklch(0.16 0.008 260);
-  --accent-soft: oklch(0.7 0.02 265 / 18%);
-  --ring: oklch(0.7 0.02 265 / 55%);
-}
 
 html {
   background-color: var(--background);
-  background-image:
-    radial-gradient(circle at 12% -8%, var(--accent-soft), transparent 42%),
-    radial-gradient(circle at 88% 0%, var(--accent-soft), transparent 38%);
 }
 
 body {
@@ -225,6 +68,42 @@ body {
     color-mix(in oklab, var(--background) 66%, transparent),
     color-mix(in oklab, var(--background) 76%, transparent)
   );
+}
+
+/* 标题字：风格层给 --font-heading，衬线/无衬线由此切换 */
+.tpr-heading {
+  font-family: var(--font-heading);
+  letter-spacing: -0.01em;
+}
+
+/* 侧边栏：外壳与内容之间的静区分隔 */
+.tpr-sidebar {
+  background: var(--surface);
+  border-right: var(--border-width) solid var(--border);
+}
+
+.tpr-sidebar-item:active {
+  transform: scale(0.98);
+}
+
+/* 新手引导：整页遮罩 + 挖洞高亮（Task 7 使用） */
+.tpr-tour-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: auto;
+  background: color-mix(in oklab, var(--foreground) 46%, transparent);
+}
+
+.tpr-tour-spotlight {
+  position: fixed;
+  z-index: 61;
+  pointer-events: none;
+  border-radius: var(--radius);
+  box-shadow: 0 0 0 9999px color-mix(in oklab, var(--foreground) 46%, transparent);
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  transition: all var(--dur-base) var(--ease-out);
 }
 
 /* 阅读页正文：Markdown 渲染结果的排版（Goal 13/14） */

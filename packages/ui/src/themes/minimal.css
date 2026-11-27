@@ -1,0 +1,123 @@
+/* 极简现代（minimal）：干净、工具感 */
+
+[data-style='minimal'] {
+  --radius: 0.5rem;
+  --border-width: 1px;
+  --font-heading: 'Segoe UI', 'Microsoft YaHei UI', 'PingFang SC', system-ui, sans-serif;
+  --dur-fast: 100ms;
+  --dur-base: 170ms;
+  --dur-slow: 240ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --background: #f9fafb;
+  --foreground: #1a1c1e;
+  --surface: #ffffff;
+  --surface-strong: #eff0f1;
+  --border: #1a1c1e24;
+  --muted: #f0f1f2;
+  --muted-foreground: #5a5c5e;
+  --accent-foreground: #1a1c1e;
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.04);
+}
+
+[data-style='minimal'].dark {
+  --background: #0d0e0f;
+  --foreground: #edeef0;
+  --surface: #161718;
+  --surface-strong: #212224;
+  --border: #edeef024;
+  --muted: #1d1e1f;
+  --muted-foreground: #9ea0a2;
+  --accent-foreground: #edeef0;
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.04);
+}
+
+/* 桃夭 */
+
+[data-style='minimal'][data-palette='peach'] {
+  --primary: #a93146;
+  --primary-foreground: #fefdfc;
+  --accent: #ba4254;
+  --accent-soft: #ba425426;
+  --ring: #ba42548c;
+}
+
+[data-style='minimal'][data-palette='peach'].dark {
+  --primary: #ff9daa;
+  --primary-foreground: #171310;
+  --accent: #f57785;
+  --accent-soft: #f5778533;
+  --ring: #f5778599;
+}
+
+/* 竹青 */
+
+[data-style='minimal'][data-palette='bamboo'] {
+  --primary: #247448;
+  --primary-foreground: #fefdfc;
+  --accent: #358356;
+  --accent-soft: #35835626;
+  --ring: #3583568c;
+}
+
+[data-style='minimal'][data-palette='bamboo'].dark {
+  --primary: #91dfad;
+  --primary-foreground: #171310;
+  --accent: #6bb888;
+  --accent-soft: #6bb88833;
+  --ring: #6bb88899;
+}
+
+/* 月白 */
+
+[data-style='minimal'][data-palette='moon'] {
+  --primary: #2e6896;
+  --primary-foreground: #fefdfc;
+  --accent: #3d77a5;
+  --accent-soft: #3d77a526;
+  --ring: #3d77a58c;
+}
+
+[data-style='minimal'][data-palette='moon'].dark {
+  --primary: #95d2ff;
+  --primary-foreground: #171310;
+  --accent: #70abdc;
+  --accent-soft: #70abdc33;
+  --ring: #70abdc99;
+}
+
+/* 绯红 */
+
+[data-style='minimal'][data-palette='scarlet'] {
+  --primary: #b51f1f;
+  --primary-foreground: #fefdfc;
+  --accent: #c7332f;
+  --accent-soft: #c7332f26;
+  --ring: #c7332f8c;
+}
+
+[data-style='minimal'][data-palette='scarlet'].dark {
+  --primary: #ff9587;
+  --primary-foreground: #171310;
+  --accent: #ff6d62;
+  --accent-soft: #ff6d6233;
+  --ring: #ff6d6299;
+}
+
+/* 墨染 */
+
+[data-style='minimal'][data-palette='ink'] {
+  --primary: #262e3d;
+  --primary-foreground: #fefdfc;
+  --accent: #454d5e;
+  --accent-soft: #454d5e26;
+  --ring: #454d5e8c;
+}
+
+[data-style='minimal'][data-palette='ink'].dark {
+  --primary: #c7d1e5;
+  --primary-foreground: #171310;
+  --accent: #959fb2;
+  --accent-soft: #959fb233;
+  --ring: #959fb299;
+}

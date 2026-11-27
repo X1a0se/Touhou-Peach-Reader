@@ -1,86 +1,71 @@
-import type {
-  AppSettings,
-  ReadingTypographySettings,
-  Services,
-  SettingsPatch,
-  ThemeMode,
-} from '@tpr/core';
+import type { AppSettings, Services, SettingsPatch } from '@tpr/core';
 import { DEFAULT_SETTINGS } from '@tpr/core';
 import { createContext, type ReactNode, useContext, useEffect, useState } from 'react';
 import { useServices } from '../context.js';
 import { READING_FONT_STACKS, fontStack, syncFontFaces } from '../fonts/fonts.js';
+import { applyAppearance, applyReadingTypography, resolveDark } from './appearance.js';
 
 export { READING_FONT_STACKS };
+export { resolveDark };
 
 export interface SettingsState {
   settings: AppSettings;
   ready: boolean;
+  /** 设置文件读取失败：本会话不自动弹新手引导，避免覆盖用户的真实进度 */
+  readFailed: boolean;
   fontRevision: number;
   save(patch: SettingsPatch): Promise<void>;
 }
 
 const SettingsContext = createContext<SettingsState | null>(null);
 
-function prefersDark(): boolean {
-  return typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches;
+export interface SettingsProviderProps {
+  children: ReactNode;
+  /** main.tsx 预先读到的设置；给了就不再自己加载（首帧即有正确外观） */
+  initialSettings?: AppSettings | undefined;
+  /** main.tsx 预读失败：本会话抑制自动引导 */
+  loadFailed?: boolean | undefined;
 }
 
-/** 把主题落到 <html class="dark">（design §13.1：light / dark / system 三档） */
-export function resolveDark(theme: ThemeMode): boolean {
-  if (theme === 'dark') return true;
-  if (theme === 'light') return false;
-  return prefersDark();
-}
-
-/**
- * 外观落到 <html>：`class="dark"` 控制明暗，`data-palette` 控制配色（design §13.1）。
- * 两者都由 CSS token 消费，React 树不需要重渲染。
- */
-function applyAppearance(theme: ThemeMode, palette: string): void {
-  const root = document.documentElement;
-  root.classList.toggle('dark', resolveDark(theme));
-  root.dataset['palette'] = palette;
-  root.style.colorScheme = resolveDark(theme) ? 'dark' : 'light';
-}
-
-/**
- * 阅读排版落到 <html> 的 CSS 变量，由 `.reading` 消费。
- * 存 px 而不是 rem：设置页的滑杆与预览在同一坐标系里。
- */
-function applyReadingTypography(reading: ReadingTypographySettings): void {
-  const root = document.documentElement;
-  root.style.setProperty('--reading-font-family', fontStack(reading));
-  root.style.setProperty('--reading-font-size', `${reading.fontSize}px`);
-  root.style.setProperty('--reading-line-height', String(reading.lineHeight));
-  root.style.setProperty('--reading-paragraph-gap', `${reading.paragraphSpacing}em`);
-}
-
-export function SettingsProvider({ children }: { children: ReactNode }) {
+export function SettingsProvider({
+  children,
+  initialSettings,
+  loadFailed = false,
+}: SettingsProviderProps) {
   const services: Services = useServices();
-  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
-  const [ready, setReady] = useState(false);
+  const [settings, setSettings] = useState<AppSettings>(initialSettings ?? DEFAULT_SETTINGS);
+  const [ready, setReady] = useState(initialSettings !== undefined);
+  const [readFailed, setReadFailed] = useState(loadFailed);
   const [fontRevision, setFontRevision] = useState(0);
 
   useEffect(() => {
+    if (initialSettings !== undefined) return;
     let cancelled = false;
-    void services.settings.load().then((loaded) => {
-      if (cancelled) return;
-      setSettings(loaded);
-      setReady(true);
-    });
+    void services.settings.load().then(
+      (loaded) => {
+        if (cancelled) return;
+        setSettings(loaded);
+        setReady(true);
+      },
+      () => {
+        if (cancelled) return;
+        setReadFailed(true);
+        setReady(true);
+      },
+    );
     return () => {
       cancelled = true;
     };
-  }, [services]);
+  }, [services, initialSettings]);
 
   useEffect(() => {
     const media = window.matchMedia('(prefers-color-scheme: dark)');
-    const apply = (): void => applyAppearance(settings.theme, settings.palette);
+    const apply = (): void => applyAppearance(settings);
     apply();
     if (settings.theme !== 'system') return;
     media.addEventListener('change', apply);
     return () => media.removeEventListener('change', apply);
-  }, [settings.theme, settings.palette]);
+  }, [settings]);
 
   useEffect(() => {
     let cancelled = false;
@@ -93,13 +78,14 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   }, [services, settings.fonts]);
 
   useEffect(() => {
-    applyReadingTypography(settings.reading);
+    applyReadingTypography(settings.reading, fontStack(settings.reading));
   }, [
     settings.reading.fontFamily,
     settings.reading.customFontId,
     settings.reading.fontSize,
     settings.reading.lineHeight,
     settings.reading.paragraphSpacing,
+    settings.fonts,
     fontRevision,
   ]);
 
@@ -109,7 +95,9 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <SettingsContext.Provider value={{ settings, ready, fontRevision, save }}>{children}</SettingsContext.Provider>
+    <SettingsContext.Provider value={{ settings, ready, readFailed, fontRevision, save }}>
+      {children}
+    </SettingsContext.Provider>
   );
 }
 
