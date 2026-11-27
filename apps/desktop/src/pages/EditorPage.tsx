@@ -64,6 +64,9 @@ import {
 } from '../editor/search.js';
 import { useDraftAutosave, useDraftBox, useDraftStore } from '../editor/useDraft.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
+import { editorEnter } from '../motion/editorMotion.js';
+import { useEditorEnter } from '../motion/useEditorEnter.js';
+import { prefersReducedMotion } from '../motion/viewTransition.js';
 import { useSettingsContext } from '../settings/SettingsProvider.js';
 import { useSearchParams } from 'react-router';
 
@@ -83,22 +86,25 @@ const inputClass =
   'w-full rounded-lg border border-border bg-surface/60 px-3 py-2 text-sm outline-none transition-colors focus:border-accent focus:ring-2 focus:ring-[var(--ring)]';
 const labelClass = 'text-xs font-medium text-muted-foreground';
 const buttonClass =
-  'rounded-lg border border-border px-3 py-1.5 text-sm transition-colors hover:bg-surface-strong disabled:cursor-not-allowed disabled:opacity-50';
+  'tpr-pressable rounded-lg border border-border px-3 py-1.5 text-sm transition-colors hover:bg-surface-strong disabled:cursor-not-allowed disabled:opacity-50';
 const primaryClass =
-  'rounded-lg bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50';
+  'tpr-pressable rounded-lg bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50';
 
 function Field({
   label,
   hint,
   children,
+  containerRef,
 }: {
   label: string;
   hint?: string;
   children: React.ReactNode;
+  /** 表单标题行需要挂局部入场时用；其余字段不传。 */
+  containerRef?: React.Ref<HTMLLabelElement>;
 }) {
   return (
     // biome-ignore lint/a11y/noLabelWithoutControl: Field 的控件由 children 传入，label 会自然包裹
-    <label className="flex flex-col gap-1.5">
+    <label ref={containerRef} className="flex flex-col gap-1.5">
       <span className={labelClass}>{label}</span>
       {children}
       {hint ? <span className="text-xs text-muted-foreground">{hint}</span> : null}
@@ -331,12 +337,20 @@ function EditorPageBody() {
   const services = useServices();
   const { snapshot, refresh } = useLibraryContext();
   const [tab, setTab] = useState<Tab>('articles');
+  // 只有用户主动切页签才计数；首屏与快照刷新不闪。
+  const [tabToken, setTabToken] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [activeHit, setActiveHit] = useState(0);
   const [focus, setFocus] = useState<{ kind: EditorKind; id: string; token: number } | null>(null);
+  const reduced = prefersReducedMotion(useSettingsContext().settings.reduceMotion);
+  // 页签工具切换：激活标记闪一次，面板内容不参与入场。
+  const activeTabRef = useEditorEnter<HTMLButtonElement>(
+    tabToken > 0 ? editorEnter('tool', tab, tabToken) : null,
+    reduced,
+  );
   const [searchParams, setSearchParams] = useSearchParams();
   const search = useMemo(
     () => (snapshot ? searchEditor(snapshot, query) : null),
@@ -549,8 +563,10 @@ function EditorPageBody() {
         {TABS.map((item) => (
           <button
             key={item.key}
+            ref={tab === item.key && tabToken > 0 ? activeTabRef : null}
             type="button"
             onClick={() => {
+              if (item.key !== tab) setTabToken((value) => value + 1);
               setTab(item.key);
               setError(null);
               setNotice(null);
@@ -1063,6 +1079,12 @@ function ArticleForm({
 }) {
   const services = useServices();
   const { refresh } = useLibraryContext();
+  const reduced = prefersReducedMotion(useSettingsContext().settings.reduceMotion);
+  // 表单挂载即代表打开/新建成功：只在标题一行闪一次，正文与其余字段保持静态。
+  const titleEnterRef = useEditorEnter<HTMLLabelElement>(
+    editorEnter('article', initial?.id ?? 'new', 0),
+    reduced,
+  );
   const [title, setTitle] = useState(draft?.title ?? initial?.title ?? '');
   const [summary, setSummary] = useState(draft?.summary ?? initial?.summary ?? '');
   const [content, setContent] = useState<string | null>(
@@ -1317,7 +1339,7 @@ function ArticleForm({
           已恢复未保存的草稿；保存或取消前，改动会继续自动保留。
         </p>
       ) : null}
-      <Field label="标题">
+      <Field label="标题" containerRef={titleEnterRef}>
         <input
           className={inputClass}
           value={title}
@@ -1723,6 +1745,11 @@ function SeriesForm({
 }) {
   const services = useServices();
   const { refresh } = useLibraryContext();
+  const reduced = prefersReducedMotion(useSettingsContext().settings.reduceMotion);
+  const titleEnterRef = useEditorEnter<HTMLLabelElement>(
+    editorEnter('series', initial?.id ?? 'new', 0),
+    reduced,
+  );
   // 与文章表单同一套「最近使用」桶：作者 / 译者分别排，标签按类别排，封面与插图共用图片桶
   const recent = useRecent();
   const authors = recent.order('author', snapshot.authors);
@@ -1917,7 +1944,7 @@ function SeriesForm({
         </p>
       ) : null}
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="标题">
+        <Field label="标题" containerRef={titleEnterRef}>
           <input
             className={inputClass}
             value={title}
@@ -2094,7 +2121,14 @@ function AuthorsPanel({
     notes: string;
     sourceUrl: string;
   } | null>(null);
+  const [openToken, setOpenToken] = useState(0);
   const [draftNotice, setDraftNotice] = useState<string | null>(null);
+  const reduced = prefersReducedMotion(useSettingsContext().settings.reduceMotion);
+  // 打开作者表单时闪一次标题；同一作者重复点（提前 return）不会改变 token。
+  const titleEnterRef = useEditorEnter<HTMLLabelElement>(
+    editing ? editorEnter('author', editing.id ?? 'new', openToken) : null,
+    reduced,
+  );
 
   const authorToPayload = (author: (typeof snapshot.authors)[number]): AuthorDraftPayload => ({
     canonicalName: author.canonicalName,
@@ -2105,12 +2139,14 @@ function AuthorsPanel({
 
   const startNew = () => {
     box.start();
+    setOpenToken((value) => value + 1);
     setEditing({ canonicalName: '', aliases: '', notes: '', sourceUrl: '' });
     setDraftNotice(null);
   };
   const openDraft = (id: string) => {
     const draft = box.open(id);
     if (!draft) return;
+    setOpenToken((value) => value + 1);
     if (draft.targetId) {
       const author = snapshot.authors.find((item) => item.id === draft.targetId);
       if (!author) {
@@ -2140,6 +2176,7 @@ function AuthorsPanel({
     const author = snapshot.authors.find((item) => item.id === id);
     if (!author) return;
     if (editing?.id === author.id && box.draftId) return;
+    setOpenToken((value) => value + 1);
     const existing = findDraftForTarget(store.list(), 'author', author.id);
     box.activate(existing?.id ?? editDraftId('author', author.id));
     const payload = (existing?.payload as AuthorDraftPayload | undefined) ?? authorToPayload(author);
@@ -2251,7 +2288,7 @@ function AuthorsPanel({
               草稿未保存：{draftError}
             </p>
           ) : null}
-          <Field label="常用名">
+          <Field label="常用名" containerRef={titleEnterRef}>
             <input
               className={inputClass}
               value={editing.canonicalName}
@@ -2353,7 +2390,13 @@ function TagsPanel({
     aliases: string;
   } | null>(null);
   const [filter, setFilter] = useState<'all' | TagCategory>('all');
+  const [openToken, setOpenToken] = useState(0);
   const [merging, setMerging] = useState(false);
+  const reduced = prefersReducedMotion(useSettingsContext().settings.reduceMotion);
+  const titleEnterRef = useEditorEnter<HTMLLabelElement>(
+    editing ? editorEnter('tag', editing.id ?? 'new', openToken) : null,
+    reduced,
+  );
   const [draftNotice, setDraftNotice] = useState<string | null>(null);
   // 搜索期间忽略类别筛选：否则命中项可能被 filter 挡掉，列表显示为空但右侧已打开
   const list = sortByUpdatedAtDesc(
@@ -2371,6 +2414,7 @@ function TagsPanel({
   const startNew = () => {
     box.start();
     setMerging(false);
+    setOpenToken((value) => value + 1);
     setEditing({ category: 'character', name: '', aliases: '' });
     setDraftNotice(null);
   };
@@ -2378,6 +2422,7 @@ function TagsPanel({
     const draft = box.open(id);
     if (!draft) return;
     setMerging(false);
+    setOpenToken((value) => value + 1);
     if (draft.targetId) {
       const tag = snapshot.tags.find((item) => item.id === draft.targetId);
       if (!tag) {
@@ -2403,6 +2448,7 @@ function TagsPanel({
     if (!tag) return;
     if (editing?.id === tag.id && box.draftId) return;
     setMerging(false);
+    setOpenToken((value) => value + 1);
     const existing = findDraftForTarget(store.list(), 'tag', tag.id);
     box.activate(existing?.id ?? editDraftId('tag', tag.id));
     const payload = (existing?.payload as TagDraftPayload | undefined) ?? tagToPayload(tag);
@@ -2553,7 +2599,7 @@ function TagsPanel({
               <option value="general">通用</option>
             </select>
           </Field>
-          <Field label="名称">
+          <Field label="名称" containerRef={titleEnterRef}>
             <input
               className={inputClass}
               value={editing.name}
