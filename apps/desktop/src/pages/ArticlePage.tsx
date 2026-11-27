@@ -313,10 +313,9 @@ export function ArticlePage() {
                     </Link>
                   ) : null}
                   <FavoriteButton kind="article" id={article.id} />
-                  <span className="font-mono text-[0.65rem] text-muted-foreground">{article.id}</span>
                 </span>
               </div>
-              <h1 className="mt-2 text-2xl font-semibold tracking-tight text-foreground">
+              <h1 className="tpr-heading mt-2 text-2xl font-semibold tracking-tight text-foreground">
                 {article.title}
               </h1>
               {article.summary ? (

@@ -109,11 +109,10 @@ export function SeriesPage() {
               {snapshot && hasR18PlotTag(snapshot, series.plotTagIds) ? <R18Badge /> : null}
               <span className="ml-auto flex items-center gap-2">
                 <FavoriteButton kind="series" id={series.id} />
-                <span className="font-mono text-[0.65rem] text-muted-foreground">{series.id}</span>
               </span>
             </div>
 
-            <h1 className="text-2xl font-semibold tracking-tight">{series.title}</h1>
+            <h1 className="tpr-heading text-2xl font-semibold tracking-tight">{series.title}</h1>
             {series.summary ? (
               <p className="text-sm leading-6 text-muted-foreground">{series.summary}</p>
             ) : null}

@@ -495,7 +495,7 @@ export function SettingsPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         title="设置"
-        description={`保存在 ${services.settings.path}；不进数据库、不随导出带走。`}
+        description="只影响这台设备的外观与阅读偏好，不进数据库、不随导出带走。"
       />
       <nav aria-label="设置分区" className="flex flex-wrap gap-1.5">
         {SECTIONS.map((section) => (

@@ -79,7 +79,6 @@ export function FeaturedPage({ page }: { page: FeaturedPageKind }) {
                   }
                   className="text-[0.65rem]"
                 />
-                <span className="ml-auto font-mono text-[0.65rem]">{card.targetId}</span>
               </div>
               <h3 className="truncate text-lg font-semibold">
                 <Link to={card.to ?? '#'} className="hover:text-accent">
