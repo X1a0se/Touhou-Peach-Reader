@@ -16,9 +16,9 @@ import type {
 } from '@tpr/core';
 import { Button, PageHeader, Panel, SectionHeading } from '@tpr/ui';
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router';
 import { useBlocklist } from '../blocklist/BlocklistProvider.js';
 import { StylePicker } from '../components/StylePicker.js';
+import { useOnboarding } from '../onboarding/OnboardingProvider.js';
 import { useServices } from '../context.js';
 import {
   FONT_ACCEPT,
@@ -232,7 +232,7 @@ export function SettingsPage() {
   const library = useLibraryContext();
   const { settings, ready, save } = useSettingsContext();
   const blocklist = useBlocklist();
-  const navigate = useNavigate();
+  const { start: startTour } = useOnboarding();
 
   const scrollToSection = (id: string): void => {
     document.getElementById(`settings-${id}`)?.scrollIntoView({
@@ -1091,7 +1091,7 @@ export function SettingsPage() {
           `dist/portable/` 免安装目录，并核对两版版本号。
         </p>
         <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
-          <Button size="sm" onClick={() => navigate('/guide')}>
+          <Button size="sm" onClick={() => startTour('basic')}>
             重新查看新手教程
           </Button>
           <span className="text-xs text-muted-foreground">两章九步，随时可以重看。</span>

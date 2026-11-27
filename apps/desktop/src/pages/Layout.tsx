@@ -6,6 +6,7 @@ import { DatabaseUpdateBanner } from '../components/DatabaseUpdateBanner.js';
 import { ProgressOverlay } from '../components/ProgressOverlay.js';
 import { WallpaperLayer } from '../components/WallpaperLayer.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
+import { OnboardingProvider } from '../onboarding/OnboardingProvider.js';
 import { Sidebar } from '../shell/Sidebar.js';
 import { findNavItem } from '../shell/nav.js';
 import { useServices } from '../context.js';
@@ -37,8 +38,9 @@ export function Layout() {
   const title = findNavItem(location.pathname)?.label ?? services.app.getName();
 
   return (
-    <div className="relative min-h-full">
-      <WallpaperLayer slot={slot} />
+    <OnboardingProvider>
+      <div className="relative min-h-full">
+        <WallpaperLayer slot={slot} />
 
       <div className="relative z-10 flex min-h-screen">
         <aside className="sticky top-0 z-30 h-screen shrink-0">
@@ -73,7 +75,8 @@ export function Layout() {
         </div>
       </div>
 
-      <ProgressOverlay progress={library.progress} />
-    </div>
+        <ProgressOverlay progress={library.progress} />
+      </div>
+    </OnboardingProvider>
   );
 }
