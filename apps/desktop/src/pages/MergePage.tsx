@@ -3,6 +3,7 @@ import { Button, EmptyState, PageHeader, Panel, ProgressBar, StatTile } from '@t
 import { useRef, useState } from 'react';
 import { useServices } from '../context.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
+import { mergeReceiptText } from '../library/receipt.js';
 import { pickTprFile, readFileBytes, stageTprFile } from '../platform/files.js';
 import { isTauri } from '../platform/index.js';
 
@@ -23,7 +24,6 @@ export function MergePage() {
   const [decisions, setDecisions] = useState<Record<string, Decision>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
   const [progress, setProgress] = useState<ProgressUpdate | null>(null);
   // 浏览器预览没有原生文件对话框：用隐藏的 <input type="file"> 兜底，
   // 这样 dev:web 也能完整走一遍"选包 → 预览 → 合并"，进度条同样可见。
@@ -53,7 +53,6 @@ export function MergePage() {
 
   const choose = async () => {
     setError(null);
-    setMessage(null);
     const path = await pickTprFile();
     if (path) await prepareFrom(path);
   };
@@ -73,10 +72,17 @@ export function MergePage() {
       const outcome = await services.merge.apply(preview, decisions, { onProgress: setProgress });
       await library.refresh();
       const taken = globalThis.Object.values(decisions).filter((value) => value === 'take-incoming').length;
-      setMessage(
-        `已合并「${preview.result.report.incoming.name}」：新增 ${outcome.report.added.articles} 篇、` +
-          `更新 ${outcome.report.updated.articles} 篇、保留 ${outcome.report.kept.articles} 篇` +
-          (taken > 0 ? `，${taken} 处冲突按你的选择保留对方版本` : ''),
+      library.publishReceipt(
+        'merge',
+        mergeReceiptText(
+          preview.result.report.incoming.name,
+          {
+            added: outcome.report.added.articles,
+            updated: outcome.report.updated.articles,
+            kept: outcome.report.kept.articles,
+          },
+          taken,
+        ),
       );
       setPreview(null);
       setDecisions({});
@@ -102,12 +108,6 @@ export function MergePage() {
           {error}
         </p>
       ) : null}
-      {message ? (
-        <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-700 dark:text-emerald-300">
-          {message}
-        </p>
-      ) : null}
-
       <div className="flex flex-wrap items-center gap-2">
         <Button
           variant="primary"
@@ -131,7 +131,6 @@ export function MergePage() {
             if (!file) return;
             void (async () => {
               setError(null);
-              setMessage(null);
               setBusy(true);
               setProgress(null);
               try {

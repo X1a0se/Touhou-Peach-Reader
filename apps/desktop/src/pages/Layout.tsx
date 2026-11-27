@@ -3,6 +3,7 @@ import { Suspense, useEffect, useState } from 'react';
 import { Outlet, useLocation } from 'react-router';
 import { BackButton } from '../components/BackButton.js';
 import { DatabaseUpdateBanner } from '../components/DatabaseUpdateBanner.js';
+import { OperationReceiptView } from '../components/OperationReceipt.js';
 import { ProgressOverlay } from '../components/ProgressOverlay.js';
 import { WallpaperLayer } from '../components/WallpaperLayer.js';
 import { useServices } from '../context.js';
@@ -92,6 +93,11 @@ export function Layout() {
         </div>
 
         <ProgressOverlay progress={library.progress} />
+        <OperationReceiptView
+          receipt={library.receipt}
+          onDismiss={library.dismissReceipt}
+          reduced={reducedMotion}
+        />
       </div>
     </OnboardingProvider>
   );

@@ -96,9 +96,9 @@ export function ImportPage() {
           {library.error}
         </p>
       ) : null}
-      {library.message ? (
-        <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-700 dark:text-emerald-300">
-          {library.message}{' '}
+      {library.snapshot ? (
+        <p className="text-sm text-muted-foreground">
+          当前书库：《{library.snapshot.manifest.name}》· {library.snapshot.articles.length} 篇文章 ·{' '}
           <Link className="underline underline-offset-2" to="/">
             回首页
           </Link>

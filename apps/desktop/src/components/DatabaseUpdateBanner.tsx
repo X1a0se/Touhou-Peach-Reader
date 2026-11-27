@@ -32,7 +32,6 @@ export function DatabaseUpdateBanner() {
   const [updating, setUpdating] = useState(false);
   const [progress, setProgress] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const checked = useRef(false);
 
   const source = settings.defaultSource.trim();
@@ -61,7 +60,6 @@ export function DatabaseUpdateBanner() {
           setError(outcome.error);
           return;
         }
-        setNotice(`数据库已更新到 ${candidate.latest}（${result.fileName}）`);
         setUpdate(null);
       } catch (cause) {
         setError(describe(cause));
@@ -116,23 +114,6 @@ export function DatabaseUpdateBanner() {
     services,
     applyUpdate,
   ]);
-
-  useEffect(() => {
-    if (notice === null) return;
-    const timer = window.setTimeout(() => setNotice(null), 8000);
-    return () => window.clearTimeout(timer);
-  }, [notice]);
-
-  if (notice !== null) {
-    return (
-      <div className="tpr-slide-down flex flex-wrap items-center gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-800 dark:text-emerald-200">
-        <span>{notice}</span>
-        <Button size="sm" variant="ghost" onClick={() => setNotice(null)}>
-          关闭
-        </Button>
-      </div>
-    );
-  }
 
   if (update === null || dismissed || update.upToDate || update.assetName === null) return null;
 

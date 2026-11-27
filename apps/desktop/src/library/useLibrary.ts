@@ -15,6 +15,19 @@ import {
   readFileBytes,
   stageTprFile,
 } from '../platform/files.js';
+import {
+  dismissReceipt,
+  EMPTY_RECEIPT_QUEUE,
+  enqueueReceipt,
+  exportReceiptText,
+  importReceiptText,
+  nextReceiptId,
+  type OperationReceipt,
+  promoteReceipt,
+  type ReceiptKind,
+  type ReceiptQueue,
+  type ReceiptText,
+} from './receipt.js';
 
 export type LibraryStatus = 'loading' | 'empty' | 'ready';
 
@@ -29,7 +42,8 @@ export interface LibraryState {
   busy: boolean;
   /** 正在进行的导入 / 导出进度（Goal 31）；空闲时为 null */
   progress: ProgressUpdate | null;
-  message: string | null;
+  /** 最近一次导入 / 导出 / 合并的完成回执，由 Layout 里唯一的回执组件消费 */
+  receipt: OperationReceipt | null;
   error: string | null;
   warnings: Issue[];
   importBytes(bytes: Uint8Array): Promise<ImportBytesOutcome>;
@@ -40,25 +54,46 @@ export interface LibraryState {
   pickAndImport(): Promise<void>;
   /** 编辑器写完内存后来刷新 Provider 里的 snapshot（不重读磁盘）。 */
   refresh(): Promise<void>;
+  /** 发布完成回执：导入 / 导出在这里，合并等页面级操作也从同一队列发。 */
+  publishReceipt(kind: ReceiptKind, text: ReceiptText): void;
+  dismissReceipt(): void;
 }
 
 const describe = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
-const describeImport = (snapshot: DBSnapshot, mergedTags: number): string => {
-  const merged = mergedTags > 0 ? `，自动合并 ${mergedTags} 组同名标签` : '';
-  return `已导入「${snapshot.manifest.name}」：${snapshot.articles.length} 篇文章、${snapshot.series.length} 个系列${merged}`;
-};
-
 export function useLibrary(services: Services): LibraryState {
   const [status, setStatus] = useState<LibraryStatus>('loading');
   const [snapshot, setSnapshot] = useState<DBSnapshot | null>(null);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
+  const [receipts, setReceipts] = useState<ReceiptQueue>(EMPTY_RECEIPT_QUEUE);
   const [error, setError] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<Issue[]>([]);
   const [progress, setProgress] = useState<ProgressUpdate | null>(null);
   const imported = useRef(false);
+  const receiptSeq = useRef(0);
+
+  const publishReceipt = useCallback((kind: ReceiptKind, text: ReceiptText): void => {
+    receiptSeq.current += 1;
+    const receipt: OperationReceipt = {
+      id: nextReceiptId(kind, receiptSeq.current),
+      kind,
+      title: text.title,
+      detail: text.detail,
+    };
+    setReceipts((prev) => enqueueReceipt(prev, receipt));
+  }, []);
+
+  const dismiss = useCallback((): void => {
+    setReceipts((prev) => dismissReceipt(prev));
+  }, []);
+
+  // 进度浮层还没退场时先不弹回执：两者都钉在右下角，等覆盖层清掉再展示，也不等固定时长。
+  const progressActive = progress !== null;
+  useEffect(() => {
+    if (progressActive) return;
+    setReceipts((prev) => promoteReceipt(prev, false));
+  }, [progressActive, receipts]);
 
   // 启动即恢复上次打开的库：这是"重启应用后数据还在"的验收路径
   useEffect(() => {
@@ -87,7 +122,6 @@ export function useLibrary(services: Services): LibraryState {
       }
       setBusy(true);
       setError(null);
-      setMessage(null);
       setProgress(null);
       try {
         const outcome = await services.library.importBytes(bytes, { onProgress: setProgress });
@@ -95,7 +129,15 @@ export function useLibrary(services: Services): LibraryState {
         setSnapshot(outcome.snapshot);
         setWarnings([...outcome.report.warnings]);
         setStatus('ready');
-        setMessage(describeImport(outcome.snapshot, outcome.mergedTags));
+        publishReceipt(
+          'import',
+          importReceiptText(
+            outcome.snapshot.manifest.name,
+            outcome.snapshot.articles.length,
+            outcome.snapshot.series.length,
+            outcome.mergedTags,
+          ),
+        );
         return { ok: true, error: null };
       } catch (cause) {
         const message = describe(cause);
@@ -106,7 +148,7 @@ export function useLibrary(services: Services): LibraryState {
         setBusy(false);
       }
     },
-    [busy, services],
+    [busy, publishReceipt, services],
   );
 
   const importPath = useCallback(
@@ -114,7 +156,6 @@ export function useLibrary(services: Services): LibraryState {
       if (busy) return;
       setBusy(true);
       setError(null);
-      setMessage(null);
       setProgress(null);
       let staged: string | null = null;
       try {
@@ -125,7 +166,15 @@ export function useLibrary(services: Services): LibraryState {
         setSnapshot(outcome.snapshot);
         setWarnings([...outcome.report.warnings]);
         setStatus('ready');
-        setMessage(describeImport(outcome.snapshot, outcome.mergedTags));
+        publishReceipt(
+          'import',
+          importReceiptText(
+            outcome.snapshot.manifest.name,
+            outcome.snapshot.articles.length,
+            outcome.snapshot.series.length,
+            outcome.mergedTags,
+          ),
+        );
       } catch (cause) {
         setError(describe(cause));
       } finally {
@@ -136,7 +185,7 @@ export function useLibrary(services: Services): LibraryState {
         setBusy(false);
       }
     },
-    [busy, services],
+    [busy, publishReceipt, services],
   );
 
   const pickAndImport = useCallback(async () => {
@@ -159,13 +208,13 @@ export function useLibrary(services: Services): LibraryState {
             onProgress: setProgress,
           });
           setWarnings((prev) => [...prev, ...result.warnings]);
-          setMessage(`已导出到 ${target}`);
+          publishReceipt('export', exportReceiptText(true, target));
         } else {
           // 浏览器预览：保留字节下载回退，只适合小库。
           const result = await services.library.export(selection, { onProgress: setProgress });
           const saved = await downloadTprFile(result.fileName, result.bytes);
           setWarnings((prev) => [...prev, ...result.warnings]);
-          setMessage(`已导出到 ${saved}`);
+          publishReceipt('export', exportReceiptText(false, saved));
         }
       } catch (cause) {
         setError(describe(cause));
@@ -174,7 +223,7 @@ export function useLibrary(services: Services): LibraryState {
         setBusy(false);
       }
     },
-    [services, snapshot],
+    [publishReceipt, services, snapshot],
   );
 
   const exportAll = useCallback(async () => {
@@ -190,7 +239,7 @@ export function useLibrary(services: Services): LibraryState {
     snapshot,
     busy,
     progress,
-    message,
+    receipt: receipts.current,
     error,
     warnings,
     importBytes,
@@ -199,6 +248,8 @@ export function useLibrary(services: Services): LibraryState {
     exportSelection,
     pickAndImport,
     refresh,
+    publishReceipt,
+    dismissReceipt: dismiss,
   };
 }
 
