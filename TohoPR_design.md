@@ -1606,6 +1606,7 @@ export const router = createHashRouter([
   { path: '/editor',          element: <EditorPage /> },
   { path: '/import',          element: <ImportPage /> },
   { path: '/merge',           element: <MergePage /> },
+  { path: '/guide',           element: <GuidePage /> },   // 前端重构：新手教程
   { path: '/credits',         element: <CreditsPage /> },
   { path: '/settings',        element: <SettingsPage /> },
   { path: '*',                element: <NotFoundPage /> },
@@ -1613,6 +1614,7 @@ export const router = createHashRouter([
 ```
 
 - 选 hash（`#/article/a_…`）而不是 history：生产环境页面由 `tauri://localhost` 的自定义协议提供，深链与刷新对未知路径的 fallback 不可靠；hash 完全不依赖服务端。代价是 URL 里多一个 `#`，桌面应用不可见。
+- 前端重构新增 `/guide`（新手教程页），其余路径与页面不变；主导航从顶部平铺改为分组侧边栏（见文末「追加记录：前端重构」）。
 - 与 `/plan` 六、的差异：**新增 `/articles`**（Goal 13 的"全部文章"网格）；**不单设 `/editor/export`**，导出按钮在编辑器的文章表单与首页；其余逐行对应。
 - 除 `HomePage` / `Layout` / `NotFoundPage` 外全部 `React.lazy` + `<Suspense>`（Goal 12 把入口 chunk 从 639 kB 降到 224 kB）。
 
@@ -2393,6 +2395,92 @@ Goal 21 后续修复（导出丢失未挂接标签）：
 ETA 为 `null` 时 UI 只显示百分比，等样本够了再出现剩余时间。
 
 **验收**：`pnpm dev:web` 里导入大包、合并、导出都能看到进度条随阶段推进，并显示"预计剩余 N 秒"。
+
+## 追加记录：前端重构（三套界面风格 / 分组侧边栏 / 动效 / 新手教程）
+
+**问题**：界面只有一套"浅色或深色 + 5 套配色"的观感，所有页面共用一种性格；顶部 12 个页签平铺成一行，
+在 1120 宽的窗口里已经要靠缩小字号塞下；首页直接展示 `databaseId · schema 版本`、每行文章带裸 id，
+把实现细节当成了内容；新用户第一次打开只看到空库首页与"拖入 .tpr"，没有任何上手路径。
+
+**做法**：
+
+1. **三套界面风格（与配色、明暗三者正交）**
+   - 新增 `apps/desktop/src/settings/appearance.ts`：`applyAppearance` 把 `data-style`（paper / minimal / night）、
+     `data-palette`（桃夭 / 竹青 / 月白 / 绯红 / 墨染）与 `dark` 类一起写到 `<html>`，
+     `reduceMotion` 时再加 `data-motion="reduced"`；`main.tsx` 在 `createRoot` 之前先应用一次，避免首帧闪白。
+   - token 落在 `packages/ui/src/themes/{paper,minimal,night}.css`，**平铺属性选择器**：
+     `[data-style='paper'][data-palette='peach']` 每组一条，暗色用同组的 `.dark` 后缀再写一遍，
+     不用 `:is()` 也不嵌套——Tailwind v4 的 `@import` 与特异性都能预测。
+     每组必须给出 `--background / --foreground / --surface / --muted-foreground / --primary / --primary-foreground`
+     与 `--radius / --font-heading / --dur-fast / --dur-base / --dur-slow / --ease-out / --ease-in`；
+     前景/背景、前景/表面、弱化文字/背景、按钮文字/按钮底色四组对比度均有测试守着 `≥ 4.5:1`
+     （`apps/desktop/test/tokens.test.ts`）。
+   - 性格差异靠三件事区分：`--radius`（0.25 / 0.5 / 0.625rem）、`--font-heading`（paper 走宋体族，另两套无衬线）、
+     以及标题与边框的密度。组件只读语义变量，不认识"风格"。
+   - `StylePicker`（设置 → 外观）用 `data-style / data-palette / dark` 在每张卡片内部套一遍主题，
+     看到的就是切换后的样子。
+
+2. **分组侧边栏取代顶部平铺导航**
+   - `apps/desktop/src/shell/nav.ts` 是唯一数据源：`NAV_GROUPS` 四组（阅读 / 我的 / 创作与管理 / 其他），
+     每项带 `to`、`label`、图标 id 与可选的 `tour` 锚点；`findNavItem(pathname)` 按路径长度降序做前缀匹配
+     （`/` 只精确匹配），顶栏当前页名就从这里来。
+   - `Sidebar.tsx` 渲染 `<nav aria-label="主导航">`：宽屏 240px、窄于 1024px 收成 56px 只留图标（文字仍留在 DOM 里，
+     用 `sr-only`），宽度变化走 `transition-[width]`。
+   - `Layout.tsx` 因此只剩一条 56px 的顶栏：返回按钮、🍑 徽标、当前页名、版本号；原来那条副标题、平台 chip、
+     页脚全部删掉，正文 `mx-auto max-w-6xl`。
+
+3. **页面骨架与信息层级**
+   - `packages/ui` 新增 `PageHeader`（`title / description / actions`）与 `Skeleton`（`tpr-shimmer`），
+     所有列表页与设置页统一换成它；详情页（文章 / 系列）保持自带 hero 里的 `<h1>`，避免一页两个 h1。
+   - 技术信息收进「设置 → 关于 / 当前数据库」：首页去掉 `databaseId · v · schema` 一行，改成「更新于 YYYY-MM-DD」；
+     文章页、系列页、精选卡片上的裸 id 全部移除（"条目已失效"这类错误提示保留 id，便于对照）；
+     设置页标题下原来那句"保存在 /appdata/settings.json"改成用户能懂的一句话。
+   - 空库首页换成 `HomeEmptyState`：一句"书库还是空的"、两个按钮（下载官方数据库 / 选择本地 .tpr），
+     不再把拖拽区当成首页主体；库里已有内容时顶部给「继续阅读」。
+
+4. **克制的动效**
+   - `packages/ui/src/motion.css` 只有 `transform` 与 `opacity` 两类动画（侧边栏宽度是唯一例外）：
+     `tpr-fade-in / rise-in / pop-in / star-bounce / shimmer / slide-down`、`.tpr-stagger > *` 用 `--i` 做 16ms 梯次、
+     `.tpr-pressable:active` 缩到 0.97。
+   - `apps/desktop/src/motion/` 四个小模块：`viewTransition`（`document.startViewTransition` 包裹路由与换风格，
+     不支持或要求减少动效时直接同步执行）、`stagger`（`STAGGER_LIMIT = 12`，第 12 条之后不再延迟）、
+     `presence`（进出场状态机）、`useDelayedFlag`（加载态延迟 150ms 出现，避免闪一下）。
+   - 减少动效有三层：设置里的 `reduceMotion` 写 `data-motion="reduced"`、系统 `prefers-reduced-motion`、
+     以及组件内的 `prefersReducedMotion(setting)`；三者任一成立时动画时长归零，布局不动。
+
+5. **新手引导与教程页**
+   - `onboarding/steps.ts` 定义两章九步（基础 6 步、进阶 3 步），每一步有标题、正文、可选链接与锚点 id
+     （`nav-home / nav-articles / nav-favorites / nav-import / nav-editor / nav-merge / nav-guide / nav-settings`）。
+   - `onboarding/tour.ts` 是纯函数状态机：`tourReducer`（start / next / prev / close）与
+     `shouldAutoStart`（`settingsReady && !onboardingCompleted && libraryStatus === 'empty' && !dismissedThisSession`）。
+   - `onboarding/anchor.ts` 的 `placeCard(anchor, viewport, card)` 决定卡片位置：有锚点时优先放右侧、
+     放不下改下方，高亮框外扩 4px，最后把卡片夹进 `[12, 视口 − 卡片 − 12]`；没有锚点（或锚点宽高为 0）则居中。
+   - `TourOverlay` 用 `.tpr-tour-mask` 压暗全场、`.tpr-tour-spotlight` 用 9999px 外阴影镂空当前锚点，
+     其余元素 `inert`；Esc 关闭，完成或跳过后写 `onboardingCompleted`。
+   - `/guide` 教程页把同一份 `TUTORIAL` 渲染成可读的九步，每章一个「重新播放」，设置 → 关于里也有入口。
+
+6. **设置项**：`uiStyle`、`onboardingCompleted`、`reduceMotion` 三个字段进 `settings.json`。
+   老用户的设置文件没有这三个字段：`uiStyle` 回退 `paper`，`onboardingCompleted` 视为 `true`（不打扰老用户），
+   `reduceMotion` 视为 `false`。
+
+**取舍**：
+
+- **风格 × 配色 × 明暗三个维度而不是"6 套主题"**：组合数是 3×5×2，写死在 CSS 里会膨胀成 30 组；
+  拆成三个维度后每套风格只声明自己的观感变量，配色与明暗各自叠加，新增一套风格只要加一个文件。
+- **不用动画库**：只有 fade/rise/pop/slide 四类，CSS keyframes 足够；引入 motion/framer 会让入口 chunk 多几十 KB，
+  而这里的动效目标是"不打断阅读"，不是表现力。
+- **引导只在空库且未完成时自动弹**：老用户升级后不该被教育一遍；有库的用户直接跳过引导。
+- **锚点定位用手写几何而不是 popper/floating-ui**：九步引导的锚点都是侧边栏里的定宽条目，右侧或下方二选一即可，
+  引入定位库反而是负担；边界夹取与"右侧放不下改下方"都有单元测试钉住。
+
+**验收**：
+
+- `corepack pnpm check` 全绿；主题 token 的对比度测试、`placeCard` 的几何测试、`tourReducer` 与
+  `shouldAutoStart` 的状态测试都在 `apps/desktop/test/` 下。
+- `pnpm dev:web` 里三套风格、五套配色、明暗两态两两组合切换正常，换风格时走一次 View Transition；
+  勾选「减少动效」后 `html[data-motion='reduced']` 生效，`.tpr-stagger` 子项与 `.tpr-enter-rise` 的 `animation-name` 变 `none`。
+- 清空本地设置后首次进入自动弹引导，走到第 6 步可以转入进阶章；跳过后刷新不再弹；
+  `/guide` 的「重新播放」能从第 1 步重来。
 
 ## 附：文档自检
 
