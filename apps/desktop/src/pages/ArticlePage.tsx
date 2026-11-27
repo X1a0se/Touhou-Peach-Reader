@@ -11,6 +11,8 @@ import { Markdown, Panel, R18Badge, TagChip } from '@tpr/ui';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FavoriteButton } from '../components/FavoriteButton.js';
 import { Link, useParams } from 'react-router';
+import { chapterIntent } from '../motion/interaction.js';
+import { useEntryMotion, useLocalEnter } from '../motion/useLocalEnter.js';
 import { useServices } from '../context.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
 import { imageSource } from '../lib/images.js';
@@ -74,9 +76,10 @@ function SeriesPager({
         {previous ? (
           <Link
             to={`/article/${previous.id}`}
+            state={chapterIntent('chapter-prev', previous.id)}
             aria-label={`上一篇：${previous.title}`}
             title={previous.title}
-            className="flex min-w-0 flex-col gap-0.5 rounded-lg px-3 py-2 transition-colors hover:bg-surface-strong"
+            className="tpr-pressable flex min-w-0 flex-col gap-0.5 rounded-lg px-3 py-2 transition-colors hover:bg-surface-strong"
           >
             <span className="text-[0.68rem] text-muted-foreground">← 上一篇</span>
             <span className="block w-full min-w-0 truncate font-medium">{previous.title}</span>
@@ -89,9 +92,10 @@ function SeriesPager({
         {next ? (
           <Link
             to={`/article/${next.id}`}
+            state={chapterIntent('chapter-next', next.id)}
             aria-label={`下一篇：${next.title}`}
             title={next.title}
-            className="flex min-w-0 flex-col items-end gap-0.5 rounded-lg px-3 py-2 text-right transition-colors hover:bg-surface-strong"
+            className="tpr-pressable flex min-w-0 flex-col items-end gap-0.5 rounded-lg px-3 py-2 text-right transition-colors hover:bg-surface-strong"
           >
             <span className="text-[0.68rem] text-muted-foreground">下一篇 →</span>
             <span className="block w-full min-w-0 truncate font-medium">{next.title}</span>
@@ -128,12 +132,16 @@ export function ArticlePage() {
   const [body, setBody] = useState<string | null>(null);
   const [bodyFor, setBodyFor] = useState<string | null>(null);
   const [bodyError, setBodyError] = useState<string | null>(null);
+  const [errorFor, setErrorFor] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const restoredFor = useRef<string | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const lastProgressRef = useRef(0);
   const lastScrollRef = useRef(0);
-  const wordCount = useMemo(() => (body === null ? null : countWords(body)), [body]);
+  const wordCount = useMemo(
+    () => (body === null || bodyFor !== id ? null : countWords(body)),
+    [body, bodyFor, id],
+  );
 
   const loaded = services.library.current();
   const view = snapshot && loaded ? getArticleView(snapshot, id, { dir: loaded.dir, join: services.platform.paths.join }) : null;
@@ -141,6 +149,11 @@ export function ArticlePage() {
   const seriesId = view?.series?.id ?? null;
   const seriesIndex = view?.series?.index ?? null;
   const saved = readingArticle(id);
+  const entryMotion = useEntryMotion('article', id, view !== null);
+  const headerRef = useLocalEnter<HTMLDivElement>(entryMotion);
+  // 只渲染当前文章的内容与错误，旧请求的回包不能覆盖新页面
+  const currentBody = bodyFor === id ? body : null;
+  const currentError = errorFor === id ? bodyError : null;
 
   useEffect(() => {
     if (!hasView) return;
@@ -148,6 +161,7 @@ export function ArticlePage() {
     setBody(null);
     setBodyFor(null);
     setBodyError(null);
+    setErrorFor(null);
     services.library
       .readContent(id)
       .then((text) => {
@@ -158,6 +172,7 @@ export function ArticlePage() {
       .catch((cause: unknown) => {
         if (cancelled) return;
         setBodyError(cause instanceof Error ? cause.message : String(cause));
+        setErrorFor(id);
       });
     return () => {
       cancelled = true;
@@ -299,7 +314,7 @@ export function ArticlePage() {
         <Panel className="p-6">
           <div className="flex flex-wrap items-start gap-5">
             {view.cover ? <CoverImage image={view.cover} toUrl={toUrl} /> : null}
-            <div className="min-w-0 flex-1">
+            <div ref={headerRef} className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 font-medium text-emerald-700 dark:text-emerald-300">
                   {TYPE_LABEL[article.type] ?? article.type}
@@ -361,7 +376,7 @@ export function ArticlePage() {
 
                 <dt className="text-muted-foreground">字数</dt>
                 <dd className="text-foreground">
-                  {bodyError !== null
+                  {currentError !== null
                     ? '—'
                     : wordCount === null
                       ? '载入中…'
@@ -409,15 +424,17 @@ export function ArticlePage() {
         {neighbors ? <SeriesPager neighbors={neighbors} where="top" /> : null}
 
         <Panel className="p-6">
-          {bodyError ? (
-            <p className="text-sm text-red-600 dark:text-red-300">正文文件缺失或无法读取：{bodyError}</p>
-          ) : body === null ? (
+          {currentError !== null ? (
+            <p className="text-sm text-red-600 dark:text-red-300">
+              正文文件缺失或无法读取：{currentError}
+            </p>
+          ) : currentBody === null ? (
             <p className="text-sm text-muted-foreground">正文载入中…</p>
-          ) : body.trim() === '' ? (
+          ) : currentBody.trim() === '' ? (
             <p className="text-sm text-muted-foreground">（正文为空）</p>
           ) : (
             <div className="reading" ref={bodyRef}>
-              <Markdown source={body} onLink={openExternal} />
+              <Markdown source={currentBody} onLink={openExternal} />
             </div>
           )}
         </Panel>

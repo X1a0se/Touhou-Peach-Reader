@@ -7,6 +7,7 @@ import { WordCount } from '../components/WordCount.js';
 import { useServices } from '../context.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
 import { imageSource } from '../lib/images.js';
+import { useEntryMotion, useLocalEnter } from '../motion/useLocalEnter.js';
 import { useReading } from '../reading/ReadingProvider.js';
 
 const STATUS_LABEL: Record<string, string> = {
@@ -30,6 +31,8 @@ export function SeriesPage() {
     snapshot && loaded
       ? getSeriesView(snapshot, id, { dir: loaded.dir, join: services.platform.paths.join })
       : null;
+  const entryMotion = useEntryMotion('series', id, view !== null);
+  const headerRef = useLocalEnter<HTMLDivElement>(entryMotion);
 
   if (status === 'loading') {
     return <p className="text-sm text-muted-foreground">载入中…</p>;
@@ -93,7 +96,7 @@ export function SeriesPage() {
             />
           ) : null}
 
-          <div className="flex min-w-0 flex-1 flex-col gap-3">
+          <div ref={headerRef} className="flex min-w-0 flex-1 flex-col gap-3">
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="rounded-full bg-violet-500/10 px-2 py-0.5 font-medium text-violet-700 dark:text-violet-300">
                 系列
