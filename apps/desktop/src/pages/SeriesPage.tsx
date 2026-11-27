@@ -9,6 +9,7 @@ import { useLibraryContext } from '../library/LibraryProvider.js';
 import { imageSource } from '../lib/images.js';
 import { useEntryMotion, useLocalEnter } from '../motion/useLocalEnter.js';
 import { useReading } from '../reading/ReadingProvider.js';
+import { tagSearchState } from '../search/tagIntent.js';
 
 const STATUS_LABEL: Record<string, string> = {
   ongoing: '连载中',
@@ -175,7 +176,11 @@ export function SeriesPage() {
             {(view.characterTags.length > 0 || view.plotTags.length > 0) && (
               <div className="flex flex-wrap gap-2">
                 {[...view.characterTags, ...view.plotTags].map((tag) => (
-                  <Link key={tag.id} to={`/search?q=${encodeURIComponent(tag.name)}`}>
+                  <Link
+                    key={tag.id}
+                    to={`/search?q=${encodeURIComponent(tag.name)}`}
+                    state={tagSearchState(tag)}
+                  >
                     <TagChip name={tag.name} category={tag.category} />
                   </Link>
                 ))}

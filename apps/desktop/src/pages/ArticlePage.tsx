@@ -17,6 +17,7 @@ import { useServices } from '../context.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
 import { imageSource } from '../lib/images.js';
 import { readingProgress, scrollTargetForProgress } from '../reading/progress.js';
+import { tagSearchState } from '../search/tagIntent.js';
 import { useReading } from '../reading/ReadingProvider.js';
 import { useSettingsContext } from '../settings/SettingsProvider.js';
 
@@ -413,7 +414,11 @@ export function ArticlePage() {
             <h2 className="text-sm font-medium text-muted-foreground">标签</h2>
             <div className="flex flex-wrap gap-2">
               {[...view.characterTags, ...view.plotTags].map((tag) => (
-                <Link key={tag.id} to={`/search?q=${encodeURIComponent(tag.name)}`}>
+                <Link
+                  key={tag.id}
+                  to={`/search?q=${encodeURIComponent(tag.name)}`}
+                  state={tagSearchState(tag)}
+                >
                   <TagChip name={tag.name} category={tag.category} />
                 </Link>
               ))}

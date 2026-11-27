@@ -1,6 +1,13 @@
 import { makeTag } from '@tpr/schema/testing';
 import { describe, expect, it } from 'vitest';
 import {
+  canonicalQuery,
+  readTagIntent,
+  resolveTagAck,
+  type SearchRequestIdentity,
+  tagSearchState,
+} from '../src/search/tagIntent.js';
+import {
   filterSearchTags,
   normalizeSelectedTags,
   TAG_CATEGORY_LABEL,
@@ -71,5 +78,89 @@ describe('搜索多标签辅助函数（Goal 25）', () => {
     const tags = [makeTag({ category: 'character', name: 'Reimu' })];
     expect(tagDisplayName('reimu', tags)).toBe('Reimu');
     expect(tagDisplayName('未知标签', tags)).toBe('未知标签');
+  });
+});
+
+const request = (overrides: Partial<SearchRequestIdentity> = {}): SearchRequestIdentity => ({
+  seq: 3,
+  query: '博丽灵梦',
+  filter: 'all',
+  tags: [],
+  ...overrides,
+});
+
+const ackInput = (overrides: Partial<Parameters<typeof resolveTagAck>[0]> = {}) => ({
+  intent: readTagIntent(tagSearchState({ id: 't_0000000000a1', name: '博丽灵梦' })),
+  navigationType: 'PUSH',
+  locationKey: 'key-1',
+  path: '/search?q=%E5%8D%9A%E4%B8%BD%E7%81%B5%E6%A2%A6',
+  previousPath: '/articles',
+  consumedKey: null,
+  status: 'done',
+  request: request(),
+  total: 12,
+  ...overrides,
+});
+
+describe('标签跳转搜索的意图与确认（Task 3）', () => {
+  it('标签链接的状态只带来源与预期查询，不冒充搜索参数', () => {
+    expect(tagSearchState({ id: 't_0000000000a1', name: '博丽灵梦' })).toEqual({
+      search: { source: 'tag', tagId: 't_0000000000a1', tagName: '博丽灵梦', query: '博丽灵梦' },
+    });
+  });
+
+  it('畸形或非标签状态一律当作没有意图', () => {
+    expect(readTagIntent(null)).toBeNull();
+    expect(readTagIntent({})).toBeNull();
+    expect(readTagIntent({ search: null })).toBeNull();
+    expect(readTagIntent({ search: { source: 'author', tagId: 't', tagName: '标签', query: '标签' } })).toBeNull();
+    expect(readTagIntent({ search: { source: 'tag', tagId: 't', tagName: '  ', query: '标签' } })).toBeNull();
+    expect(readTagIntent({ search: { source: 'tag', tagId: 't', tagName: '标签' } })).toBeNull();
+  });
+
+  it('与预期查询一致的结果确认一次，重复消费不再触发', () => {
+    expect(resolveTagAck(ackInput())).toEqual({ key: 'key-1:3', kind: 'results', total: 12 });
+    expect(resolveTagAck(ackInput({ consumedKey: 'key-1:3' }))).toBeNull();
+  });
+
+  it('零结果仍然确认，但归到空态标题', () => {
+    expect(resolveTagAck(ackInput({ total: 0, request: request({ seq: 7 }) }))).toEqual({
+      key: 'key-1:7',
+      kind: 'zero',
+      total: 0,
+    });
+  });
+
+  it('非 PUSH、未完成、无请求身份都不确认', () => {
+    expect(resolveTagAck(ackInput({ navigationType: 'POP' }))).toBeNull();
+    expect(resolveTagAck(ackInput({ navigationType: 'REPLACE' }))).toBeNull();
+    expect(resolveTagAck(ackInput({ status: 'running' }))).toBeNull();
+    expect(resolveTagAck(ackInput({ status: 'error' }))).toBeNull();
+    expect(resolveTagAck(ackInput({ request: null }))).toBeNull();
+    expect(resolveTagAck(ackInput({ intent: null }))).toBeNull();
+  });
+
+  it('手工改关键词、切筛选或勾选标签后意图作废', () => {
+    expect(resolveTagAck(ackInput({ request: request({ query: '雾雨魔理沙' }) }))).toBeNull();
+    expect(resolveTagAck(ackInput({ request: request({ filter: 'short' }) }))).toBeNull();
+    expect(resolveTagAck(ackInput({ request: request({ tags: ['日常'] }) }))).toBeNull();
+  });
+
+  it('慢返回的旧查询不会确认新页面（A→B 后 A 才回来）', () => {
+    const stale = ackInput({ intent: readTagIntent(tagSearchState({ id: 't_a', name: '标签A' })) });
+    expect(resolveTagAck({ ...stale, request: request({ query: '标签B' }) })).toBeNull();
+  });
+
+  it('查询比较忽略首尾空白，换一次导航可以再确认', () => {
+    expect(canonicalQuery('  博丽灵梦 ')).toBe('博丽灵梦');
+    expect(resolveTagAck(ackInput({ request: request({ query: ' 博丽灵梦 ' }) }))).not.toBeNull();
+    expect(resolveTagAck(ackInput({ consumedKey: 'key-0:9' }))).not.toBeNull();
+  });
+
+  it('同一查询原地再点一次不重新创建过渡', () => {
+    const path = '/search?q=tag';
+    expect(resolveTagAck(ackInput({ path, previousPath: path }))).toBeNull();
+    expect(resolveTagAck(ackInput({ path, previousPath: null }))).not.toBeNull();
+    expect(resolveTagAck(ackInput({ path, previousPath: '/search?q=other' }))).not.toBeNull();
   });
 });

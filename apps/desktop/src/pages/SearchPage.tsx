@@ -1,10 +1,15 @@
 import type { FilterKind } from '@tpr/core';
 import { Button, cn, EmptyState, PageHeader, Panel } from '@tpr/ui';
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link, useLocation, useNavigationType, useSearchParams } from 'react-router';
 import { useBlocklist } from '../blocklist/BlocklistProvider.js';
 import { useServices } from '../context.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
+import { canonicalPath } from '../motion/interaction.js';
+import { useLocalFlash } from '../motion/useLocalEnter.js';
+import { prefersReducedMotion } from '../motion/viewTransition.js';
+import { readTagIntent, resolveTagAck, type TagAck } from '../search/tagIntent.js';
+import { useSettingsContext } from '../settings/SettingsProvider.js';
 import { SearchResults } from '../search/SearchResults.js';
 import { SearchTagFilter } from '../search/SearchTagFilter.js';
 import {
@@ -46,6 +51,43 @@ export function SearchPage() {
     [tagParamKey],
   );
   const tagSelectionKey = JSON.stringify(tagParams);
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  // 记录本次导航的规范化地址：同一查询原地再点一次（新 key、同地址）不重播回执。
+  const path = canonicalPath(location.pathname, location.search);
+  const nav = useRef<{ key: string; path: string; previousPath: string | null } | null>(null);
+  if (nav.current === null || nav.current.key !== location.key) {
+    nav.current = { key: location.key, path, previousPath: nav.current?.path ?? null };
+  }
+  const { settings } = useSettingsContext();
+  const reduced = prefersReducedMotion(settings.reduceMotion);
+  const intent = useMemo(() => readTagIntent(location.state), [location.state]);
+  const [consumedKey, setConsumedKey] = useState<string | null>(null);
+  const [ack, setAck] = useState<TagAck | null>(null);
+  const nextAck = resolveTagAck({
+    intent,
+    navigationType,
+    locationKey: location.key,
+    path: nav.current.path,
+    previousPath: nav.current.previousPath,
+    consumedKey,
+    status: search.status,
+    request: search.request,
+    total: search.total,
+  });
+  useEffect(() => {
+    if (nextAck === null) return;
+    setConsumedKey(nextAck.key);
+    setAck(nextAck);
+  }, [nextAck]);
+  const countRef = useLocalFlash<HTMLParagraphElement>(
+    ack?.kind === 'results' ? ack.key : null,
+    reduced,
+  );
+  const emptyTitleRef = useLocalFlash<HTMLParagraphElement>(
+    ack?.kind === 'zero' ? ack.key : null,
+    reduced,
+  );
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [caret, setCaret] = useState(0);
   const [focused, setFocused] = useState(false);
@@ -132,7 +174,7 @@ export function SearchPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         title="搜索"
-        description={`${search.status === 'indexing' ? '正在建索引…' : search.status === 'done' ? `${search.total} 条 · ${search.tookMs} ms · 索引 ${search.indexSize}` : '按标题、正文、作者、标签检索'}`}
+        description={search.status === 'indexing' ? '正在建索引…' : '按标题、正文、作者、标签检索'}
       />
 
       <Panel className="p-4">
@@ -225,6 +267,12 @@ export function SearchPage() {
         ) : null}
       </Panel>
 
+      {search.status === 'done' && search.total > 0 ? (
+        <p ref={countRef} className="text-sm text-muted-foreground">
+          共 {search.total} 条结果 · {search.tookMs} ms · 索引 {search.indexSize}
+        </p>
+      ) : null}
+
       {libraryStatus !== 'ready' ? (
         <EmptyState
           title="还没有可搜索的数据库"
@@ -259,6 +307,7 @@ export function SearchPage() {
       {search.status === 'done' && search.total === 0 ? (
         <EmptyState
           icon="🍃"
+          titleRef={emptyTitleRef}
           title="没有找到匹配项"
           description="换个关键词、减少标签，或切换筛选条件。"
         />

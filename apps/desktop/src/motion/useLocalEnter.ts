@@ -78,3 +78,30 @@ export function useLocalEnter<T extends HTMLElement>(motion: LocalEnter | null):
 
   return ref;
 }
+
+/** 结果确认用的轻微淡入：只动 opacity，短到不打断阅读。 */
+export const LOCAL_FLASH_MS = 160;
+
+/**
+ * 在一段“已到达”的结果上播一次确认淡入。
+ * `key` 为 null 或减少动效开启时不播；同一 key 重渲染不会重播。
+ */
+export function useLocalFlash<T extends HTMLElement>(
+  key: string | null,
+  reduced: boolean,
+): RefObject<T | null> {
+  const ref = useRef<T | null>(null);
+
+  useEffect(() => {
+    const element = ref.current;
+    if (element === null || key === null || reduced) return;
+    if (typeof element.animate !== 'function') return;
+    const animation = element.animate([{ opacity: 0.72 }, { opacity: 1 }], {
+      duration: LOCAL_FLASH_MS,
+      easing: EASING,
+    });
+    return () => animation.cancel();
+  }, [key, reduced]);
+
+  return ref;
+}

@@ -2,6 +2,7 @@ import type { TagRef } from '@tpr/core';
 import { TagChip, cn } from '@tpr/ui';
 import { useState } from 'react';
 import { Link } from 'react-router';
+import { tagSearchState } from '../search/tagIntent.js';
 
 export interface TagLinksProps {
   tags: readonly TagRef[];
@@ -27,8 +28,9 @@ export function TagLinks({ tags, limit = 3, className }: TagLinksProps) {
         <Link
           key={tag.id}
           to={`/search?q=${encodeURIComponent(tag.name)}`}
+          state={tagSearchState(tag)}
           title={`搜索「${tag.name}」`}
-          className="rounded-full transition-opacity hover:opacity-75"
+          className="tpr-pressable rounded-full transition-opacity hover:opacity-75"
         >
           <TagChip name={tag.name} category={tag.category} />
         </Link>

@@ -1,5 +1,6 @@
 import type { FilterKind, SearchItem, Services } from '@tpr/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { canonicalQuery, type SearchRequestIdentity } from './tagIntent.js';
 import { normalizeSelectedTags } from './tags.js';
 
 export type SearchStatus = 'idle' | 'indexing' | 'running' | 'done' | 'error';
@@ -11,6 +12,8 @@ export interface SearchState {
   tookMs: number;
   indexSize: number;
   error: string | null;
+  /** 这批结果对应的请求身份；未完成或已清空时为 null。 */
+  request: SearchRequestIdentity | null;
 }
 
 const EMPTY: SearchState = {
@@ -20,6 +23,7 @@ const EMPTY: SearchState = {
   tookMs: 0,
   indexSize: 0,
   error: null,
+  request: null,
 };
 
 export interface SearchController extends SearchState {
@@ -104,6 +108,7 @@ export function useSearch(
             tookMs: result.tookMs,
             indexSize: result.indexSize,
             error: null,
+            request: { seq: current, query: canonicalQuery(trimmed), filter, tags },
           });
         })
         .catch((cause: unknown) => {
