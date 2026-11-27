@@ -1,5 +1,5 @@
 import type { GitHubError } from '@tpr/core';
-import { Button, DropZone, Panel, ProgressBar, SectionHeading } from '@tpr/ui';
+import { Button, DropZone, PageHeader, Panel, ProgressBar } from '@tpr/ui';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { useServices } from '../context.js';
@@ -86,8 +86,7 @@ export function ImportPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <SectionHeading
-        eyebrow="入口"
+      <PageHeader
         title="导入数据库"
         description="拖入 .tpr 包、从本地选择，或填 GitHub 仓库 / release 地址在线下载；导入时会自动合并同类别同名标签。"
       />

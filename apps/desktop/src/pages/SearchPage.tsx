@@ -1,5 +1,5 @@
 import type { FilterKind } from '@tpr/core';
-import { Button, cn, EmptyState, Panel, SectionHeading } from '@tpr/ui';
+import { Button, cn, EmptyState, PageHeader, Panel } from '@tpr/ui';
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useBlocklist } from '../blocklist/BlocklistProvider.js';
@@ -129,9 +129,8 @@ export function SearchPage() {
   };
 
   return (
-    <div className="flex flex-col gap-5">
-      <SectionHeading
-        eyebrow="检索"
+    <div className="flex flex-col gap-6">
+      <PageHeader
         title="搜索"
         description={`${search.status === 'indexing' ? '正在建索引…' : search.status === 'done' ? `${search.total} 条 · ${search.tookMs} ms · 索引 ${search.indexSize}` : '按标题、正文、作者、标签检索'}`}
       />

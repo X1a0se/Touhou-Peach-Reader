@@ -1,17 +1,26 @@
 import { hasR18PlotTag, resolveTags } from '@tpr/core';
-import { Button, DropZone, EmptyState, Panel, R18Badge, SectionHeading, StatTile } from '@tpr/ui';
-import { Link } from 'react-router';
+import { Button, EmptyState, Panel, R18Badge, SectionHeading, StatTile } from '@tpr/ui';
+import { Link, useNavigate } from 'react-router';
+import { HomeEmptyState } from '../components/HomeEmptyState.js';
 import { RandomSection } from '../components/RandomSection.js';
 import { TagLinks } from '../components/TagLinks.js';
 import { WordCount } from '../components/WordCount.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
 import { readFileBytes } from '../library/useLibrary.js';
+import { useReading } from '../reading/ReadingProvider.js';
 
 const count = (value: number | undefined): string => (value === undefined ? '—' : String(value));
+
+const percent = (progress: number): string =>
+  `${Math.round(Math.min(1, Math.max(0, progress)) * 100)}%`;
 
 export function HomePage() {
   const library = useLibraryContext();
   const { importBytes, exportAll, pickAndImport, busy, snapshot, status } = library;
+  const navigate = useNavigate();
+  const { history } = useReading();
+  // 足迹按最近阅读倒序；跳过文章已被删除（to 为空）的条目。
+  const continueEntry = history.find((entry) => entry.to !== null) ?? null;
 
   return (
     <div className="flex flex-col gap-6">
@@ -29,20 +38,54 @@ export function HomePage() {
       {status === 'loading' && <p className="text-sm text-muted-foreground">正在载入本地数据库…</p>}
 
       {status === 'empty' && (
-        <Panel className="py-4">
-          <DropZone
-            busy={busy}
-            onFiles={(files) => {
-              const file = files[0];
-              if (file) void readFileBytes(file).then(importBytes);
-            }}
-            onPick={() => void pickAndImport()}
-          />
-        </Panel>
+        <HomeEmptyState
+          busy={busy}
+          onDownload={() => navigate('/import')}
+          onPick={() => void pickAndImport()}
+          onFiles={(files) => {
+            const file = files[0];
+            if (file) void readFileBytes(file).then(importBytes);
+          }}
+        />
       )}
 
       {status === 'ready' && snapshot && (
         <>
+          {continueEntry !== null && (
+            <Panel className="flex flex-wrap items-center justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-[0.68rem] font-semibold tracking-[0.2em] text-accent uppercase">
+                  继续阅读
+                </p>
+                <Link
+                  to={continueEntry.to ?? '/'}
+                  className="mt-1 block truncate text-lg font-medium hover:text-accent"
+                >
+                  {continueEntry.title}
+                </Link>
+                <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                  {continueEntry.series !== null ? (
+                    <span>
+                      《{continueEntry.series.title}》
+                      {continueEntry.series.index === null ? '' : ` 第 ${continueEntry.series.index} 篇`}
+                    </span>
+                  ) : (
+                    <span>短篇</span>
+                  )}
+                  <span aria-hidden>·</span>
+                  <span>上次阅读 {continueEntry.lastReadAt.slice(0, 10)}</span>
+                  <span aria-hidden>·</span>
+                  <span>已读 {percent(continueEntry.progress)}</span>
+                </p>
+              </div>
+              <Link to={continueEntry.to ?? '/'}>
+                <Button variant="primary" size="sm">
+                  继续阅读
+                </Button>
+              </Link>
+            </Panel>
+          )}
+
           <Panel className="relative overflow-hidden p-6">
             <div
               aria-hidden
@@ -53,12 +96,11 @@ export function HomePage() {
                 <p className="text-[0.68rem] font-semibold tracking-[0.2em] text-accent uppercase">
                   当前数据库
                 </p>
-                <h2 className="mt-1 truncate text-2xl font-semibold tracking-tight">
+                <h2 className="tpr-heading mt-1 truncate text-2xl font-semibold tracking-tight">
                   {snapshot.manifest.name}
                 </h2>
-                <p className="mt-1 font-mono text-xs text-muted-foreground">
-                  {snapshot.manifest.databaseId} · v{snapshot.manifest.version} · schema{' '}
-                  {snapshot.manifest.schemaVersion}
+                <p className="mt-1 text-xs text-muted-foreground">
+                  更新于 {snapshot.manifest.updatedAt.slice(0, 10)}
                 </p>
               </div>
               <Button onClick={() => void exportAll()} disabled={busy}>
@@ -116,9 +158,8 @@ export function HomePage() {
                       </span>
                       {hasR18PlotTag(snapshot, article.plotTagIds) ? <R18Badge /> : null}
                       <span className="truncate group-hover:text-accent">{article.title}</span>
-                      <span className="ml-auto flex shrink-0 items-center gap-2 font-mono text-[0.65rem] text-muted-foreground">
+                      <span className="ml-auto shrink-0 font-mono text-[0.65rem] text-muted-foreground">
                         <WordCount ids={[article.id]} className="font-sans" />
-                        <span>{article.id}</span>
                       </span>
                     </Link>
                     <TagLinks
@@ -158,14 +199,6 @@ export function HomePage() {
             />
           )}
         </>
-      )}
-
-      {status === 'ready' && (
-        <p className="text-sm">
-          <Link to="/search" className="text-accent hover:underline">
-            去搜索 →
-          </Link>
-        </p>
       )}
     </div>
   );

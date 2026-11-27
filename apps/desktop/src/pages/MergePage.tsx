@@ -1,5 +1,5 @@
 import type { CollectionKey, Decision, MergePreview, ProgressUpdate } from '@tpr/core';
-import { Button, EmptyState, Panel, ProgressBar, SectionHeading, StatTile } from '@tpr/ui';
+import { Button, EmptyState, PageHeader, Panel, ProgressBar, StatTile } from '@tpr/ui';
 import { useRef, useState } from 'react';
 import { useServices } from '../context.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
@@ -91,9 +91,8 @@ export function MergePage() {
   const report = preview?.result.report ?? null;
 
   return (
-    <div className="flex flex-col gap-5">
-      <SectionHeading
-        eyebrow="数据"
+    <div className="flex flex-col gap-6">
+      <PageHeader
         title="合并数据库"
         description="选一个 .tpr 与当前库按 id 归并：时间戳较新的版本胜出，同一时刻内容不同才需要你裁决。合并只改本地库，不会动对方的包。"
       />

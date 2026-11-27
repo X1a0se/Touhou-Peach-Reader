@@ -1,4 +1,4 @@
-import { Button, EmptyState, Panel, SectionHeading } from '@tpr/ui';
+import { Button, EmptyState, PageHeader, Panel } from '@tpr/ui';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { useServices } from '../context.js';
@@ -21,11 +21,7 @@ export function CreditsPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <SectionHeading
-        eyebrow="致谢"
-        title="特别鸣谢"
-        description="来自当前数据库的 credits.json，随库更新；数据库作者可以在这里署名。"
-      />
+      <PageHeader title="特别鸣谢" description="来自当前数据库的 credits.json，随库更新；数据库作者可以在这里署名。" />
 
       {error ? (
         <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-600 dark:text-red-300">

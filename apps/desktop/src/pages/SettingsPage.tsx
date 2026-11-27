@@ -14,9 +14,11 @@ import type {
   UpdateCheck,
   WallpaperSettings,
 } from '@tpr/core';
-import { Button, Panel, SectionHeading } from '@tpr/ui';
+import { Button, PageHeader, Panel, SectionHeading } from '@tpr/ui';
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router';
 import { useBlocklist } from '../blocklist/BlocklistProvider.js';
+import { StylePicker } from '../components/StylePicker.js';
 import { useServices } from '../context.js';
 import {
   FONT_ACCEPT,
@@ -28,7 +30,7 @@ import {
 import { useLibraryContext } from '../library/LibraryProvider.js';
 import { getAppRuntimeInfo, hasTauriInvoke, type AppRuntimeInfo } from '../platform/app-info.js';
 import { pickWallpaperFile } from '../platform/files.js';
-import { useSettingsContext } from '../settings/SettingsProvider.js';
+import { resolveDark, useSettingsContext } from '../settings/SettingsProvider.js';
 
 const describe = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -69,6 +71,16 @@ const PALETTES: { id: PaletteId; label: string; hint: string; swatch: string }[]
     hint: '水墨灰阶',
     swatch: 'linear-gradient(135deg, oklch(0.92 0.004 260), oklch(0.42 0.02 265))',
   },
+];
+
+const SECTIONS: { id: string; label: string }[] = [
+  { id: 'appearance', label: '外观' },
+  { id: 'typography', label: '阅读排版' },
+  { id: 'wallpaper', label: '壁纸' },
+  { id: 'blocklist', label: '屏蔽标签' },
+  { id: 'source', label: '数据库源' },
+  { id: 'app-update', label: '程序更新' },
+  { id: 'about', label: '关于' },
 ];
 
 const inputClass =
@@ -220,6 +232,14 @@ export function SettingsPage() {
   const library = useLibraryContext();
   const { settings, ready, save } = useSettingsContext();
   const blocklist = useBlocklist();
+  const navigate = useNavigate();
+
+  const scrollToSection = (id: string): void => {
+    document.getElementById(`settings-${id}`)?.scrollIntoView({
+      behavior: settings.reduceMotion ? 'auto' : 'smooth',
+      block: 'start',
+    });
+  };
 
   const snapshot = library.snapshot;
   const currentVersion = snapshot?.manifest.version ?? null;
@@ -473,17 +493,55 @@ export function SettingsPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <SectionHeading
-        eyebrow="偏好"
+      <PageHeader
         title="设置"
         description={`保存在 ${services.settings.path}；不进数据库、不随导出带走。`}
       />
+      <nav aria-label="设置分区" className="flex flex-wrap gap-1.5">
+        {SECTIONS.map((section) => (
+          <button
+            key={section.id}
+            type="button"
+            onClick={() => scrollToSection(section.id)}
+            className="tpr-pressable rounded-full border border-border bg-surface/60 px-3 py-1 text-xs text-muted-foreground transition-colors hover:bg-surface-strong hover:text-foreground"
+          >
+            {section.label}
+          </button>
+        ))}
+      </nav>
 
       {error !== null && <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-600 dark:text-red-300">{error}</p>}
       {status !== null && <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-700 dark:text-emerald-300">{status}</p>}
 
-      <Panel className="grid gap-4">
-        <SectionHeading title="外观" description="配色跟随全局，明暗可与系统同步。" />
+      <Panel id="settings-appearance" className="grid scroll-mt-24 gap-4">
+        <SectionHeading
+          title="外观"
+          description="界面风格、配色与明暗互相独立；明暗可与系统同步。"
+        />
+        <div className="grid gap-2">
+          <span className="text-sm font-medium">界面风格</span>
+          <StylePicker
+            value={settings.uiStyle}
+            palette={settings.palette}
+            dark={resolveDark(settings.theme)}
+            onChange={(uiStyle) => void persist({ uiStyle })}
+          />
+        </div>
+        <label className="flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="mt-1 shrink-0 accent-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
+            checked={settings.reduceMotion}
+            disabled={!ready}
+            onChange={(event) => void persist({ reduceMotion: event.target.checked })}
+          />
+          <span>
+            减少动效
+            <span className="mt-0.5 block text-xs text-muted-foreground">
+              关闭页面切换、列表淡入等动画；系统已开启「减少动态效果」时会自动生效。
+            </span>
+          </span>
+        </label>
         <div className="grid gap-2">
           <span className="text-sm font-medium">配色</span>
           <div className="flex flex-wrap gap-2" role="group" aria-label="配色">
@@ -532,7 +590,7 @@ export function SettingsPage() {
         </div>
       </Panel>
 
-      <Panel className="grid gap-5">
+      <Panel id="settings-typography" className="grid scroll-mt-24 gap-5">
         <SectionHeading
           title="阅读排版"
           description="只作用于文章正文；足迹与系列进度不受影响。滑动后松手即保存。"
@@ -738,7 +796,18 @@ export function SettingsPage() {
         </label>
       </Panel>
 
-      <Panel className="grid gap-4">
+      <Panel id="settings-wallpaper" className="grid scroll-mt-24 gap-4">
+        <SectionHeading
+          title="壁纸"
+          description="主界面与文章页各用一张；图片会复制进应用数据目录，不随数据库导出。"
+        />
+        <div className="grid gap-4 lg:grid-cols-2">
+          <WallpaperSlot slot="home" label="主界面壁纸" hint="显示在所有列表页背景" />
+          <WallpaperSlot slot="article" label="文章页壁纸" hint="仅文章详情页背景" />
+        </div>
+      </Panel>
+
+      <Panel id="settings-blocklist" className="grid scroll-mt-24 gap-4">
         <SectionHeading
           title="屏蔽标签"
           description="被屏蔽标签的文章、系列与标签本身会从搜索结果中排除；可在搜索页临时关闭。"
@@ -808,18 +877,7 @@ export function SettingsPage() {
         </div>
       </Panel>
 
-      <Panel className="grid gap-4">
-        <SectionHeading
-          title="壁纸"
-          description="主界面与文章页各用一张；图片会复制进应用数据目录，不随数据库导出。"
-        />
-        <div className="grid gap-4 lg:grid-cols-2">
-          <WallpaperSlot slot="home" label="主界面壁纸" hint="显示在所有列表页背景" />
-          <WallpaperSlot slot="article" label="文章页壁纸" hint="仅文章详情页背景" />
-        </div>
-      </Panel>
-
-      <Panel className="grid gap-4">
+      <Panel id="settings-source" className="grid scroll-mt-24 gap-4">
         <SectionHeading
           title="数据库源"
           description="「检查更新 / 重新下载」与导入页共用这个地址；内置默认指向本项目的 GitHub 最新 Release。"
@@ -927,7 +985,7 @@ export function SettingsPage() {
         {repoError !== null && <p className="text-xs text-red-500">{repoError}</p>}
       </Panel>
 
-      <Panel className="grid gap-3">
+      <Panel id="settings-app-update" className="grid scroll-mt-24 gap-3">
         <SectionHeading
           title="程序更新"
           description="从 GitHub Release 的程序资产名中解析最新版本，并与当前 exe 版本比较。"
@@ -977,7 +1035,7 @@ export function SettingsPage() {
         ) : null}
       </Panel>
 
-      <Panel className="grid gap-3">
+      <Panel id="settings-about" className="grid scroll-mt-24 gap-3">
         <SectionHeading
           title="关于"
           description="确认当前跑的是安装版还是免安装版；版本号来自 exe 自身，不是仓库里的 package.json。"
@@ -1000,6 +1058,10 @@ export function SettingsPage() {
                     ? '读取失败（详情见控制台）'
                     : '浏览器预览（无 Tauri）'}
             </dd>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <dt className="w-20 shrink-0 text-muted-foreground">平台类型</dt>
+            <dd>{hasTauriInvoke() ? '桌面端（Tauri）' : '浏览器预览'}</dd>
           </div>
           <div className="flex flex-wrap gap-2">
             <dt className="w-20 shrink-0 text-muted-foreground">程序路径</dt>
@@ -1028,6 +1090,12 @@ export function SettingsPage() {
           升级：双击仓库根目录「发布更新.cmd」，或执行 `corepack pnpm release` —— 会重建、覆盖安装版、刷新
           `dist/portable/` 免安装目录，并核对两版版本号。
         </p>
+        <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
+          <Button size="sm" onClick={() => navigate('/guide')}>
+            重新查看新手教程
+          </Button>
+          <span className="text-xs text-muted-foreground">两章九步，随时可以重看。</span>
+        </div>
       </Panel>
 
       <Panel className="grid gap-3">
@@ -1074,11 +1142,21 @@ export function SettingsPage() {
               >
                 {renaming ? '保存中…' : '保存名称'}
               </Button>
-              <span className="break-all font-mono text-xs text-muted-foreground">
-                {snapshot.manifest.databaseId} · schema {snapshot.manifest.schemaVersion} · 包版本{' '}
-                {currentVersion ?? '—'}
-              </span>
             </div>
+            <dl className="grid gap-1 border-t border-border pt-3 text-xs text-muted-foreground">
+              <div className="flex gap-2">
+                <dt className="w-24 shrink-0">databaseId</dt>
+                <dd className="break-all font-mono">{snapshot.manifest.databaseId}</dd>
+              </div>
+              <div className="flex gap-2">
+                <dt className="w-24 shrink-0">schema 版本</dt>
+                <dd className="font-mono">{snapshot.manifest.schemaVersion}</dd>
+              </div>
+              <div className="flex gap-2">
+                <dt className="w-24 shrink-0">包版本</dt>
+                <dd className="font-mono">{currentVersion ?? '—'}</dd>
+              </div>
+            </dl>
             {nameError !== null && <p className="text-xs text-red-500">{nameError}</p>}
             {nameNotice !== null && (
               <p className="text-xs text-emerald-600 dark:text-emerald-300">{nameNotice}</p>

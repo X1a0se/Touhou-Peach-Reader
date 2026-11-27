@@ -1,4 +1,4 @@
-import { Button, EmptyState, Panel, R18Badge, SectionHeading, cn } from '@tpr/ui';
+import { Button, EmptyState, PageHeader, Panel, R18Badge, cn } from '@tpr/ui';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { TagLinks } from '../components/TagLinks.js';
@@ -20,12 +20,8 @@ export function FavoritesPage() {
   const list = tab === 'articles' ? entries.articles : entries.series;
 
   return (
-    <div className="flex flex-col gap-5">
-      <SectionHeading
-        eyebrow="书架"
-        title="收藏夹"
-        description="收藏保存在 user/{databaseId}.json，不随数据库导出。"
-      />
+    <div className="flex flex-col gap-6">
+      <PageHeader title="收藏夹" description="收藏保存在 user/{databaseId}.json，不随数据库导出。" />
 
       <div className="flex gap-2">
         {TABS.map((item) => {

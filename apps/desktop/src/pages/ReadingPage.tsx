@@ -1,4 +1,4 @@
-import { Button, EmptyState, Panel, R18Badge, SectionHeading } from '@tpr/ui';
+import { Button, EmptyState, PageHeader, Panel, R18Badge } from '@tpr/ui';
 import { Link } from 'react-router';
 import { TagLinks } from '../components/TagLinks.js';
 import { useReading } from '../reading/ReadingProvider.js';
@@ -31,12 +31,8 @@ export function ReadingPage() {
   const { history, removeHistory, clearHistory } = useReading();
 
   return (
-    <div className="flex flex-col gap-5">
-      <SectionHeading
-        eyebrow="阅读"
-        title="阅读足迹"
-        description="阅读位置与系列进度只保存在本机，不随数据库导出。"
-      />
+    <div className="flex flex-col gap-6">
+      <PageHeader title="阅读足迹" description="阅读位置与系列进度只保存在本机，不随数据库导出。" />
 
       <div className="flex flex-wrap items-center gap-2">
         {history.length > 0 ? (

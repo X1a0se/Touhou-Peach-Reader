@@ -1,5 +1,5 @@
 import { type FeaturedPage as FeaturedPageKind, getFeaturedCards } from '@tpr/core';
-import { Button, EmptyState, Panel, R18Badge, SectionHeading } from '@tpr/ui';
+import { Button, EmptyState, PageHeader, Panel, R18Badge } from '@tpr/ui';
 import { Link } from 'react-router';
 import { TagLinks } from '../components/TagLinks.js';
 import { WordCount } from '../components/WordCount.js';
@@ -28,11 +28,7 @@ export function FeaturedPage({ page }: { page: FeaturedPageKind }) {
 
   return (
     <div className="flex flex-col gap-6">
-      <SectionHeading
-        eyebrow="推荐"
-        title={TITLE[page]}
-        description="推荐语全部来自数据库的 featured.json。"
-      />
+      <PageHeader title={TITLE[page]} description="推荐语全部来自数据库的 featured.json。" />
 
       {status === 'loading' && <p className="text-sm text-muted-foreground">载入中…</p>}
 

@@ -6,7 +6,7 @@ import {
   hasR18PlotTag,
   resolveTags,
 } from '@tpr/core';
-import { Button, EmptyState, R18Badge, SectionHeading, cn } from '@tpr/ui';
+import { Button, EmptyState, PageHeader, R18Badge, cn } from '@tpr/ui';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { TagLinks } from '../components/TagLinks.js';
@@ -222,9 +222,8 @@ export function ArticlesPage() {
   };
 
   return (
-    <div className="flex flex-col gap-5">
-      <SectionHeading
-        eyebrow="浏览"
+    <div className="flex flex-col gap-6">
+      <PageHeader
         title="文章库"
         description={`共 ${snapshot?.articles.length ?? 0} 篇；同一系列 ≥2 篇会自动折叠，可展开；点标签可按该标签搜索，点击封面或标题进入详情。`}
       />
