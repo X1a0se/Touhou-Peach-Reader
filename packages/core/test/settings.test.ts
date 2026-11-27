@@ -370,3 +370,52 @@ describe('settings: 阅读排版', () => {
     expect(parseSettings({ fonts })?.fonts).toHaveLength(20);
   });
 });
+
+describe('settings: 新手引导完成标记', () => {
+  it('全新安装（没有设置文件）默认未完成', async () => {
+    const platform = createMemoryPlatform({ dataDir: '/app' });
+    expect((await createSettings(platform).load()).onboardingCompleted).toBe(false);
+  });
+
+  it('已有设置文件但缺字段：视为老用户，已完成', () => {
+    expect(parseSettings({ theme: 'dark' })?.onboardingCompleted).toBe(true);
+  });
+
+  it('显式 false 保持 false，非布尔值视为已完成', () => {
+    expect(parseSettings({ onboardingCompleted: false })?.onboardingCompleted).toBe(false);
+    expect(parseSettings({ onboardingCompleted: 'no' })?.onboardingCompleted).toBe(true);
+  });
+
+  it('设置文件存在但不是合法 JSON：回退默认值，但视为已完成', async () => {
+    const platform = createMemoryPlatform({ dataDir: '/app' });
+    await platform.fs.writeText('/app/settings.json', '{oops');
+    const loaded = await createSettings(platform).load();
+    expect(loaded.onboardingCompleted).toBe(true);
+    expect(loaded.theme).toBe(DEFAULT_SETTINGS.theme);
+  });
+
+  it('界面风格：缺省和非法值都回退 paper', () => {
+    expect(parseSettings({})?.uiStyle).toBe('paper');
+    expect(parseSettings({ uiStyle: 'night' })?.uiStyle).toBe('night');
+    expect(parseSettings({ uiStyle: 'classic' })?.uiStyle).toBe('paper');
+  });
+
+  it('减少动效：缺省 false，只接受布尔值', () => {
+    expect(parseSettings({})?.reduceMotion).toBe(false);
+    expect(parseSettings({ reduceMotion: true })?.reduceMotion).toBe(true);
+    expect(parseSettings({ reduceMotion: 1 })?.reduceMotion).toBe(false);
+  });
+
+  it('保存后重开读回，且不动其它字段', async () => {
+    const platform = createMemoryPlatform({ dataDir: '/app' });
+    const first = createSettings(platform);
+    await first.load();
+    await first.save({ theme: 'dark' });
+    await first.save({ onboardingCompleted: true, uiStyle: 'minimal' });
+    const loaded = await createSettings(platform).load();
+    expect(loaded.onboardingCompleted).toBe(true);
+    expect(loaded.uiStyle).toBe('minimal');
+    expect(loaded.theme).toBe('dark');
+  });
+});
+

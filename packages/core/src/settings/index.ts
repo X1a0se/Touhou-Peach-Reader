@@ -22,6 +22,11 @@ export type PaletteId = 'peach' | 'bamboo' | 'moon' | 'scarlet' | 'ink';
 
 export const PALETTE_IDS = ['peach', 'bamboo', 'moon', 'scarlet', 'ink'] as const;
 
+/** 界面风格（前端重构）：纸本书斋 / 极简现代 / 幻想夜色，见 docs/design/frontend-refresh */
+export type UiStyleId = 'paper' | 'minimal' | 'night';
+
+export const UI_STYLES = ['paper', 'minimal', 'night'] as const;
+
 /** 壁纸槽位：主界面与文章页各一份 */
 export interface WallpaperSettings {
   /** 存储在 `$APPDATA/wallpapers/` 下的文件名；空串 = 未设置 */
@@ -43,6 +48,12 @@ export interface AppSettings {
   theme: ThemeMode;
   /** 配色方案（Goal 14） */
   palette: PaletteId;
+  /** 界面风格（前端重构）；老用户的设置文件缺此字段时回退 paper */
+  uiStyle: UiStyleId;
+  /** 新手引导是否已完成或跳过；老用户的设置文件缺此字段时视为 true */
+  onboardingCompleted: boolean;
+  /** 是否强制减少动效（false = 跟随系统 prefers-reduced-motion） */
+  reduceMotion: boolean;
   /** 主界面（Layout）与文章详情页各自一张壁纸（Goal 14） */
   wallpapers: { home: WallpaperSettings; article: WallpaperSettings };
   /** 界面语言，v1 只有 zh-CN（见设计 U2） */
@@ -68,6 +79,9 @@ export interface AppSettings {
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'system',
   palette: 'peach',
+  uiStyle: 'paper',
+  onboardingCompleted: false,
+  reduceMotion: false,
   wallpapers: { home: { ...DEFAULT_WALLPAPER }, article: { ...DEFAULT_WALLPAPER } },
   language: 'zh-CN',
   defaultSource: DEFAULT_DATABASE_SOURCE,
@@ -106,6 +120,12 @@ function asPalette(value: unknown): PaletteId {
   return (PALETTE_IDS as readonly string[]).includes(String(value))
     ? (value as PaletteId)
     : 'peach';
+}
+
+function asUiStyle(value: unknown): UiStyleId {
+  return (UI_STYLES as readonly string[]).includes(String(value))
+    ? (value as UiStyleId)
+    : 'paper';
 }
 
 function parseWallpaper(value: unknown): WallpaperSettings {
@@ -155,6 +175,10 @@ export function parseSettings(value: unknown): AppSettings | null {
   const next: AppSettings = {
     theme: asTheme(raw.theme),
     palette: asPalette(raw.palette),
+    uiStyle: asUiStyle(raw.uiStyle),
+    onboardingCompleted:
+      typeof raw.onboardingCompleted === 'boolean' ? raw.onboardingCompleted : true,
+    reduceMotion: raw.reduceMotion === true,
     wallpapers: {
       home: parseWallpaper(wallpapersSource.home),
       article: parseWallpaper(wallpapersSource.article),
@@ -242,6 +266,9 @@ function sanitize(input: AppSettings): AppSettings {
   const next: AppSettings = {
     theme: input.theme,
     palette: asPalette(input.palette),
+    uiStyle: asUiStyle(input.uiStyle),
+    onboardingCompleted: input.onboardingCompleted === true,
+    reduceMotion: input.reduceMotion === true,
     wallpapers: {
       home: parseWallpaper(input.wallpapers?.home),
       article: parseWallpaper(input.wallpapers?.article),
@@ -279,16 +306,18 @@ export function createSettings(platform: Platform): SettingsService {
   let loaded = false;
   let loading: Promise<AppSettings> | null = null;
 
+  /** 设置文件存在（无论好坏）就说明是老用户：引导已完成，不再自动弹 */
   async function read(): Promise<SettingsLoadResult> {
     if (!(await platform.fs.exists(path))) {
       return { settings: { ...DEFAULT_SETTINGS } };
     }
+    const existing: AppSettings = { ...DEFAULT_SETTINGS, onboardingCompleted: true };
     let text: string;
     try {
       text = await platform.fs.readText(path);
     } catch (cause) {
       return {
-        settings: { ...DEFAULT_SETTINGS },
+        settings: existing,
         warning: `设置文件无法读取，已使用默认设置：${cause instanceof Error ? cause.message : String(cause)}`,
       };
     }
@@ -297,13 +326,13 @@ export function createSettings(platform: Platform): SettingsService {
       parsed = JSON.parse(text);
     } catch {
       return {
-        settings: { ...DEFAULT_SETTINGS },
+        settings: existing,
         warning: '设置文件不是合法 JSON，已使用默认设置',
       };
     }
     const result = parseSettings(parsed);
     if (result === null) {
-      return { settings: { ...DEFAULT_SETTINGS }, warning: '设置文件字段不合法，已使用默认设置' };
+      return { settings: existing, warning: '设置文件字段不合法，已使用默认设置' };
     }
     return { settings: sanitize(result) };
   }
