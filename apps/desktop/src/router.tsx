@@ -16,6 +16,7 @@ const CreditsPage = lazy(() => import('./pages/CreditsPage.js').then((m) => ({ d
 const EditorPage = lazy(() => import('./pages/EditorPage.js').then((m) => ({ default: m.EditorPage })));
 const FavoritesPage = lazy(() => import('./pages/FavoritesPage.js').then((m) => ({ default: m.FavoritesPage })));
 const FeaturedPage = lazy(() => import('./pages/FeaturedPage.js').then((m) => ({ default: m.FeaturedPage })));
+const GuidePage = lazy(() => import('./pages/GuidePage.js').then((m) => ({ default: m.GuidePage })));
 const ImportPage = lazy(() => import('./pages/ImportPage.js').then((m) => ({ default: m.ImportPage })));
 const MergePage = lazy(() => import('./pages/MergePage.js').then((m) => ({ default: m.MergePage })));
 const ReadingPage = lazy(() => import('./pages/ReadingPage.js').then((m) => ({ default: m.ReadingPage })));
@@ -38,6 +39,7 @@ export const router = createHashRouter([
       { path: 'editor', element: <EditorPage /> },
       { path: 'merge', element: <MergePage /> },
       { path: 'import', element: <ImportPage /> },
+      { path: 'guide', element: <GuidePage /> },
       { path: 'credits', element: <CreditsPage /> },
       { path: 'settings', element: <SettingsPage /> },
       { path: 'article/:id', element: <ArticlePage /> },

@@ -1,98 +1,79 @@
-import { VersionBadge, cn } from '@tpr/ui';
-import { Suspense } from 'react';
-import { NavLink, Outlet, useLocation } from 'react-router';
+import { VersionBadge } from '@tpr/ui';
+import { Suspense, useEffect, useState } from 'react';
+import { Outlet, useLocation } from 'react-router';
 import { BackButton } from '../components/BackButton.js';
 import { DatabaseUpdateBanner } from '../components/DatabaseUpdateBanner.js';
 import { ProgressOverlay } from '../components/ProgressOverlay.js';
-import { useLibraryContext } from '../library/LibraryProvider.js';
 import { WallpaperLayer } from '../components/WallpaperLayer.js';
+import { useLibraryContext } from '../library/LibraryProvider.js';
+import { Sidebar } from '../shell/Sidebar.js';
+import { findNavItem } from '../shell/nav.js';
 import { useServices } from '../context.js';
 
-const NAV = [
-  { to: '/', label: '首页' },
-  { to: '/articles', label: '文章库' },
-  { to: '/search', label: '搜索' },
-  { to: '/featured/short', label: '精选短文' },
-  { to: '/featured/series', label: '精选系列' },
-  { to: '/favorites', label: '收藏' },
-  { to: '/reading', label: '足迹' },
-  { to: '/editor', label: '编辑器' },
-  { to: '/merge', label: '合并' },
-  { to: '/import', label: '导入' },
-  { to: '/credits', label: '鸣谢' },
-  { to: '/settings', label: '设置' },
-];
+/** 窄窗（< 1024px）把侧边栏收成图标栏。 */
+function useCollapsedSidebar(): boolean {
+  const query = '(max-width: 1023px)';
+  const [collapsed, setCollapsed] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia(query).matches,
+  );
+
+  useEffect(() => {
+    const media = window.matchMedia(query);
+    const sync = (): void => setCollapsed(media.matches);
+    sync();
+    media.addEventListener('change', sync);
+    return () => media.removeEventListener('change', sync);
+  }, []);
+
+  return collapsed;
+}
 
 export function Layout() {
   const services = useServices();
   const library = useLibraryContext();
   const location = useLocation();
   const slot = location.pathname.startsWith('/article/') ? 'article' : 'home';
+  const collapsed = useCollapsedSidebar();
+  const title = findNavItem(location.pathname)?.label ?? services.app.getName();
 
   return (
     <div className="relative min-h-full">
       <WallpaperLayer slot={slot} />
 
-      <header className="sticky top-0 z-30 border-b border-border bg-background/75 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl flex-col gap-2.5 px-6 pt-3 pb-2">
-          <div className="flex items-center gap-3">
-            {location.pathname === '/' ? null : <BackButton />}
-            <span
-              aria-hidden
-              className="grid h-9 w-9 place-items-center rounded-xl border border-border bg-accent-soft text-lg shadow-sm"
-            >
-              🍑
-            </span>
-            <div className="min-w-0">
-              <h1 className="truncate text-lg leading-tight font-semibold tracking-tight">
-                {services.app.getName()}
-              </h1>
-              <p className="text-[0.7rem] text-muted-foreground">
-                桃文阅读器 · 阅读器与数据库分离
-              </p>
-            </div>
-            <div className="ml-auto flex items-center gap-2">
-              <VersionBadge version={services.app.getVersion()} />
-              <span className="hidden rounded-full border border-border px-2 py-0.5 font-mono text-[0.65rem] text-muted-foreground sm:inline">
-                {services.platform.kind}
-              </span>
-            </div>
-          </div>
+      <div className="relative z-10 flex min-h-screen">
+        <aside className="sticky top-0 z-30 h-screen shrink-0">
+          <Sidebar collapsed={collapsed} />
+        </aside>
 
-          <nav aria-label="主导航" className="-mx-1 flex gap-1 overflow-x-auto pb-1">
-            {NAV.map((item) => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                end={item.to === '/'}
-                className={({ isActive }) =>
-                  cn(
-                    'shrink-0 rounded-full px-3 py-1.5 text-sm whitespace-nowrap transition-colors',
-                    isActive
-                      ? 'bg-accent-soft font-medium text-foreground ring-1 ring-[var(--ring)]'
-                      : 'text-muted-foreground hover:bg-muted hover:text-foreground',
-                  )
-                }
+        <div className="flex min-w-0 flex-1 flex-col">
+          <header className="sticky top-0 z-20 border-b border-border bg-background/75 backdrop-blur-md">
+            <div className="flex w-full items-center gap-3 px-6 py-2.5">
+              {location.pathname === '/' ? null : <BackButton />}
+              <span
+                aria-hidden
+                className="grid size-8 shrink-0 place-items-center rounded-[var(--radius)] border border-border bg-accent-soft text-base"
               >
-                {item.label}
-              </NavLink>
-            ))}
-          </nav>
-        </div>
-      </header>
+                🍑
+              </span>
+              <p className="tpr-heading min-w-0 truncate text-base font-semibold tracking-tight">
+                {title}
+              </p>
+              <div className="ml-auto flex items-center gap-2">
+                <VersionBadge version={services.app.getVersion()} />
+              </div>
+            </div>
+          </header>
 
-      <main className="relative z-10 mx-auto flex max-w-6xl flex-col gap-8 px-6 py-8">
-        <DatabaseUpdateBanner />
-        <Suspense fallback={<p className="text-sm text-muted-foreground">载入中…</p>}>
-          <Outlet />
-        </Suspense>
-      </main>
+          <main className="relative z-10 mx-auto flex w-full max-w-6xl flex-1 flex-col gap-8 px-6 py-8">
+            <DatabaseUpdateBanner />
+            <Suspense fallback={<p className="text-sm text-muted-foreground">载入中…</p>}>
+              <Outlet />
+            </Suspense>
+          </main>
+        </div>
+      </div>
 
       <ProgressOverlay progress={library.progress} />
-
-      <footer className="relative z-10 mx-auto max-w-6xl px-6 pb-8 text-xs text-muted-foreground">
-        数据目录由 <span className="font-mono">$APPDATA/com.touhou.peachreader</span> 决定；正文按需读取。
-      </footer>
     </div>
   );
 }
