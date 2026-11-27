@@ -3,6 +3,7 @@ import { SERIES_AUTO_FILL_FIELDS, type SeriesAutoFillField } from '@tpr/schema';
 import { Button } from '@tpr/ui';
 import { useEffect, useId, useRef, useState } from 'react';
 import { META_SYNC_FIELD_LABEL, type MetaSyncGroup, metaSyncKey } from '../editor/meta-sync.js';
+import { isMotionReduced } from '../motion/viewTransition.js';
 
 export interface SeriesAutoFillFieldPickerProps {
   value: SeriesAutoFillField[];
@@ -235,6 +236,20 @@ export function SeriesMetaSyncDialog({
   const panelRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const [selected, setSelected] = useState<Set<string>>(() => defaultSelection(groups));
+  const [exiting, setExiting] = useState(false);
+  const closing = useRef(false);
+
+  /** 先播完退出动画再执行动作；减少动效时立即执行。 */
+  const leave = (action: () => void): void => {
+    if (closing.current) return;
+    if (isMotionReduced()) {
+      action();
+      return;
+    }
+    closing.current = true;
+    setExiting(true);
+    window.setTimeout(action, 130);
+  };
 
   useEffect(() => {
     panelRef.current?.focus();
@@ -242,7 +257,7 @@ export function SeriesMetaSyncDialog({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') onCancel();
+      if (event.key === 'Escape') leave(onCancel);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -274,15 +289,21 @@ export function SeriesMetaSyncDialog({
     onConfirm(items);
   };
 
+  const state = exiting ? 'exiting' : 'entering';
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+    <div
+      className="tpr-dialog-mask fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      data-state={state}
+    >
       <div
         ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className="flex max-h-[80vh] w-full max-w-2xl flex-col gap-3 rounded-xl border border-border bg-surface p-4 shadow-xl outline-none"
+        data-state={state}
+        className="tpr-dialog-panel flex max-h-[80vh] w-full max-w-2xl flex-col gap-3 rounded-xl border border-border bg-surface p-4 shadow-xl outline-none"
       >
         <div className="flex flex-col gap-1">
           <h2 id={titleId} className="text-base font-semibold">
@@ -332,13 +353,13 @@ export function SeriesMetaSyncDialog({
         ) : null}
 
         <div className="flex items-center justify-end gap-2">
-          <Button variant="primary" onClick={confirm}>
+          <Button variant="primary" onClick={() => leave(confirm)}>
             同步并保存
           </Button>
-          <Button variant="secondary" onClick={onSkip}>
+          <Button variant="secondary" onClick={() => leave(onSkip)}>
             仅保存系列
           </Button>
-          <Button variant="ghost" onClick={onCancel}>
+          <Button variant="ghost" onClick={() => leave(onCancel)}>
             取消
           </Button>
         </div>

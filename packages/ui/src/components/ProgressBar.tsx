@@ -76,12 +76,17 @@ export function ProgressBar({
           size === 'sm' ? 'h-1.5' : 'h-2',
         )}
       >
+        {/* 用 scaleX 推动进度，避免每帧改宽度触发布局 */}
         <div
           className={cn(
-            'h-full rounded-full bg-accent transition-[width] duration-300 ease-out',
+            'h-full w-full origin-left rounded-full bg-accent transition-transform duration-300 [transition-timing-function:var(--ease-out)]',
             indeterminate && 'animate-pulse',
           )}
-          style={{ width: indeterminate ? '100%' : `${percent}%` }}
+          style={{
+            transform: indeterminate
+              ? 'scaleX(1)'
+              : `scaleX(${Math.min(1, Math.max(0, value ?? 0))})`,
+          }}
         />
       </div>
       {detail ? (

@@ -81,6 +81,34 @@
   animation-delay: calc(var(--i, 0) * 16ms);
 }
 
+/* 单条入场：父级不是 .tpr-stagger 时用，样式同列表项 */
+.tpr-enter-rise {
+  animation: tpr-rise-in var(--dur-base) var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 16ms);
+}
+
+/* 收藏星标：切换为已收藏时弹一下 */
+.tpr-star {
+  display: inline-block;
+  animation: tpr-star-bounce var(--dur-slow) var(--ease-out) both;
+}
+
+/* 顶部横幅入场：从上方轻落 */
+@keyframes tpr-drop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.tpr-slide-down {
+  animation: tpr-drop-in var(--dur-base) var(--ease-out) both;
+}
+
 /* 可按下元素：按钮、卡片、导航项 */
 .tpr-pressable {
   transition: transform var(--dur-fast) var(--ease-out);
@@ -102,13 +130,34 @@
   animation: tpr-shimmer calc(var(--dur-slow) * 3) linear infinite;
 }
 
-/* 页面切换（Task 8 的 viewTransition 使用） */
-::view-transition-old(root) {
+/* ---- 页面切换（Task 8 的 viewTransition 使用） ----
+ * 只给 <main> 命名 page 做过渡；root 默认不动画，侧边栏与壁纸不跟着闪。
+ */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+}
+
+::view-transition-old(page) {
   animation: tpr-fade-out var(--dur-fast) var(--ease-in) both;
 }
 
-::view-transition-new(root) {
-  animation: tpr-fade-in var(--dur-base) var(--ease-out) both;
+::view-transition-new(page) {
+  animation: tpr-rise-in var(--dur-base) var(--ease-out) both;
+}
+
+/* 侧边栏选中块：同名元素在两帧之间由浏览器补间位置，表现为滑动 */
+.tpr-nav-indicator {
+  view-transition-name: nav-indicator;
+}
+
+/* 设置里换风格/配色/明暗：整屏慢速交叉淡入，只在过渡期间生效 */
+html[data-vt='appearance']::view-transition-old(root) {
+  animation: tpr-fade-out var(--dur-slow) var(--ease-in) both;
+}
+
+html[data-vt='appearance']::view-transition-new(root) {
+  animation: tpr-fade-in var(--dur-slow) var(--ease-out) both;
 }
 
 /* 设置里的「减少动效」：位移归零，淡入淡出保留最短时长 */
@@ -118,7 +167,10 @@
   --dur-fast: 120ms;
 }
 
-[data-motion='reduced'] .tpr-stagger > * {
+[data-motion='reduced'] .tpr-stagger > *,
+[data-motion='reduced'] .tpr-enter-rise,
+[data-motion='reduced'] .tpr-slide-down,
+[data-motion='reduced'] .tpr-star {
   animation: none;
   animation-delay: 0s;
 }
@@ -142,7 +194,10 @@
     --dur-fast: 120ms;
   }
 
-  .tpr-stagger > * {
+  .tpr-stagger > *,
+  .tpr-enter-rise,
+  .tpr-slide-down,
+  .tpr-star {
     animation: none;
     animation-delay: 0s;
   }
@@ -159,11 +214,56 @@
     background-color: var(--muted);
   }
 
-  ::view-transition-old(root) {
+  ::view-transition-old(page) {
     animation: tpr-fade-out 100ms linear both;
   }
 
-  ::view-transition-new(root) {
+  ::view-transition-new(page) {
     animation: tpr-fade-in 120ms linear both;
+  }
+
+  html[data-vt='appearance']::view-transition-old(root),
+  html[data-vt='appearance']::view-transition-new(root) {
+    animation: none;
+  }
+}
+/* 浮层进出场（引导、确认弹窗）：遮罩淡入淡出，卡片缩放 */
+.tpr-tour-mask[data-state='entering'] {
+  animation: tpr-fade-in var(--dur-base) var(--ease-out) both;
+}
+
+.tpr-tour-mask[data-state='exiting'] {
+  animation: tpr-fade-out var(--dur-fast) var(--ease-in) both;
+}
+
+.tpr-tour-card[data-state='entering'],
+.tpr-dialog-panel[data-state='entering'] {
+  animation: tpr-pop-in var(--dur-base) var(--ease-out) both;
+}
+
+.tpr-tour-card[data-state='exiting'],
+.tpr-dialog-panel[data-state='exiting'] {
+  animation: tpr-pop-out var(--dur-fast) var(--ease-in) both;
+}
+
+[data-motion='reduced'] .tpr-tour-mask,
+[data-motion='reduced'] .tpr-tour-card,
+[data-motion='reduced'] .tpr-dialog-panel {
+  animation: none;
+}
+.tpr-dialog-mask[data-state='entering'] {
+  animation: tpr-fade-in var(--dur-base) var(--ease-out) both;
+}
+
+.tpr-dialog-mask[data-state='exiting'] {
+  animation: tpr-fade-out var(--dur-fast) var(--ease-in) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tpr-tour-mask,
+  .tpr-tour-card,
+  .tpr-dialog-mask,
+  .tpr-dialog-panel {
+    animation: none;
   }
 }

@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { usePresence } from '../motion/presence.js';
 import type { Placement } from './anchor.js';
 import type { TutorialStep } from './steps.js';
 import type { TourState } from './tour.js';
@@ -16,9 +17,18 @@ export interface TourOverlayProps {
 
 const CARD_WIDTH = 360;
 
+interface TourSnapshot {
+  tour: Extract<TourState, { open: true }>;
+  step: TutorialStep;
+  total: number;
+  placement: Placement;
+}
+
 /**
  * 引导浮层（纯展示，锚点查询与 resize 监听在 OnboardingProvider 里）。
  * 打开时把背景设为 inert，Tab / Shift+Tab 在卡片内循环；Esc 关闭，←/→ 翻步。
+ *
+ * 关闭时保留最后一帧内容做退出动画（卡片缩小淡出、遮罩淡出），动画结束才卸载。
  */
 export function TourOverlay({
   tour,
@@ -34,6 +44,13 @@ export function TourOverlay({
   const cardRef = useRef<HTMLDivElement>(null);
   const primaryRef = useRef<HTMLButtonElement>(null);
   const open = tour.open && step !== null;
+  const presence = usePresence(open);
+  const [snapshot, setSnapshot] = useState<TourSnapshot | null>(null);
+
+  useEffect(() => {
+    if (!tour.open || !step) return;
+    setSnapshot({ tour, step, total, placement });
+  }, [tour, step, total, placement]);
 
   useEffect(() => {
     if (!open) return;
@@ -85,25 +102,29 @@ export function TourOverlay({
     };
   }, [open, onClose, onNext, onPrev]);
 
-  if (!tour.open || !step) return null;
+  // 退出动画期间用最后一帧快照继续渲染
+  const view: TourSnapshot | null = tour.open && step ? { tour, step, total, placement } : presence.mounted ? snapshot : null;
+  if (view === null) return null;
 
-  const last = tour.index + 1 >= total;
-  const basicLast = tour.chapter === 'basic' && last;
+  const current = view;
+  const last = current.tour.index + 1 >= current.total;
+  const basicLast = current.tour.chapter === 'basic' && last;
+  const state = presence.state;
 
   return (
     <div
       className="tpr-tour-mask"
-      style={placement.highlight ? { background: 'transparent' } : undefined}
+      data-state={state}
+      style={current.placement.highlight ? { background: 'transparent' } : undefined}
     >
-      {placement.highlight && (
+      {current.placement.highlight && (
         <div
           aria-hidden
           className="tpr-tour-spotlight"
           style={{
-            top: placement.highlight.top,
-            left: placement.highlight.left,
-            width: placement.highlight.width,
-            height: placement.highlight.height,
+            transform: `translate3d(${current.placement.highlight.left}px, ${current.placement.highlight.top}px, 0)`,
+            width: current.placement.highlight.width,
+            height: current.placement.highlight.height,
           }}
         />
       )}
@@ -112,24 +133,32 @@ export function TourOverlay({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="fixed z-[62] flex flex-col gap-3 rounded-[calc(var(--radius)+0.25rem)] border border-border bg-surface p-5 shadow-[var(--shadow-card)]"
+        data-state={state}
+        className="tpr-tour-card fixed z-[62] flex flex-col gap-3 rounded-[calc(var(--radius)+0.25rem)] border border-border bg-surface p-5 shadow-[var(--shadow-card)]"
         style={{
-          top: placement.card.top,
-          left: placement.card.left,
+          top: current.placement.card.top,
+          left: current.placement.card.left,
           width: CARD_WIDTH,
           maxWidth: 'calc(100vw - 24px)',
         }}
+        onAnimationEnd={(event) => {
+          // 只认卡片自身的动画，子元素（按钮按压等）冒泡上来的不算
+          if (event.target === event.currentTarget) presence.onAnimationEnd();
+        }}
       >
         <p className="text-xs text-muted-foreground">
-          {tour.index + 1} / {total}
+          {current.tour.index + 1} / {current.total}
         </p>
         <h2 id={titleId} className="tpr-heading text-lg font-semibold tracking-tight">
-          {step.title}
+          {current.step.title}
         </h2>
-        <p className="text-sm leading-relaxed text-muted-foreground">{step.body}</p>
-        {step.link && (
-          <a className="text-sm text-primary underline-offset-4 hover:underline" href={`#${step.link.to}`}>
-            {step.link.label} →
+        <p className="text-sm leading-relaxed text-muted-foreground">{current.step.body}</p>
+        {current.step.link && (
+          <a
+            className="text-sm text-primary underline-offset-4 hover:underline"
+            href={`#${current.step.link.to}`}
+          >
+            {current.step.link.label} →
           </a>
         )}
         <div className="mt-1 flex flex-wrap items-center gap-2">
@@ -141,7 +170,7 @@ export function TourOverlay({
             跳过
           </button>
           <div className="ml-auto flex items-center gap-2">
-            {tour.index > 0 && (
+            {current.tour.index > 0 && (
               <button
                 type="button"
                 className="tpr-pressable rounded-[var(--radius)] border border-border px-3 py-1.5 text-sm hover:bg-muted"

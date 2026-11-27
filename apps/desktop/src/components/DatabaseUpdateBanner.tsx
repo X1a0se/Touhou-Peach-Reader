@@ -125,7 +125,7 @@ export function DatabaseUpdateBanner() {
 
   if (notice !== null) {
     return (
-      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-800 dark:text-emerald-200">
+      <div className="tpr-slide-down flex flex-wrap items-center gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-800 dark:text-emerald-200">
         <span>{notice}</span>
         <Button size="sm" variant="ghost" onClick={() => setNotice(null)}>
           关闭
@@ -137,7 +137,7 @@ export function DatabaseUpdateBanner() {
   if (update === null || dismissed || update.upToDate || update.assetName === null) return null;
 
   return (
-    <div className="grid gap-3 rounded-xl border border-accent/40 bg-accent-soft px-4 py-3 text-sm shadow-sm">
+    <div className="tpr-slide-down grid gap-3 rounded-xl border border-accent/40 bg-accent-soft px-4 py-3 text-sm shadow-sm">
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
         <span className="font-medium">数据库有更新</span>
         <span className="font-mono text-xs text-muted-foreground">

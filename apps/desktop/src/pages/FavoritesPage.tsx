@@ -5,6 +5,7 @@ import { TagLinks } from '../components/TagLinks.js';
 import { WordCount } from '../components/WordCount.js';
 import { useFavorites } from '../favorites/FavoritesProvider.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
+import { staggerStyle } from '../motion/stagger.js';
 
 type Tab = 'articles' | 'series';
 
@@ -53,9 +54,13 @@ export function FavoritesPage() {
           }
         />
       ) : (
-        <Panel className="divide-y divide-border p-0">
-          {list.map((entry) => (
-            <div key={`${entry.kind}:${entry.id}`} className="flex items-start gap-3 p-4">
+        <Panel className="tpr-stagger divide-y divide-border p-0">
+          {list.map((entry, index) => (
+            <div
+              key={`${entry.kind}:${entry.id}`}
+              style={staggerStyle(index)}
+              className="flex items-start gap-3 p-4"
+            >
               <div className="flex min-w-0 flex-col gap-1">
                 <div className="flex items-center gap-2">
                   {entry.stale ? (

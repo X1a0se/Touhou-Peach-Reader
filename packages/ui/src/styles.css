@@ -97,13 +97,20 @@ body {
 
 .tpr-tour-spotlight {
   position: fixed;
+  top: 0;
+  left: 0;
   z-index: 61;
   pointer-events: none;
   border-radius: var(--radius);
   box-shadow: 0 0 0 9999px color-mix(in oklab, var(--foreground) 46%, transparent);
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-  transition: all var(--dur-base) var(--ease-out);
+  transform-origin: top left;
+  /* 高亮框在步骤间滑动：只补间 transform 与宽高 */
+  transition:
+    transform var(--dur-slow) var(--ease-out),
+    width var(--dur-slow) var(--ease-out),
+    height var(--dur-slow) var(--ease-out);
 }
 
 /* 阅读页正文：Markdown 渲染结果的排版（Goal 13/14） */
