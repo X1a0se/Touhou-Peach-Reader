@@ -92,7 +92,7 @@ export function Sidebar({ collapsed }: SidebarProps) {
                       aria-hidden={collapsed ? true : undefined}
                       className={cn(
                         'truncate transition-opacity duration-[var(--dur-fast)]',
-                        collapsed && 'pointer-events-none absolute opacity-0',
+                        collapsed && 'pointer-events-none absolute inset-x-0 opacity-0',
                       )}
                     >
                       {item.label}

@@ -86,6 +86,14 @@ body {
   transform: scale(0.98);
 }
 
+/* 键盘焦点：浏览器默认轮廓只有约 0.7px 且接近黑色，深色外观里几乎不可见，
+   卡片入口还会被圆角容器的 overflow 剪掉。统一改用强调色内描边：
+   组件自己声明 focus-visible:outline-none + ring 时仍以组件为准（特异性更高）。 */
+a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 /* 新手引导：整页遮罩 + 挖洞高亮（Task 7 使用） */
 .tpr-tour-mask {
   position: fixed;
