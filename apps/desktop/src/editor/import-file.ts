@@ -28,6 +28,8 @@ export interface ImportAsset {
 export interface ResolvedImport {
   source: ImportSource;
   assets: ImportAsset[];
+  /** 只拿到部分内容（缺页/缺图）时，预览要让用户明确确认后才能入库。 */
+  needsConfirmation?: string;
 }
 
 /** 多选图片上限：与导入矩阵一致 */

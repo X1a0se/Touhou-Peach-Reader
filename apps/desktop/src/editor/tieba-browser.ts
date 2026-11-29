@@ -50,6 +50,11 @@ export function setTiebaBrowserHost(next: TiebaBrowserHost | null): void {
   host = next;
 }
 
+/** 面板据此决定是否显示「通过浏览器导入」；没注入原生窗口时不显示。 */
+export function hasTiebaBrowserHost(): boolean {
+  return host !== null;
+}
+
 function cancelled(): Error {
   const error = new Error('已取消导入');
   error.name = 'AbortError';

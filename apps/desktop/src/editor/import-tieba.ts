@@ -181,6 +181,8 @@ export interface TiebaOpFilter {
   dropped: number[];
   /** 没有作者 ID、无法核对是否楼主的楼层号（保留但需要提示）。 */
   unattributed: number[];
+  /** 要求核对作者时，因没有作者 ID 而被跳过的楼层号。 */
+  unverified: number[];
   /** 采集文件是否逐楼记录了作者 ID；旧归档常常没有。 */
   hadAuthorIds: boolean;
 }
@@ -191,7 +193,11 @@ export interface TiebaOpFilter {
  * 已知作者 ID 不是楼主的楼层直接剔除；没有作者 ID 的楼层保留，
  * 由调用方决定提示「身份未知」还是「筛选来自采集文件」。
  */
-export function filterOriginalPosterFloors(thread: TiebaThread): TiebaOpFilter {
+export function filterOriginalPosterFloors(
+  thread: TiebaThread,
+  options: { requireVerified?: boolean } = {},
+): TiebaOpFilter {
+  const requireVerified = options.requireVerified === true;
   const all = Array.isArray(thread.floors) ? thread.floors : [];
   const first = all[0];
   const opId = idOf(thread.authorId) ?? idOf(first?.authorId);
@@ -202,6 +208,7 @@ export function filterOriginalPosterFloors(thread: TiebaThread): TiebaOpFilter {
   const floors: TiebaFloor[] = [];
   const dropped: number[] = [];
   const unattributed: number[] = [];
+  const unverified: number[] = [];
   for (const floor of all) {
     const no = Number(floor.floor);
     if (!Number.isFinite(no) || seen.has(no)) continue;
@@ -230,11 +237,55 @@ export function filterOriginalPosterFloors(thread: TiebaThread): TiebaOpFilter {
       continue;
     }
     seen.add(no);
-    if (authorId === null) unattributed.push(no);
+    if (authorId === null) {
+      unattributed.push(no);
+      if (requireVerified && opId !== null) {
+        unverified.push(no);
+        continue;
+      }
+    }
     floors.push({ ...floor, floor: no, text, images });
   }
   floors.sort((left, right) => left.floor - right.floor);
-  return { floors, dropped, unattributed, hadAuthorIds };
+  return { floors, dropped, unattributed, unverified, hadAuthorIds };
+}
+
+/**
+ * 浏览器协助采集（在线）的筛选：只留能核对作者的楼主楼。
+ *
+ * 在线窗口能拿到每楼作者 ID，所以身份未知的楼先跳过，由预览提示用户核对；
+ * 采集文件走的路径保留这些楼层（旧归档本来就没有作者 ID）。
+ */
+export function onlineOpFilter(thread: TiebaThread): TiebaOpFilter {
+  return filterOriginalPosterFloors(thread, { requireVerified: true });
+}
+
+/** 在线筛选的提示文案：作者未知楼层跳过、已知非楼主剔除。 */
+export function onlineIdentityWarnings(filter: TiebaOpFilter): string[] {
+  const warnings: string[] = [];
+  if (!filter.hadAuthorIds) {
+    warnings.push('贴吧窗口没有拿到作者 ID，无法确认哪些楼层是楼主，请核对后导入');
+    return warnings;
+  }
+  if (filter.unverified.length > 0) {
+    warnings.push(
+      '有 ' +
+        String(filter.unverified.length) +
+        ' 层没有记录作者 ID，无法核对是否楼主，已跳过（第 ' +
+        filter.unverified.map((floor) => String(floor)).join('、') +
+        ' 楼）',
+    );
+  }
+  if (filter.dropped.length > 0) {
+    warnings.push(
+      '有 ' +
+        String(filter.dropped.length) +
+        ' 层作者不是楼主，已剔除（第 ' +
+        filter.dropped.map((floor) => String(floor)).join('、') +
+        ' 楼）',
+    );
+  }
+  return warnings;
 }
 
 function normalizeFloorImage(raw: unknown): TiebaFloorImage | null {
@@ -480,9 +531,7 @@ export async function readTiebaImport(
 ): Promise<ResolvedImport> {
   abortIfNeeded(signal);
   const { tid } = parseTiebaUrl(url);
-  if (content === 'ocr') {
-    throw new Error('贴吧图片识别暂未接入；请把图片保存到本地后用「图片识别文本」导入');
-  }
+  const ocrMode = content === 'ocr';
 
   const thread = await activeFetcher().thread(tid, signal);
   abortIfNeeded(signal);
@@ -495,12 +544,21 @@ export async function readTiebaImport(
   const downloaded = await downloadTiebaImages(filter.floors, signal);
   abortIfNeeded(signal);
 
+  const pageIssues = tiebaPageWarnings(thread);
+  const warnings: string[] = [...downloaded.warnings, ...pageIssues];
+  if (ocrMode && downloaded.assets.length > 0) {
+    warnings.push('采集到的图片会按「图片识别文本」流程逐张识别，可能产生识别费用');
+  }
+
   const source = buildTiebaImport({
     thread,
     floors: filter.floors,
     assets: downloaded.assets,
-    warnings: [...downloaded.warnings, ...tiebaPageWarnings(thread)],
+    warnings,
     resolve: (_floor, image) => downloaded.ids.get(image.url.trim()) ?? null,
   });
-  return { source, assets: downloaded.assets };
+
+  const resolved: ResolvedImport = { source, assets: downloaded.assets };
+  if (pageIssues.length > 0) resolved.needsConfirmation = pageIssues.join('；');
+  return resolved;
 }

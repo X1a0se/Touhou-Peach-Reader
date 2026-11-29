@@ -103,6 +103,12 @@ export async function readTiebaBundle(
   }
 
   const warnings: string[] = [];
+  /** 有图片没进来时，预览要用户确认后才能只导入已取到的部分。 */
+  let imageIssue = false;
+  const warnImage = (message: string): void => {
+    imageIssue = true;
+    warnings.push(message);
+  };
   if (!filter.hadAuthorIds) {
     warnings.push('楼主筛选来自采集文件，未逐楼核对作者');
   } else if (filter.unattributed.length > 0) {
@@ -123,7 +129,8 @@ export async function readTiebaBundle(
         ' 楼）',
     );
   }
-  warnings.push(...pageWarnings(thread));
+  const pageIssues = pageWarnings(thread);
+  warnings.push(...pageIssues);
 
   const byName = new Map<string, File[]>();
   for (const file of images) {
@@ -136,7 +143,7 @@ export async function readTiebaBundle(
 
   const hasImageRefs = filter.floors.some((floor) => (floor.images ?? []).length > 0);
   if (content === 'ocr' && hasImageRefs && images.length === 0) {
-    warnings.push('采集文件记录了图片，但没有选择本地图片，OCR 没有可识别的素材');
+    warnImage('采集文件记录了图片，但没有选择本地图片，OCR 没有可识别的素材');
   }
 
   const assets: ImportAsset[] = [];
@@ -147,7 +154,7 @@ export async function readTiebaBundle(
   const resolve = (floor: TiebaFloor, image: TiebaFloorImage): string | null => {
     const name = captureImageName(image.local);
     if (name === '') {
-      warnings.push(
+      warnImage(
         '第 ' +
           String(floor.floor) +
           ' 楼有图片没有记录本地文件名，无法匹配；重新抓取时不要加 --no-images',
@@ -160,7 +167,7 @@ export async function readTiebaBundle(
 
     const candidates = byName.get(key) ?? [];
     if (candidates.length === 0) {
-      warnings.push(
+      warnImage(
         image.error === undefined
           ? '缺少图片 ' + name + '，已跳过'
           : '第 ' +
@@ -174,13 +181,13 @@ export async function readTiebaBundle(
       return null;
     }
     if (candidates.length > 1) {
-      warnings.push('有两张同名图片 ' + name + '，无法确定用哪一张，已跳过');
+      warnImage('有两张同名图片 ' + name + '，无法确定用哪一张，已跳过');
       return null;
     }
 
     const file = candidates[0]!;
     if (file.size > MAX_IMAGE_BYTES) {
-      warnings.push('图片 ' + name + ' 超过 20 MB，已跳过');
+      warnImage('图片 ' + name + ' 超过 20 MB，已跳过');
       return null;
     }
     if (totalBytes + file.size > MAX_TOTAL_BYTES) {

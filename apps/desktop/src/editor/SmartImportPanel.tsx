@@ -19,7 +19,19 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import { R18Badge } from '@tpr/ui';
 import { readImportFiles, type ImportAsset } from '../editor/import-file.js';
 import { readImportUrl } from '../editor/import-url.js';
-import { isTiebaThreadUrl } from '../editor/import-tieba.js';
+import {
+  buildTiebaImport,
+  isTiebaThreadUrl,
+  onlineIdentityWarnings,
+  onlineOpFilter,
+  parseTiebaUrl,
+  tiebaPageWarnings,
+} from '../editor/import-tieba.js';
+import { readTiebaBundle } from '../editor/import-tieba-bundle.js';
+import {
+  captureTiebaThread,
+  hasTiebaBrowserHost,
+} from '../editor/tieba-browser.js';
 import {
   aiKeyStatus,
   clearAiKey,
@@ -131,9 +143,17 @@ export function SmartImportPanel({
     content: 'text',
     ocrPlacement: 'after',
   });
-  const [sourceKind, setSourceKind] = useState<'file' | 'url'>('file');
+  const [sourceKind, setSourceKind] = useState<'file' | 'url' | 'tieba'>('file');
   const [urlDraft, setUrlDraft] = useState('');
   const [files, setFiles] = useState<File[]>([]);
+  /** 贴吧采集文件（thread.json）与单独挑选的本地图片。 */
+  const [threadFile, setThreadFile] = useState<File | null>(null);
+  const [tiebaImages, setTiebaImages] = useState<File[]>([]);
+  /** 只拿到部分内容时，预览里要用户勾选确认才能入库。 */
+  const [partialNotice, setPartialNotice] = useState<string | null>(null);
+  const [partialAck, setPartialAck] = useState(false);
+  const [capturing, setCapturing] = useState(false);
+  const finishCapture = useRef<(() => void) | null>(null);
   const [progress, setProgress] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -194,6 +214,8 @@ export function SmartImportPanel({
 
   async function parseSource(): Promise<void> {
     const viaUrl = sourceKind === 'url';
+    const viaTieba = sourceKind === 'tieba';
+    let capture: File | null = null;
     if (viaUrl) {
       if (urlDraft.trim() === '') {
         setLocalError('先填写网页地址');
@@ -201,6 +223,12 @@ export function SmartImportPanel({
       }
       if (options.content === 'images') {
         setLocalError('网页导入不支持纯图片模式，请先把图片保存到本地再导入');
+        return;
+      }
+    } else if (viaTieba) {
+      capture = threadFile;
+      if (capture === null) {
+        setLocalError('先选择采集文件 thread.json');
         return;
       }
     } else if (files.length === 0) {
@@ -216,12 +244,15 @@ export function SmartImportPanel({
     const taskId = taskSeq.current++;
     dispatch({ type: 'start', taskId, options });
     setLocalError(null);
-    setProgress(viaUrl ? '正在抓取网页…' : '正在读取文件…');
+    setProgress(viaUrl ? '正在抓取网页…' : viaTieba ? '正在读取贴吧采集文件…' : '正在读取文件…');
     setBusy(true);
     try {
-      const resolved = viaUrl
-        ? await readImportUrl(urlDraft.trim(), options.content, controller.signal)
-        : await readImportFiles(files, options.content, controller.signal);
+      const resolved =
+        viaUrl
+          ? await readImportUrl(urlDraft.trim(), options.content, controller.signal)
+          : capture !== null
+            ? await readTiebaBundle(capture, tiebaImages, options.content, controller.signal)
+            : await readImportFiles(files, options.content, controller.signal);
       const warnings = [...resolved.source.warnings];
       const ocr = new Map<string, string>();
       if (!viaUrl && options.content === 'ocr') {
@@ -249,11 +280,86 @@ export function SmartImportPanel({
         warnings: [...warnings, ...nextPlan.warnings],
       });
       resetImportId();
+      setPartialNotice(resolved.needsConfirmation ?? null);
+      setPartialAck(false);
       setOptions((current) => ({ ...current }));
     } catch (cause) {
       if (controller.signal.aborted) return;
       dispatch({ type: 'failed', taskId, message: errorText(cause) });
     } finally {
+      setBusy(false);
+      setProgress(null);
+    }
+  }
+
+  /** 浏览器协助采集：窗口里翻页，用户点「用已采集内容预览」后进预览。 */
+  async function beginBrowserCapture(): Promise<void> {
+    let tid = '';
+    try {
+      tid = parseTiebaUrl(urlDraft).tid;
+    } catch (cause) {
+      setLocalError(errorText(cause));
+      return;
+    }
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const taskId = taskSeq.current++;
+    dispatch({ type: 'start', taskId, options });
+    setLocalError(null);
+    setBusy(true);
+    setCapturing(true);
+    setProgress('贴吧窗口已打开：请登录并翻到有正文的页面，然后点「用已采集内容预览」');
+    const finish = new Promise<void>((resolve) => {
+      finishCapture.current = resolve;
+    });
+    try {
+      const thread = await captureTiebaThread(
+        tid,
+        (event) => {
+          if (event.kind !== 'page') return;
+          setProgress(
+            event.totalPages === undefined
+              ? '已采集第 ' + event.page + ' 页'
+              : '已采集第 ' + event.page + ' / ' + event.totalPages + ' 页',
+          );
+        },
+        finish,
+        controller.signal,
+      );
+      const filter = onlineOpFilter(thread);
+      if (filter.floors.length === 0) {
+        throw new Error('贴吧窗口没有采集到楼主的内容，请确认已翻到有正文的页面');
+      }
+      const warnings = onlineIdentityWarnings(filter);
+      const pageIssues = tiebaPageWarnings(thread);
+      if (options.content === 'ocr') {
+        warnings.push('浏览器采集没有本地图片，OCR 没有可识别的素材');
+      }
+      const source = buildTiebaImport({
+        thread,
+        floors: filter.floors,
+        assets: [],
+        warnings,
+        resolve: () => null,
+      });
+      const nextPlan = buildImportPlan(source, options, new Map());
+      dispatch({
+        type: 'resolved',
+        taskId,
+        source,
+        plan: nextPlan,
+        assets: [],
+        warnings: [...warnings, ...nextPlan.warnings],
+      });
+      resetImportId();
+      setPartialNotice(pageIssues.length > 0 ? pageIssues.join('；') : null);
+      setPartialAck(false);
+    } catch (cause) {
+      if (controller.signal.aborted) return;
+      dispatch({ type: 'failed', taskId, message: errorText(cause) });
+    } finally {
+      finishCapture.current = null;
+      setCapturing(false);
       setBusy(false);
       setProgress(null);
     }
@@ -401,6 +507,10 @@ export function SmartImportPanel({
 
   async function commit(): Promise<void> {
     if (!plan || !session.databaseId || committingRef.current) return;
+    if (partialNotice !== null && !partialAck) {
+      setLocalError('这是部分采集结果，请先勾选「确认只导入已取到的内容」');
+      return;
+    }
     committingRef.current = true;
     const taskId = taskSeq.current++;
     const importId = importIdRef.current ?? crypto.randomUUID();
@@ -447,6 +557,10 @@ export function SmartImportPanel({
     importIdRef.current = null;
     setFiles([]);
     setUrlDraft('');
+    setThreadFile(null);
+    setTiebaImages([]);
+    setPartialNotice(null);
+    setPartialAck(false);
     setLocalError(null);
     setProgress(null);
   }
@@ -480,7 +594,11 @@ export function SmartImportPanel({
   const canParse =
     !busy &&
     (options.content === 'text' || tauri) &&
-    (sourceKind === 'url' ? urlDraft.trim() !== '' : files.length > 0);
+    (sourceKind === 'url'
+      ? urlDraft.trim() !== ''
+      : sourceKind === 'tieba'
+        ? threadFile !== null
+        : files.length > 0);
   const contentOptions =
     sourceKind === 'url' ? CONTENT_OPTIONS.filter((option) => option.value !== 'images') : CONTENT_OPTIONS;
   const phaseLabel: Record<string, string> = {
@@ -532,9 +650,59 @@ export function SmartImportPanel({
             >
               网页链接
             </button>
+            <button
+              type="button"
+              className={sourceKind === 'tieba' ? primaryClass : buttonClass}
+              onClick={() => {
+                setSourceKind('tieba');
+                setLocalError(null);
+              }}
+              disabled={busy}
+            >
+              导入贴吧采集结果
+            </button>
           </div>
 
-          {sourceKind === 'file' ? (
+          {sourceKind === 'tieba' ? (
+            <div className="space-y-2">
+              <label className="space-y-1">
+                <span className={labelClass}>采集文件（thread.json）</span>
+                <input
+                  type="file"
+                  accept=".json,application/json"
+                  className={inputClass}
+                  disabled={busy}
+                  onChange={(event) => {
+                    const picked = event.target.files?.[0];
+                    setThreadFile(picked ?? null);
+                    setLocalError(null);
+                  }}
+                />
+              </label>
+              <label className="space-y-1">
+                <span className={labelClass}>本地图片（可选，按采集文件里的文件名匹配）</span>
+                <input
+                  type="file"
+                  multiple
+                  accept="image/*"
+                  className={inputClass}
+                  disabled={busy}
+                  onChange={(event) => {
+                    setTiebaImages(Array.from(event.target.files ?? []));
+                    setLocalError(null);
+                  }}
+                />
+              </label>
+              <p className="text-xs text-muted-foreground">
+                先跑 tieba-peach-import 技能脚本拿到 thread.json 和图片，再一起选中；粘贴到这里的路径不会上传到任何地方。
+              </p>
+              {threadFile ? (
+                <p className="text-xs text-muted-foreground">
+                  {'已选采集文件：' + threadFile.name + '；已选 ' + tiebaImages.length + ' 张图片'}
+                </p>
+              ) : null}
+            </div>
+          ) : sourceKind === 'file' ? (
             <div className="space-y-1">
               <span className={labelClass}>来源文件</span>
               <input
@@ -575,9 +743,34 @@ export function SmartImportPanel({
                 只抓取公开网页：本机与内网地址会被拒绝；抓不到时请保存成网页文件再导入。
               </p>
               {isTiebaThreadUrl(urlDraft) ? (
-                <p className="text-xs text-amber-600 dark:text-amber-400">
-                  贴吧直链导入还没启用（需要通过浏览器协助抓取）。请先把帖子正文存成文件，再用「本地文件」导入。
-                </p>
+                hasTiebaBrowserHost() ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {capturing ? (
+                      <button
+                        type="button"
+                        className={primaryClass}
+                        onClick={() => finishCapture.current?.()}
+                      >
+                        用已采集内容预览
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className={buttonClass}
+                        onClick={() => void beginBrowserCapture()}
+                      >
+                        通过浏览器导入
+                      </button>
+                    )}
+                    <span className="text-xs text-muted-foreground">
+                      在贴吧窗口里登录、翻页，采完点「用已采集内容预览」。
+                    </span>
+                  </div>
+                ) : (
+                  <p className="text-xs text-amber-600 dark:text-amber-400">
+                    贴吧直链导入还没启用（需要通过浏览器协助抓取）。请先用技能脚本采集，再用「导入贴吧采集结果」导入 thread.json 和图片。
+                  </p>
+                )
               ) : null}
             </div>
           )}
@@ -926,6 +1119,21 @@ export function SmartImportPanel({
             </ul>
           ) : null}
 
+          {partialNotice !== null ? (
+            <div className="space-y-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
+              <p className="text-amber-700 dark:text-amber-300">{partialNotice}</p>
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={partialAck}
+                  disabled={session.phase !== 'preview'}
+                  onChange={(event) => setPartialAck(event.target.checked)}
+                />
+                确认只导入已取到的内容
+              </label>
+            </div>
+          ) : null}
+
           <div className="flex flex-wrap items-center gap-4">
             <label className="flex items-center gap-2 text-sm">
               <input
@@ -957,7 +1165,7 @@ export function SmartImportPanel({
             <button
               type="button"
               className={primaryClass}
-              disabled={session.phase !== 'preview' || busy}
+              disabled={session.phase !== 'preview' || busy || (partialNotice !== null && !partialAck)}
               onClick={() => void commit()}
             >
               {session.phase === 'committing' ? '正在提交…' : '确认导入'}

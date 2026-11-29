@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { readImportUrl, setUrlFetcher } from '../src/editor/import-url.js';
 import {
+  onlineIdentityWarnings,
+  onlineOpFilter,
   parseTiebaUrl,
   readTiebaImport,
   setTiebaFetcher,
@@ -206,5 +208,72 @@ describe('parseTiebaUrl', () => {
     expect(() => parseTiebaUrl('https://example.com/p/1')).toThrow(/tieba/);
     expect(() => parseTiebaUrl('https://tieba.baidu.com/f?kw=x')).toThrow(/帖子号/);
     expect(() => parseTiebaUrl('not a url')).toThrow(/贴吧链接/);
+  });
+});
+describe('贴吧来源接线', () => {
+  it('passesTiebaAssetsToExistingOcr', async () => {
+    const calls: Calls = { thread: [], image: [] };
+    setTiebaFetcher(
+      fakeFetcher(
+        thread({
+          floors: [
+            { floor: 1, text: '图文楼', images: [{ url: 'https://tiebapic.baidu.com/a.png' }] },
+          ],
+        }),
+        calls,
+      ),
+    );
+
+    const result = await readTiebaImport(URL_BASE, 'ocr', new AbortController().signal);
+
+    expect(result.assets).toHaveLength(1);
+    expect(result.assets[0]?.id).toBe('tieba-image-1');
+    expect(result.source.blocks[0]?.imageIds).toEqual(['tieba-image-1']);
+    expect(result.source.coverId).toBe('tieba-image-1');
+  });
+
+  it('requiresPartialImportConfirmation', async () => {
+    const calls: Calls = { thread: [], image: [] };
+    setTiebaFetcher(
+      fakeFetcher(
+        thread({
+          totalPages: 5,
+          crawledPages: 3,
+          floors: [{ floor: 1, text: '只抓到一部分的正文' }],
+        }),
+        calls,
+      ),
+    );
+
+    const result = await readTiebaImport(URL_BASE, 'text', new AbortController().signal);
+
+    expect(result.needsConfirmation).toBeDefined();
+    expect(result.needsConfirmation).toContain('第 4、5 页');
+
+    const full = await readTiebaImport(URL_BASE, 'text', new AbortController().signal);
+    expect(full.needsConfirmation).toBeDefined();
+  });
+
+  it('passesOnlyVerifiedOnlineOpFloors', () => {
+    const filter = onlineOpFilter(
+      thread({
+        authorId: 'op-1',
+        floors: [
+          { floor: 1, text: '楼主一楼', authorId: 'op-1' },
+          { floor: 2, text: '路人插话', authorId: 'other-9' },
+          { floor: 3, text: '身份未知的楼' },
+          { floor: 4, text: '', images: [{ url: 'https://tiebapic.baidu.com/b.png' }] },
+        ],
+      }),
+    );
+
+    expect(filter.floors.map((floor) => floor.floor)).toEqual([1]);
+    expect(filter.dropped).toEqual([2]);
+    expect(filter.unverified).toEqual([3, 4]);
+
+    const warnings = onlineIdentityWarnings(filter).join('\n');
+    expect(warnings).toContain('无法核对是否楼主，已跳过');
+    expect(warnings).toContain('第 3、4 楼');
+    expect(warnings).toContain('作者不是楼主，已剔除');
   });
 });
