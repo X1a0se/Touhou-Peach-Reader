@@ -843,13 +843,14 @@ function addDeleteChildren(
  * 写入一次编辑的差异。整个调用是一个事务；图片 data 和正文由各自的
  * 专用路径维护，这里只处理实体/关系元数据。
  */
-export async function saveDatabase(
-  platform: Platform,
-  dir: string,
+/**
+ * 只生成差异语句、不执行：正文与图片 BLOB 需要和这些差异放进同一个事务，
+ * 所以拆出来给 library.withTransaction 复用（saveDatabase 仍然走这里）。
+ */
+export function databaseDiffStatements(
   previous: RawDatabase,
   next: RawDatabase,
-): Promise<void> {
-  const dbPath = dbPathOf(platform, dir);
+): SqlStatement[] {
   const statements: SqlStatement[] = [];
 
   const prevAuthors = new Map(previous.authors.map((item) => [item.id, item]));
@@ -1157,7 +1158,20 @@ export async function saveDatabase(
     ],
   });
 
-  await platform.sql.batch(dbPath, statements);
+  return statements;
+}
+
+/** 一次编辑的差异写入：必须是单个事务（design §9.5）。 */
+export async function saveDatabase(
+  platform: Platform,
+  dir: string,
+  previous: RawDatabase,
+  next: RawDatabase,
+): Promise<void> {
+  await platform.sql.batch(
+    dbPathOf(platform, dir),
+    databaseDiffStatements(previous, next),
+  );
 }
 
 const INSERT_IMAGE_BLOB =

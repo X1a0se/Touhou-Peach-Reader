@@ -1,4 +1,4 @@
-import type { Platform } from '@tpr/platform';
+import type { Platform, SqlBulkStatement } from '@tpr/platform';
 import { type RawDatabase, validateDatabase } from '@tpr/schema';
 import { countWords } from '../text/word-count.js';
 import { type ContentStore, createContentStore } from './content-store.js';
@@ -15,7 +15,12 @@ import { ensureLocalDatabase } from './migrate.js';
 import { computeCounts } from './normalize.js';
 import type { ProgressOptions } from '../progress.js';
 import { type DBSnapshot, toSnapshot } from './snapshot.js';
-import { databasePathOf, readSqliteFromFile, saveDatabase } from './sql/store.js';
+import {
+  databaseDiffStatements,
+  databasePathOf,
+  readSqliteFromFile,
+  saveDatabase,
+} from './sql/store.js';
 import { readActive, workspacePath } from './workspace.js';
 
 export interface LoadedDatabase {
@@ -23,6 +28,25 @@ export interface LoadedDatabase {
   readonly dir: string;
   readonly db: RawDatabase;
   readonly contents: ContentStore;
+}
+
+/** 事务上下文：一次 withTransaction 调用的只读现场信息。 */
+export interface LibraryTransaction {
+  readonly platform: Platform;
+  readonly databaseId: string;
+  readonly dir: string;
+  readonly dbPath: string;
+  /** 事务开始时的库内容；只读，要改请基于它构造 next。 */
+  readonly previous: RawDatabase;
+}
+
+/** 事务产出：写回的库内容 + 差异语句之外的附加语句。 */
+export interface TransactionWrite<T> {
+  /** 事务成功后替换内存态的库内容；manifest.counts / updatedAt 由库自己补。 */
+  next: RawDatabase;
+  /** 差异语句之后执行的语句：正文行、图片 BLOB、回执等。 */
+  statements?: readonly SqlBulkStatement[];
+  result: T;
 }
 
 export interface Library {
@@ -53,6 +77,11 @@ export interface Library {
    */
   applyEdit(build: (draft: RawDatabase) => void): Promise<void>;
   /**
+   * 一条队列里的一次性写入：差异语句、正文行、图片 BLOB 与回执同属一个 SQLite 事务。
+   * run 抛错、校验失败或事务回滚时，内存态与磁盘都不会留下半成品。
+   */
+  withTransaction<T>(run: (tx: LibraryTransaction) => Promise<TransactionWrite<T>>): Promise<T>;
+  /**
    * 只改显示用的 `manifest.name`（数据库包名），与 applyEdit 共用校验与落盘路径。
    * 不改变 databaseId、目录结构或任何实体数据。
    */
@@ -66,7 +95,7 @@ export interface Library {
 export function createLibrary(platform: Platform): Library {
   let loaded: LoadedDatabase | null = null;
   let revision = 0;
-  const writeQueue: Promise<void> = Promise.resolve();
+  let writeQueue: Promise<void> = Promise.resolve();
 
   const wordCountCache = new Map<string, number>();
   let wordCountGeneration = 0;
@@ -174,43 +203,89 @@ export function createLibrary(platform: Platform): Library {
     }
     await saveDatabase(platform, current.dir, current.db, draft);
 
-    const nextIds = new Set(draft.articles.map((article) => article.id));
+    adopt(current, draft);
+  }
+
+  /** 落盘成功后把内存态换成新库（persist 与 withTransaction 共用）。 */
+  function adopt(current: LoadedDatabase, next: RawDatabase): void {
+    const nextIds = new Set(next.articles.map((article) => article.id));
     for (const article of current.db.articles) {
       if (!nextIds.has(article.id)) {
         current.contents.invalidate(article.id);
         invalidateWordCount(article.id);
       }
     }
-    current.db.manifest.counts = draft.manifest.counts;
+    current.db.manifest.counts = next.manifest.counts;
     // 改名也必须回写，否则 snapshot 与首页仍显示旧名
-    current.db.manifest.name = draft.manifest.name;
+    current.db.manifest.name = next.manifest.name;
     Object.assign(current.db, {
-      authors: draft.authors,
-      tags: draft.tags,
-      images: draft.images,
-      articles: draft.articles,
-      series: draft.series,
-      featured: draft.featured,
-      credits: draft.credits,
+      authors: next.authors,
+      tags: next.tags,
+      images: next.images,
+      articles: next.articles,
+      series: next.series,
+      featured: next.featured,
+      credits: next.credits,
     });
-    current.db.manifest.updatedAt = draft.manifest.updatedAt;
+    current.db.manifest.updatedAt = next.manifest.updatedAt;
     current.db.filePaths = new Set([
-      ...draft.articles
+      ...next.articles
         .map((article) =>
           typeof article.content === 'object' && article.content !== null
             ? article.content.file
             : '',
         )
         .filter((file) => file.length > 0),
-      ...draft.images.map((image) => image.file),
+      ...next.images.map((image) => image.file),
     ]);
     revision += 1;
   }
 
+  /** 事务式写入：补齐计数、校验，再把差异 + 附加语句放进一个事务。 */
+  async function runTransaction<T>(
+    run: (tx: LibraryTransaction) => Promise<TransactionWrite<T>>,
+  ): Promise<T> {
+    const current = loaded;
+    if (!current) throw new Error('尚未打开数据库，无法编辑');
+    const dbPath = databasePathOf(platform, current.dir);
+    const write = await run({
+      platform,
+      databaseId: current.databaseId,
+      dir: current.dir,
+      dbPath,
+      previous: current.db,
+    });
+    const next = write.next;
+    next.manifest.updatedAt = new Date().toISOString();
+    next.manifest.counts = computeCounts(next);
+    delete next.filePaths;
+    const report = validateDatabase(next);
+    const error = report.errors[0];
+    if (error) throw new Error(`${error.code}: ${error.message}`);
+
+    const statements: SqlBulkStatement[] = [
+      ...databaseDiffStatements(current.db, next),
+      ...(write.statements ?? []),
+    ];
+    // bulkWrite 是单个事务（见 ISql 文档）：正文行、图片 BLOB 与回执要么全成、要么全无。
+    await platform.sql.bulkWrite(dbPath, statements);
+    adopt(current, next);
+    return write.result;
+  }
+
   /** 所有写操作串行入队，避免快速连点造成 SQLite 事务交错（design §9.5）。 */
+  function enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const result = writeQueue.then(task, task);
+    // 队列本身只关心「上一个写完了」；前一个失败不能堵住后面的写。
+    writeQueue = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  }
+
   function enqueueEdit(build: (draft: RawDatabase) => void): Promise<void> {
-    const run = (): Promise<void> => persist(build);
-    return writeQueue.then(run, run);
+    return enqueue(() => persist(build));
   }
 
   return {
@@ -302,6 +377,10 @@ export function createLibrary(platform: Platform): Library {
 
     applyEdit(build) {
       return enqueueEdit(build);
+    },
+
+    withTransaction(run) {
+      return enqueue(() => runTransaction(run));
     },
 
     async rename(name) {

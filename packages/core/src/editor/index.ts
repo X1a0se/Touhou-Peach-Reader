@@ -23,8 +23,15 @@ import {
 } from '@tpr/schema';
 import type { Library } from '../db/library.js';
 import { writeImageBlob } from '../db/sql/store.js';
+import {
+  commitImport as commitImportToLibrary,
+  type ConfirmedImport,
+  type ImportReceipt,
+} from './smart-import-commit.js';
 
 export * from './document-import.js';
+export * from './smart-import.js';
+export * from './smart-import-commit.js';
 
 export interface ArticleDraft {
   id?: string;
@@ -111,6 +118,8 @@ export interface Editor {
   saveFeatured(targetType: 'article' | 'series', targetId: string, recommendations: Recommendation[]): Promise<void>;
   deleteFeatured(targetType: 'article' | 'series', targetId: string): Promise<void>;
   saveCredits(entries: CreditsEntry[]): Promise<void>;
+  /** 智能导入：把确认过的预览一次性写进当前书库（单事务、可重放）。 */
+  commitImport(input: ConfirmedImport): Promise<ImportReceipt>;
 }
 
 const now = (): string => new Date().toISOString();
@@ -595,6 +604,10 @@ export function createEditor(platform: Platform, library: Library): Editor {
         else db.images.push(image);
       });
       return id;
+    },
+
+    async commitImport(input) {
+      return commitImportToLibrary(library, input);
     },
 
     async updateImage(id, patch) {
