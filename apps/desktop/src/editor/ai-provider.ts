@@ -231,6 +231,31 @@ export function routeFor(
   return settings.routes[operation] ?? null;
 }
 
+/** 供应商入口收起时的提示：文字层说「不联网」，联网模式则点名缺 Key 的供应商。 */
+export interface ProviderHint {
+  text: string;
+  warning: boolean;
+}
+
+export function providerHint(
+  textMode: boolean,
+  pendingProfiles: string[],
+): ProviderHint | null {
+  if (textMode) {
+    return {
+      text: '直接读文字层不联网，不需要 API Key；要用图片识别文字或 AI 标签建议，点上面的「展开」填写。',
+      warning: false,
+    };
+  }
+  if (pendingProfiles.length > 0) {
+    return {
+      text: '还没填 API Key：' + pendingProfiles.join('、') + '。点上面的「展开」填写后再解析。',
+      warning: true,
+    };
+  }
+  return null;
+}
+
 export function profileForOperation(
   settings: AiProviderSettings,
   operation: AiOperation,

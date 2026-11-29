@@ -21,6 +21,8 @@ import { prefersReducedMotion } from '../motion/viewTransition.js';
 import { StylePicker } from '../components/StylePicker.js';
 import { useOnboarding } from '../onboarding/OnboardingProvider.js';
 import { useServices } from '../context.js';
+import { AiProviderSection } from '../editor/AiProviderSection.js';
+import { useAiProviderPanel } from '../editor/use-ai-provider-panel.js';
 import {
   FONT_ACCEPT,
   fontStack,
@@ -79,6 +81,7 @@ const SECTIONS: { id: string; label: string }[] = [
   { id: 'typography', label: '阅读排版' },
   { id: 'wallpaper', label: '壁纸' },
   { id: 'blocklist', label: '屏蔽标签' },
+  { id: 'ai-provider', label: 'AI 供应商' },
   { id: 'source', label: '数据库源' },
   { id: 'app-update', label: '程序更新' },
   { id: 'about', label: '关于' },
@@ -234,6 +237,8 @@ export function SettingsPage() {
   const { settings, ready, save } = useSettingsContext();
   const blocklist = useBlocklist();
   const { start: startTour } = useOnboarding();
+  /** 与导入面板共用同一份供应商配置；设置页里默认展开，方便直接填 Key。 */
+  const providerPanel = useAiProviderPanel({ textMode: false });
 
   const scrollToSection = (id: string): void => {
     document.getElementById(`settings-${id}`)?.scrollIntoView({
@@ -776,6 +781,17 @@ export function SettingsPage() {
             </div>
           </div>
         </div>
+      </Panel>
+
+      <Panel id="settings-ai-provider" className="grid scroll-mt-24 gap-4">
+        <SectionHeading
+          title="AI 供应商与 API Key"
+          description="AI 智能导入用这里的配置写标签、识别图片文字；密钥只保存在本机，不进数据库、不随导出带走。"
+        />
+        <AiProviderSection panel={providerPanel} defaultOpen />
+        <p className="text-xs text-muted-foreground">
+          同一个面板也在「编辑器 → AI 智能导入」里；两处改动共用一份配置。没有 API Key 时仍可用文字层导入，只是不能识别图片或让 AI 建议标签。
+        </p>
       </Panel>
 
       <Panel className="grid gap-4">

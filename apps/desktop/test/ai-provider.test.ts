@@ -4,6 +4,7 @@ import {
   missingKeyProfiles,
   normalizeProviderSettings,
   profileById,
+  providerHint,
   routeFor,
   serializeProviderSettings,
   validateProviderBaseUrl,
@@ -206,5 +207,24 @@ describe('缺 Key 的供应商', () => {
       'OpenRouter',
     ]);
     expect(missingKeyProfiles(settings, { deepseek: true, openrouter: true })).toEqual([]);
+  });
+});
+describe('供应商入口提示', () => {
+  it('explainsKeyIsOptionalInTextMode', () => {
+    const hint = providerHint(true, []);
+    expect(hint).not.toBeNull();
+    expect(hint!.warning).toBe(false);
+    expect(hint!.text).toContain('不需要 API Key');
+  });
+
+  it('warnsAboutMissingKeysInNetworkMode', () => {
+    const hint = providerHint(false, ['DeepSeek', 'OpenRouter']);
+    expect(hint).not.toBeNull();
+    expect(hint!.warning).toBe(true);
+    expect(hint!.text).toContain('DeepSeek、OpenRouter');
+  });
+
+  it('staysQuietWhenEveryKeyIsReady', () => {
+    expect(providerHint(false, [])).toBeNull();
   });
 });
