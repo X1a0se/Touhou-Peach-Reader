@@ -48,7 +48,7 @@ fn allowed_url(url: &Url) -> bool {
 /// 读 Windows 系统代理。环境变量优先，其次 HKCU 的 Internet Settings。
 ///
 /// 只支持 HTTP 代理（Clash 默认就是这种）；PAC / SOCKS-only 不处理。
-fn system_proxy() -> Option<ureq::Proxy> {
+pub(crate) fn system_proxy() -> Option<ureq::Proxy> {
     if let Some(proxy) = ureq::Proxy::try_from_env() {
         return Some(proxy);
     }
@@ -100,13 +100,18 @@ fn windows_proxy() -> Option<ureq::Proxy> {
     ureq::Proxy::new(&uri).ok()
 }
 
-fn build_agent() -> Agent {
+/// AI 命令同样需要系统 TLS；单独抽出避免把下载的时间/重定向策略一起带过去。
+pub(crate) fn tls_config() -> TlsConfig {
     // ureq 的默认 TLS provider 是 rustls，但本项目只启用了 native-tls 特性。
     // 必须显式切到 NativeTls，并使用系统根证书（Windows 下是 SChannel）。
-    let tls = TlsConfig::builder()
+    TlsConfig::builder()
         .provider(TlsProvider::NativeTls)
         .root_certs(RootCerts::PlatformVerifier)
-        .build();
+        .build()
+}
+
+fn build_agent() -> Agent {
+    let tls = tls_config();
     let config = Agent::config_builder()
         .timeout_connect(Some(Duration::from_secs(30)))
         .timeout_global(Some(Duration::from_secs(300)))

@@ -31,6 +31,7 @@ pub fn run() {
         .register_uri_scheme_protocol("peach", |context, request| {
             commands::sql::image_response(context.app_handle(), request.uri())
         })
+        .manage(commands::ai_import::AiState::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
@@ -59,6 +60,11 @@ pub fn run() {
             commands::app::app_info,
             commands::app::install_info,
             commands::network::network_download,
+            commands::ai_import::ai_set_key,
+            commands::ai_import::ai_clear_key,
+            commands::ai_import::ai_key_status,
+            commands::ai_import::ai_chat,
+            commands::ai_import::ai_ocr,
         ])
         .run(tauri::generate_context!())
         .expect("启动 Tauri 应用失败");
