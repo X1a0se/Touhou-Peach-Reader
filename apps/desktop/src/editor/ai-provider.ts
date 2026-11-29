@@ -207,6 +207,16 @@ export function serializeProviderSettings(settings: AiProviderSettings): string 
   return JSON.stringify(payload);
 }
 
+/** 需要 Key 但还没设置的供应商名称：界面据此提示「去哪里填 API Key」。 */
+export function missingKeyProfiles(
+  settings: AiProviderSettings,
+  keyStatus: Record<string, boolean>,
+): string[] {
+  return settings.profiles
+    .filter((profile) => profile.auth === 'bearer' && !keyStatus[profile.id])
+    .map((profile) => profile.name);
+}
+
 export function profileById(
   settings: AiProviderSettings,
   id: string,

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_AI_PROVIDER_SETTINGS,
+  missingKeyProfiles,
   normalizeProviderSettings,
   profileById,
   routeFor,
@@ -174,5 +175,36 @@ describe('模型供应商配置', () => {
     const storage = memoryStorage();
     storage.setItem(AI_PROVIDER_STORAGE_KEY, '{not json');
     expect(readProviderSettings(storage).profiles[0]?.id).toBe('deepseek');
+  });
+});
+describe('缺 Key 的供应商', () => {
+  it('listsBearerProfilesWithoutKey', () => {
+    const settings = normalizeProviderSettings({
+      profiles: [
+        { ...DEFAULT_AI_PROVIDER_SETTINGS.profiles[0]! },
+        {
+          id: 'ollama',
+          name: 'Ollama（本机）',
+          protocol: 'openai-compatible',
+          baseUrl: 'http://localhost:11434/v1',
+          model: 'qwen2.5-vl',
+          auth: 'none',
+          enabledCapabilities: ['text', 'vision'],
+        },
+        {
+          id: 'openrouter',
+          name: 'OpenRouter',
+          protocol: 'openai-compatible',
+          baseUrl: 'https://openrouter.ai/api/v1',
+          model: 'qwen/qwen-vl',
+          auth: 'bearer',
+          enabledCapabilities: ['text', 'vision'],
+        },
+      ],
+    });
+    expect(missingKeyProfiles(settings, { deepseek: true, openrouter: false })).toEqual([
+      'OpenRouter',
+    ]);
+    expect(missingKeyProfiles(settings, { deepseek: true, openrouter: true })).toEqual([]);
   });
 });

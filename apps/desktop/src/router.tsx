@@ -1,5 +1,6 @@
 import { lazy } from 'react';
 import { createHashRouter } from 'react-router';
+import { ErrorPage } from './pages/ErrorPage.js';
 import { HomePage } from './pages/HomePage.js';
 import { Layout } from './pages/Layout.js';
 import { NotFoundPage } from './pages/NotFoundPage.js';
@@ -28,6 +29,8 @@ export const router = createHashRouter([
   {
     path: '/',
     element: <Layout />,
+    // 任何子路由崩溃都渲染中文错误页，而不是 react-router 的英文默认页。
+    errorElement: <ErrorPage />,
     children: [
       { index: true, element: <HomePage /> },
       { path: 'articles', element: <ArticlesPage /> },

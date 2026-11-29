@@ -40,7 +40,12 @@ import {
   type AiProbeResult,
   type TagCandidate,
 } from '../editor/import-api.js';
-import { type AiOperation, type AiProviderSettings } from '../editor/ai-provider.js';
+import {
+  type AiOperation,
+  type AiProviderSettings,
+  missingKeyProfiles,
+} from '../editor/ai-provider.js';
+import { captureCaret } from '../editor/caret.js';
 import {
   AiProviderSettingsPanel,
   OPERATION_LABELS,
@@ -195,6 +200,8 @@ export function SmartImportPanel({
   const [r18, setR18] = useState(false);
   const [suggesting, setSuggesting] = useState<string | null>(null);
   const [splitAt, setSplitAt] = useState<Record<string, number>>({});
+  /** 供应商与 API Key 默认收起，但入口始终可见；切到需要联网的模式时自动展开。 */
+  const [providerOpen, setProviderOpen] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
   const taskSeq = useRef(1);
@@ -228,6 +235,16 @@ export function SmartImportPanel({
   }, [providerSettings]);
 
   useEffect(() => () => abortRef.current?.abort(), []);
+
+  // 切到需要联网的模式时自动展开供应商设置：用户点「解析预览」前就能看到要填的 Key。
+  useEffect(() => {
+    if (options.content !== 'text') setProviderOpen(true);
+  }, [options.content]);
+
+  const pendingKeyProfiles = useMemo(
+    () => missingKeyProfiles(providerSettings, keyStatus),
+    [providerSettings, keyStatus],
+  );
 
   const candidates = useMemo(() => candidatesOf(snapshot.tags), [snapshot.tags]);
   const plan = session.plan;
@@ -918,19 +935,40 @@ export function SmartImportPanel({
             <p className="text-xs text-destructive">图片识别与纯图片模式只在桌面应用里可用，网页版请用文字层。</p>
           ) : null}
 
-          {options.content !== 'text' ? (
-            <AiProviderSettingsPanel
-              settings={providerSettings}
-              keyStatus={keyStatus}
-              probes={probes}
-              busy={busy || probing}
-              message={providerMessage}
-              onChange={changeProviders}
-              onSaveKey={(profileId, key) => void saveKey(profileId, key)}
-              onForgetKey={(profileId) => void forgetKey(profileId)}
-              onProbe={(operation) => void probe(operation)}
-            />
-          ) : null}
+          <div className="space-y-2 rounded-lg border border-border bg-background/40 p-3">
+            <button
+              type="button"
+              className="flex w-full items-center justify-between gap-2 text-left text-sm font-medium"
+              aria-expanded={providerOpen}
+              onClick={() => setProviderOpen((current) => !current)}
+            >
+              <span>AI 供应商与 API Key</span>
+              <span className="text-xs text-muted-foreground">{providerOpen ? '收起' : '展开'}</span>
+            </button>
+            {!providerOpen && options.content === 'text' ? (
+              <p className="text-xs text-muted-foreground">
+                直接读文字层不联网，不需要 API Key；要用图片识别文字或 AI 标签建议，点上面的「展开」填写。
+              </p>
+            ) : null}
+            {!providerOpen && options.content !== 'text' && pendingKeyProfiles.length > 0 ? (
+              <p className="text-xs text-destructive">
+                {'还没填 API Key：' + pendingKeyProfiles.join('、') + '。点上面的「展开」填写后再解析。'}
+              </p>
+            ) : null}
+            {providerOpen ? (
+              <AiProviderSettingsPanel
+                settings={providerSettings}
+                keyStatus={keyStatus}
+                probes={probes}
+                busy={busy || probing}
+                message={providerMessage}
+                onChange={changeProviders}
+                onSaveKey={(profileId, key) => void saveKey(profileId, key)}
+                onForgetKey={(profileId) => void forgetKey(profileId)}
+                onProbe={(operation) => void probe(operation)}
+              />
+            ) : null}
+          </div>
 
           {consentPrompt ? (
             <div className="space-y-2 rounded-lg border border-border bg-background/40 p-3">
@@ -1103,9 +1141,10 @@ export function SmartImportPanel({
                   value={chapter.markdown}
                   disabled={session.phase !== 'preview'}
                   onChange={(event) => updatePlan(withChapter(plan, index, { markdown: event.target.value }))}
-                  onSelect={(event) =>
-                    setSplitAt((current) => ({ ...current, [chapter.key]: event.currentTarget.selectionStart }))
-                  }
+                  onSelect={(event) => {
+                    const caret = captureCaret(event);
+                    setSplitAt((current) => ({ ...current, [chapter.key]: caret }));
+                  }}
                 />
                 {chapter.imageIds.length > 0 ? (
                   <div className="flex flex-wrap gap-2">
