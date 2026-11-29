@@ -33,13 +33,23 @@ import {
   hasTiebaBrowserHost,
 } from '../editor/tieba-browser.js';
 import {
-  aiKeyStatus,
-  clearAiKey,
+  probeAiRoute,
   recognizeImageDetailed,
-  setAiKey,
+  setAiProviderSettings,
   suggestTags,
+  type AiProbeResult,
   type TagCandidate,
 } from '../editor/import-api.js';
+import { type AiOperation, type AiProviderSettings } from '../editor/ai-provider.js';
+import {
+  AiProviderSettingsPanel,
+  OPERATION_LABELS,
+  consentSatisfied,
+  destinationSignature,
+  sendNotice,
+} from '../editor/AiProviderSettings.js';
+import { writeProviderSettings, readProviderSettings } from '../editor/ai-provider-store.js';
+import { clearProviderKey, providerKeyStatus, setProviderKey } from '../editor/ai-provider-keys.js';
 import { createImportSession, reduceImportSession } from '../editor/import-session.js';
 import { isTauri } from '../platform/index.js';
 
@@ -55,12 +65,24 @@ const chipClass =
 
 const CONTENT_OPTIONS: { value: ImportOptions['content']; label: string; hint: string }[] = [
   { value: 'text', label: '文字层', hint: '直接读文档与 PDF 的文字层，不联网' },
-  { value: 'ocr', label: '图片识别文本', hint: '把图片上传到 DeepSeek OCR，按页计费' },
+  { value: 'ocr', label: '图片识别文本', hint: '把图片上传到所选供应商识别文字，按该供应商计费' },
   { value: 'images', label: '纯图片', hint: '不识别文字，按页或按张组成图片章节' },
 ];
 
 const errorText = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
+
+const MEMORY_STORAGE = { getItem: () => null, setItem: () => {} };
+
+/** 浏览器里没有 localStorage（或测试环境）时退回内存实现，界面状态仍然可用。 */
+function settingsStorage(): { getItem(key: string): string | null; setItem(key: string, value: string): void } {
+  try {
+    if (typeof localStorage !== 'undefined') return localStorage;
+  } catch {
+    // 隐私模式禁用存储时继续用内存
+  }
+  return MEMORY_STORAGE;
+}
 
 function extensionOf(name: string): string {
   const match = /\.([a-z0-9]+)$/i.exec(name);
@@ -157,9 +179,16 @@ export function SmartImportPanel({
   const [progress, setProgress] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
-  const [keyReady, setKeyReady] = useState(false);
-  const [keyDraft, setKeyDraft] = useState('');
-  const [keyMessage, setKeyMessage] = useState<string | null>(null);
+  const [providerSettings, setProviderSettings] = useState<AiProviderSettings>(() =>
+    readProviderSettings(settingsStorage()),
+  );
+  const [keyStatus, setKeyStatus] = useState<Record<string, boolean>>({});
+  const [probes, setProbes] = useState<Partial<Record<AiOperation, AiProbeResult>>>({});
+  const [providerMessage, setProviderMessage] = useState<string | null>(null);
+  const [probing, setProbing] = useState(false);
+  /** 已确认过的发送对象签名；切换供应商会换签名，旧的确认自动失效。 */
+  const [consent, setConsent] = useState<string | null>(null);
+  const [consentPrompt, setConsentPrompt] = useState<{ operation: AiOperation; notice: string } | null>(null);
   const [authorChoice, setAuthorChoice] = useState('none');
   const [authorName, setAuthorName] = useState('');
   const [status, setStatus] = useState<'ongoing' | 'completed'>('ongoing');
@@ -178,16 +207,25 @@ export function SmartImportPanel({
   }, [databaseId]);
 
   useEffect(() => {
+    writeProviderSettings(settingsStorage(), providerSettings);
+    setAiProviderSettings(providerSettings);
+  }, [providerSettings]);
+
+  useEffect(() => {
     let alive = true;
-    void aiKeyStatus()
-      .then((ready) => {
-        if (alive) setKeyReady(ready);
-      })
-      .catch(() => undefined);
+    const bearers = providerSettings.profiles.filter((profile) => profile.auth === 'bearer');
+    void Promise.all(
+      bearers.map(async (profile) => {
+        const ready = await providerKeyStatus(profile.baseUrl, profile.auth).catch(() => false);
+        return [profile.id, ready] as const;
+      }),
+    ).then((entries) => {
+      if (alive) setKeyStatus(Object.fromEntries(entries));
+    });
     return () => {
       alive = false;
     };
-  }, []);
+  }, [providerSettings]);
 
   useEffect(() => () => abortRef.current?.abort(), []);
 
@@ -237,6 +275,10 @@ export function SmartImportPanel({
     }
     if (options.content !== 'text' && !isTauri()) {
       setLocalError('图片识别与纯图片模式只在桌面应用里可用');
+      return;
+    }
+    if (options.content === 'ocr' && !consentSatisfied(consent, providerSettings, 'ocr')) {
+      setConsentPrompt({ operation: 'ocr', notice: sendNotice(providerSettings, 'ocr') });
       return;
     }
     const controller = new AbortController();
@@ -377,6 +419,10 @@ export function SmartImportPanel({
   async function retryOcr(imageId: string): Promise<void> {
     const asset = session.assets.find((item) => item.id === imageId);
     if (!asset) return;
+    if (!consentSatisfied(consent, providerSettings, 'ocr')) {
+      setConsentPrompt({ operation: 'ocr', notice: sendNotice(providerSettings, 'ocr') });
+      return;
+    }
     const controller = new AbortController();
     abortRef.current = controller;
     setLocalError(null);
@@ -400,12 +446,18 @@ export function SmartImportPanel({
     if (!plan) return;
     const chapter = plan.chapters[index];
     if (!chapter) return;
+    const images = session.assets.filter((asset) => chapter.imageIds.includes(asset.id));
+    const operation: AiOperation =
+      images.length > 0 && chapter.markdown.trim() === '' ? 'vision-tags' : 'text-tags';
+    if (!consentSatisfied(consent, providerSettings, operation)) {
+      setConsentPrompt({ operation, notice: sendNotice(providerSettings, operation) });
+      return;
+    }
     const controller = new AbortController();
     abortRef.current = controller;
     setSuggesting(chapter.key);
     setLocalError(null);
     try {
-      const images = session.assets.filter((asset) => chapter.imageIds.includes(asset.id));
       const picked = await suggestTags(chapter, candidates, images, controller.signal);
       if (picked.characterTagIds.length === 0 && picked.plotTagIds.length === 0) {
         setLocalError('没有匹配到合适的标签，请在候选里手动选择');
@@ -565,29 +617,61 @@ export function SmartImportPanel({
     setProgress(null);
   }
 
-  async function saveKey(): Promise<void> {
-    const draft = keyDraft.trim();
-    if (!draft) return;
-    setKeyMessage(null);
+  function changeProviders(next: AiProviderSettings): void {
+    setProviderSettings(next);
+    setConsent(null);
+    setProbes({});
+    setConsentPrompt(null);
+  }
+
+  async function saveKey(profileId: string, key: string): Promise<void> {
+    const profile = providerSettings.profiles.find((item) => item.id === profileId);
+    if (!profile || key.trim() === '') return;
+    setProviderMessage(null);
     try {
-      await setAiKey(draft);
-      setKeyReady(true);
-      setKeyDraft('');
-      setKeyMessage('已保存 API Key');
+      await setProviderKey(profile.baseUrl, profile.auth, key.trim());
+      setKeyStatus((current) => ({ ...current, [profile.id]: true }));
+      setProviderMessage('已保存「' + profile.name + '」的 API Key');
     } catch (cause) {
-      setKeyMessage(errorText(cause));
+      setProviderMessage(errorText(cause));
     }
   }
 
-  async function forgetKey(): Promise<void> {
-    setKeyMessage(null);
+  async function forgetKey(profileId: string): Promise<void> {
+    const profile = providerSettings.profiles.find((item) => item.id === profileId);
+    if (!profile) return;
+    setProviderMessage(null);
     try {
-      await clearAiKey();
-      setKeyReady(false);
-      setKeyMessage('已清除 API Key');
+      await clearProviderKey(profile.baseUrl, profile.auth);
+      setKeyStatus((current) => ({ ...current, [profile.id]: false }));
+      setProviderMessage('已清除「' + profile.name + '」的 API Key');
     } catch (cause) {
-      setKeyMessage(errorText(cause));
+      setProviderMessage(errorText(cause));
     }
+  }
+
+  async function probe(operation: AiOperation): Promise<void> {
+    setProviderMessage(null);
+    setProbing(true);
+    try {
+      const result = await probeAiRoute(operation, new AbortController().signal);
+      setProbes((current) => ({ ...current, [operation]: result }));
+      setProviderMessage(
+        result.verified
+          ? '「' + OPERATION_LABELS[operation] + '」连接正常'
+          : '「' + OPERATION_LABELS[operation] + '」测试失败：' + result.detail,
+      );
+    } catch (cause) {
+      setProviderMessage('「' + OPERATION_LABELS[operation] + '」测试失败：' + errorText(cause));
+    } finally {
+      setProbing(false);
+    }
+  }
+
+  function confirmSend(): void {
+    if (consentPrompt === null) return;
+    setConsent(destinationSignature(providerSettings, consentPrompt.operation));
+    setConsentPrompt(null);
   }
 
   const tauri = isTauri();
@@ -834,31 +918,31 @@ export function SmartImportPanel({
             <p className="text-xs text-destructive">图片识别与纯图片模式只在桌面应用里可用，网页版请用文字层。</p>
           ) : null}
 
-          {options.content === 'ocr' ? (
+          {options.content !== 'text' ? (
+            <AiProviderSettingsPanel
+              settings={providerSettings}
+              keyStatus={keyStatus}
+              probes={probes}
+              busy={busy || probing}
+              message={providerMessage}
+              onChange={changeProviders}
+              onSaveKey={(profileId, key) => void saveKey(profileId, key)}
+              onForgetKey={(profileId) => void forgetKey(profileId)}
+              onProbe={(operation) => void probe(operation)}
+            />
+          ) : null}
+
+          {consentPrompt ? (
             <div className="space-y-2 rounded-lg border border-border bg-background/40 p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className={labelClass}>DeepSeek API Key</span>
-                <span className={chipClass}>{keyReady ? '已设置' : '未设置'}</span>
-              </div>
+              <p className="text-xs text-muted-foreground">{consentPrompt.notice}</p>
               <div className="flex flex-wrap gap-2">
-                <input
-                  type="password"
-                  className={inputClass + ' flex-1'}
-                  placeholder="sk-…"
-                  value={keyDraft}
-                  onChange={(event) => setKeyDraft(event.target.value)}
-                />
-                <button type="button" className={buttonClass} onClick={() => void saveKey()} disabled={!keyDraft.trim()}>
-                  保存
+                <button type="button" className={primaryClass} onClick={confirmSend}>
+                  确认发送
                 </button>
-                <button type="button" className={buttonClass} onClick={() => void forgetKey()} disabled={!keyReady}>
-                  清除
+                <button type="button" className={buttonClass} onClick={() => setConsentPrompt(null)}>
+                  取消
                 </button>
               </div>
-              <p className="text-xs text-muted-foreground">
-                API Key 只保存在本机应用数据目录，不上传到书库。
-              </p>
-              {keyMessage ? <p className="text-xs text-muted-foreground">{keyMessage}</p> : null}
             </div>
           ) : null}
 
