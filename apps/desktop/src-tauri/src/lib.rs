@@ -32,6 +32,7 @@ pub fn run() {
             commands::sql::image_response(context.app_handle(), request.uri())
         })
         .manage(commands::ai_import::AiState::default())
+        .manage(commands::ai_provider::ProviderKeyState::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
@@ -65,6 +66,9 @@ pub fn run() {
             commands::ai_import::ai_key_status,
             commands::ai_import::ai_chat,
             commands::ai_import::ai_ocr,
+            commands::ai_provider::ai_provider_set_key,
+            commands::ai_provider::ai_provider_clear_key,
+            commands::ai_provider::ai_provider_key_status,
             commands::import_url::import_url_page,
             commands::import_url::import_url_image,
         ])
