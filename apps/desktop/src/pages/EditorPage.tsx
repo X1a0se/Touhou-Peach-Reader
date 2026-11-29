@@ -63,6 +63,7 @@ import {
   TAG_CATEGORY_LABEL,
 } from '../editor/search.js';
 import { useDraftAutosave, useDraftBox, useDraftStore } from '../editor/useDraft.js';
+import { SmartImportPanel } from '../editor/SmartImportPanel.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
 import { editorEnter, type EditorEnter, type EditorEnterKind } from '../motion/editorMotion.js';
 import { useEditorEnter } from '../motion/useEditorEnter.js';
@@ -70,9 +71,10 @@ import { useReducedMotion } from '../motion/useReducedMotion.js';
 import { useSettingsContext } from '../settings/SettingsProvider.js';
 import { useSearchParams } from 'react-router';
 
-type Tab = 'articles' | 'series' | 'authors' | 'tags' | 'images' | 'featured' | 'credits';
+type Tab = 'import' | 'articles' | 'series' | 'authors' | 'tags' | 'images' | 'featured' | 'credits';
 
 const TABS: { key: Tab; label: string }[] = [
+  { key: 'import', label: 'AI 智能导入' },
   { key: 'articles', label: '文章' },
   { key: 'series', label: '系列' },
   { key: 'authors', label: '作者' },
@@ -596,6 +598,15 @@ function EditorPageBody() {
         ))}
       </div>
 
+      {tab === 'import' && snapshot ? (
+        <SmartImportPanel
+          snapshot={snapshot}
+          editor={services.editor}
+          databaseId={snapshot.manifest.databaseId}
+          onCommitted={refresh}
+          onOpenArticle={openArticleFromSeries}
+        />
+      ) : null}
       {tab === 'articles' ? (
         <ArticlesPanel
           snapshot={snapshot}

@@ -8,6 +8,7 @@
  * - 传输层可注入（setAiTransport），测试与浏览器预览都不需要真的联网。
  */
 
+import { invoke } from '@tauri-apps/api/core';
 import type { ImportChapter } from '@tpr/core';
 import { isTauri } from '../platform/index.js';
 
