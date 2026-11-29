@@ -116,6 +116,17 @@ impl KeySlot {
             .is_some_and(|stored| stored.destination == destination))
     }
 
+    fn key_for(&self, destination: &str) -> Result<Option<String>, String> {
+        let guard = self
+            .current
+            .lock()
+            .map_err(|_| "EIO: 密钥状态锁失效，请重启应用".to_string())?;
+        Ok(guard
+            .as_ref()
+            .filter(|stored| stored.destination == destination)
+            .map(|stored| stored.key.clone()))
+    }
+
     fn clear(&self, destination: &str) -> Result<(), String> {
         let mut guard = self
             .current
@@ -135,6 +146,13 @@ impl KeySlot {
 #[derive(Default)]
 pub struct ProviderKeyState {
     slot: KeySlot,
+}
+
+impl ProviderKeyState {
+    /// 只为本次目标取 Key：目标不同就问不到旧 Key。
+    pub fn key_for(&self, destination: &str) -> Result<Option<String>, String> {
+        self.slot.key_for(destination)
+    }
 }
 
 #[tauri::command]

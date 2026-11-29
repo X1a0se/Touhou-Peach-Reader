@@ -1,13 +1,13 @@
-//! AI 智能导入：DeepSeek 官方的窄命令（chat / ocr）与进程内密钥。
+//! AI 智能导入：按配置的 Route 发 chat / 视觉 chat / DeepSeek OCR 请求。
 //!
 //! 安全边界：
-//! - 端点固定为 https://api.deepseek.com，模型与识别用途都有白名单，不接受任意 URL；
-//! - API Key 只存在进程内存（Mutex<Option<String>>），不写文件、不进日志；
+//! - 地址只从本机设置来，进入前再校验一遍（云端 HTTPS、仅回环可用 HTTP、拒绝用户信息与查询串）；
+//! - Key 由 ai_provider::ProviderKeyState 按「地址 + 认证方式」保管，这里只借用、不落盘；
+//! - 不跟随重定向：Authorization 头不该被带到确认之外的主机；
 //! - 错误信息只带供应商返回的 message（截断），不含请求体、Key 或图片字节；
 //! - OCR 只读取 app data 内的暂存文件（与 fs 命令同一套路径校验），上传后由前端清理。
 
 use std::io::Read;
-use std::sync::Mutex;
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -15,9 +15,9 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, State};
 use ureq::Agent;
 
+use super::ai_provider::{destination_signature, validate_base_url, ProviderKeyState};
 use super::network::{system_proxy, tls_config};
 
-const BASE_URL: &str = "https://api.deepseek.com";
 const CHAT_PATH: &str = "/chat/completions";
 const OCR_PATH: &str = "/v1/tools/ocr";
 const CHAT_TIMEOUT_SECS: u64 = 120;
@@ -25,27 +25,33 @@ const OCR_TIMEOUT_SECS: u64 = 180;
 const MAX_RESPONSE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_OCR_BYTES: u64 = 100 * 1024 * 1024;
 const MAX_ERROR_CHARS: usize = 300;
+const MAX_MODEL_CHARS: usize = 100;
 
-/// 只允许官方模型名；deepseek-flash 是标签建议用的非思考模型。
-const ALLOWED_MODELS: [&str; 2] = ["deepseek-flash", "deepseek-v4-pro"];
+const ALLOWED_METHODS: [&str; 3] = ["chat", "vision-chat", "deepseek-ocr"];
 const ALLOWED_PURPOSES: [&str; 2] = ["text_recognition", "rich_layout_recognition"];
 
-/// 进程内密钥：应用退出即消失。
-#[derive(Default)]
-pub struct AiState {
-    key: Mutex<Option<String>>,
-}
-
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ChatMessage {
     pub role: String,
-    pub content: String,
+    /// 纯文本，或 OpenAI 兼容的多段内容（视觉请求）
+    pub content: Value,
+}
+
+/// 一次请求要去的目标；由前端配置展开，原生侧再校验。
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RouteRequest {
+    pub base_url: String,
+    pub auth: String,
+    pub model: String,
+    pub method: String,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatPayload {
-    pub model: String,
+    pub route: RouteRequest,
     pub messages: Vec<ChatMessage>,
     #[serde(default)]
     pub max_tokens: Option<u32>,
@@ -57,23 +63,49 @@ pub struct ChatPayload {
     pub thinking: Option<bool>,
 }
 
-fn require_key(state: &State<'_, AiState>) -> Result<String, String> {
-    let guard = state
-        .key
-        .lock()
-        .map_err(|_| "EIO: 密钥状态锁失效，请重启应用".to_string())?;
-    guard
-        .clone()
-        .ok_or_else(|| "AI_NO_KEY: 还没有设置 DeepSeek API Key".to_string())
-}
-
-/// 只供测试与错误映射使用：模型白名单。
-pub(crate) fn model_allowed(model: &str) -> bool {
-    ALLOWED_MODELS.contains(&model)
+/// 校验目标：地址、认证方式、模型名与方法名。
+fn checked_route(route: &RouteRequest) -> Result<(String, String), String> {
+    let base = validate_base_url(&route.base_url)?;
+    let auth = route.auth.trim().to_ascii_lowercase();
+    if auth != "bearer" && auth != "none" {
+        return Err("EINVAL: 认证方式只能是 bearer 或 none".to_string());
+    }
+    let model = route.model.trim();
+    if model.is_empty() {
+        return Err("EINVAL: 请填写模型 ID".to_string());
+    }
+    if model.chars().count() > MAX_MODEL_CHARS || model.contains(char::is_whitespace) {
+        return Err("EINVAL: 模型 ID 不合法".to_string());
+    }
+    if !ALLOWED_METHODS.contains(&route.method.as_str()) {
+        return Err("EINVAL: 不支持的调用方式".to_string());
+    }
+    Ok((base, auth))
 }
 
 fn purpose_allowed(purpose: &str) -> bool {
     ALLOWED_PURPOSES.contains(&purpose)
+}
+
+/// 取这次目标的 Key；无认证的兼容端点（如本机 Ollama）不需要 Key。
+fn key_for(state: &State<'_, ProviderKeyState>, base: &str, auth: &str) -> Result<Option<String>, String> {
+    if auth == "none" {
+        return Ok(None);
+    }
+    let destination = destination_signature(base, auth)?;
+    let key = state.key_for(&destination)?;
+    key.map(Some)
+        .ok_or_else(|| "AI_NO_KEY: 还没有为这个供应商填写 API Key".to_string())
+}
+
+/// 兼容端点按配置的根路径追加 chat/completions，保留部署前缀。
+pub(crate) fn chat_url(base: &str) -> String {
+    format!("{base}{CHAT_PATH}")
+}
+
+/// DeepSeek 专用 OCR 固定走 /v1/tools/ocr。
+pub(crate) fn ocr_url(base: &str) -> String {
+    format!("{base}{OCR_PATH}")
 }
 
 fn agent_for(timeout_secs: u64) -> Agent {
@@ -107,14 +139,22 @@ fn http_error(status: u16, body: &str) -> String {
                 .map(str::to_string)
         })
         .unwrap_or_else(|| "请求失败".to_string());
+    let lower = message.to_ascii_lowercase();
+    if status == 400 && (lower.contains("response_format") || lower.contains("json_object")) {
+        // 明确不支持结构化输出：前端允许同配置回退一次
+        return format!("AI_JSON_UNSUPPORTED: {}", clip(&message));
+    }
+    if status == 404 && (lower.contains("model") || lower.contains("does not exist")) {
+        return format!("AI_MODEL_UNAVAILABLE: {}", clip(&message));
+    }
     format!("AI_{status}: {}", clip(&message))
 }
 
 fn transport_error(error: ureq::Error) -> String {
     match error {
-        ureq::Error::Timeout(_) => "AI_TIMEOUT: DeepSeek 请求超时，请检查网络后重试".to_string(),
-        ureq::Error::StatusCode(status) => format!("AI_{status}: DeepSeek 请求失败"),
-        other => format!("AI_NETWORK: 无法连接 DeepSeek（{other}）"),
+        ureq::Error::Timeout(_) => "AI_TIMEOUT: 请求超时，请检查网络后重试".to_string(),
+        ureq::Error::StatusCode(status) => format!("AI_{status}: 请求失败"),
+        other => format!("AI_NETWORK: 无法连接模型服务（{other}）"),
     }
 }
 
@@ -126,25 +166,21 @@ fn read_json(response: ureq::http::Response<ureq::Body>) -> Result<Value, String
         .into_reader()
         .take(MAX_RESPONSE_BYTES)
         .read_to_string(&mut body)
-        .map_err(|error| format!("AI_NETWORK: 读取 DeepSeek 响应失败（{error}）"))?;
+        .map_err(|error| format!("AI_NETWORK: 读取响应失败（{error}）"))?;
 
     if !(200..300).contains(&status) {
         return Err(http_error(status, &body));
     }
-    serde_json::from_str(&body)
-        .map_err(|_| "AI_BAD_RESPONSE: DeepSeek 返回了无法解析的结果".to_string())
+    serde_json::from_str(&body).map_err(|_| "AI_BAD_RESPONSE: 模型服务返回了无法解析的结果".to_string())
 }
 
 fn build_chat_body(payload: &ChatPayload) -> Result<Value, String> {
-    if !model_allowed(&payload.model) {
-        return Err("EINVAL: 不支持的模型".to_string());
-    }
     if payload.messages.is_empty() {
         return Err("EINVAL: 没有要发送的消息".to_string());
     }
 
     let mut body = json!({
-        "model": payload.model,
+        "model": payload.route.model.trim(),
         "messages": payload
             .messages
             .iter()
@@ -156,24 +192,26 @@ fn build_chat_body(payload: &ChatPayload) -> Result<Value, String> {
     });
 
     if payload.json == Some(true) {
+        // 结构化输出是普遍支持的扩展字段；不认它的供应商返回 400 后由前端回退一次
         body["response_format"] = json!({ "type": "json_object" });
     }
     if payload.thinking == Some(false) {
-        // DeepSeek 的非思考模式
+        // DeepSeek 的非思考模式；其他兼容端点会忽略不认识的字段
         body["thinking"] = json!({ "type": "disabled" });
     }
     Ok(body)
 }
 
-fn send_chat(key: &str, body: Value) -> Result<Value, String> {
+fn send_chat(base: &str, key: Option<&str>, body: Value) -> Result<Value, String> {
     let agent = agent_for(CHAT_TIMEOUT_SECS);
-    let response = agent
-        .post(&format!("{BASE_URL}{CHAT_PATH}"))
-        .header("Authorization", &format!("Bearer {key}"))
+    let mut request = agent
+        .post(&chat_url(base))
         .header("Content-Type", "application/json")
-        .header("Accept", "application/json")
-        .send(body.to_string())
-        .map_err(transport_error)?;
+        .header("Accept", "application/json");
+    if let Some(key) = key {
+        request = request.header("Authorization", &format!("Bearer {key}"));
+    }
+    let response = request.send(body.to_string()).map_err(transport_error)?;
     read_json(response)
 }
 
@@ -214,7 +252,7 @@ fn multipart_body(boundary: &str, file_name: &str, mime: &str, bytes: &[u8], pur
     body
 }
 
-fn send_ocr(key: &str, file_name: &str, bytes: Vec<u8>, purpose: &str) -> Result<Value, String> {
+fn send_ocr(base: &str, key: Option<&str>, file_name: &str, bytes: Vec<u8>, purpose: &str) -> Result<Value, String> {
     let boundary = format!(
         "tpr-{}-{}",
         std::process::id(),
@@ -227,62 +265,28 @@ fn send_ocr(key: &str, file_name: &str, bytes: Vec<u8>, purpose: &str) -> Result
     let body = multipart_body(&boundary, file_name, mime, &bytes, purpose);
 
     let agent = agent_for(OCR_TIMEOUT_SECS);
-    let response = agent
-        .post(&format!("{BASE_URL}{OCR_PATH}"))
-        .header("Authorization", &format!("Bearer {key}"))
+    let mut request = agent
+        .post(&ocr_url(base))
         .header("Content-Type", &format!("multipart/form-data; boundary={boundary}"))
-        .header("Accept", "application/json")
-        .send(body)
-        .map_err(transport_error)?;
+        .header("Accept", "application/json");
+    if let Some(key) = key {
+        request = request.header("Authorization", &format!("Bearer {key}"));
+    }
+    let response = request.send(body).map_err(transport_error)?;
     read_json(response)
-}
-
-#[tauri::command]
-pub fn ai_set_key(state: State<'_, AiState>, key: String) -> Result<(), String> {
-    let trimmed = key.trim();
-    if trimmed.is_empty() {
-        return Err("EINVAL: API Key 不能为空".to_string());
-    }
-    if trimmed.len() > 200 {
-        return Err("EINVAL: API Key 过长".to_string());
-    }
-    let mut guard = state
-        .key
-        .lock()
-        .map_err(|_| "EIO: 密钥状态锁失效，请重启应用".to_string())?;
-    *guard = Some(trimmed.to_string());
-    Ok(())
-}
-
-#[tauri::command]
-pub fn ai_clear_key(state: State<'_, AiState>) -> Result<(), String> {
-    let mut guard = state
-        .key
-        .lock()
-        .map_err(|_| "EIO: 密钥状态锁失效，请重启应用".to_string())?;
-    *guard = None;
-    Ok(())
-}
-
-#[tauri::command]
-pub fn ai_key_status(state: State<'_, AiState>) -> Result<bool, String> {
-    let guard = state
-        .key
-        .lock()
-        .map_err(|_| "EIO: 密钥状态锁失效，请重启应用".to_string())?;
-    Ok(guard.is_some())
 }
 
 #[tauri::command]
 pub async fn ai_chat(
     app: AppHandle,
-    state: State<'_, AiState>,
+    state: State<'_, ProviderKeyState>,
     request: ChatPayload,
 ) -> Result<Value, String> {
     let _ = app;
-    let key = require_key(&state)?;
+    let (base, auth) = checked_route(&request.route)?;
+    let key = key_for(&state, &base, &auth)?;
     let body = build_chat_body(&request)?;
-    tauri::async_runtime::spawn_blocking(move || send_chat(&key, body))
+    tauri::async_runtime::spawn_blocking(move || send_chat(&base, key.as_deref(), body))
         .await
         .map_err(|error| format!("EIO: {error}"))?
 }
@@ -290,14 +294,16 @@ pub async fn ai_chat(
 #[tauri::command]
 pub async fn ai_ocr(
     app: AppHandle,
-    state: State<'_, AiState>,
+    state: State<'_, ProviderKeyState>,
     path: String,
     purpose: String,
+    route: RouteRequest,
 ) -> Result<Value, String> {
-    let key = require_key(&state)?;
+    let (base, auth) = checked_route(&route)?;
     if !purpose_allowed(&purpose) {
         return Err("EINVAL: 不支持的识别用途".to_string());
     }
+    let key = key_for(&state, &base, &auth)?;
 
     let resolved = super::fs::resolve(&app, &path)?;
     let meta = std::fs::metadata(&resolved).map_err(|error| format!("EIO: {error}"))?;
@@ -314,7 +320,7 @@ pub async fn ai_ocr(
         .to_string();
     let bytes = std::fs::read(&resolved).map_err(|error| format!("EIO: {error}"))?;
 
-    tauri::async_runtime::spawn_blocking(move || send_ocr(&key, &file_name, bytes, &purpose))
+    tauri::async_runtime::spawn_blocking(move || send_ocr(&base, key.as_deref(), &file_name, bytes, &purpose))
         .await
         .map_err(|error| format!("EIO: {error}"))?
 }
@@ -323,12 +329,38 @@ pub async fn ai_ocr(
 mod tests {
     use super::*;
 
+    fn route(method: &str, base: &str, auth: &str) -> RouteRequest {
+        RouteRequest {
+            base_url: base.to_string(),
+            auth: auth.to_string(),
+            model: "some-model".to_string(),
+            method: method.to_string(),
+        }
+    }
+
     #[test]
-    fn rejects_unknown_model_and_purpose() {
-        assert!(model_allowed("deepseek-flash"));
-        assert!(!model_allowed("deepseek-reasoner"));
+    fn rejects_unknown_method_and_purpose() {
+        assert!(checked_route(&route("chat", "https://api.deepseek.com", "bearer")).is_ok());
+        assert!(checked_route(&route("vision-chat", "https://openrouter.ai/api/v1", "bearer")).is_ok());
+        assert!(checked_route(&route("grpc", "https://api.deepseek.com", "bearer")).is_err());
+        assert!(checked_route(&route("chat", "http://api.example.com/v1", "bearer")).is_err());
+        assert!(checked_route(&route("chat", "https://api.deepseek.com/v1?key=1", "bearer")).is_err());
         assert!(purpose_allowed("text_recognition"));
         assert!(!purpose_allowed("anything_else"));
+    }
+
+    #[test]
+    fn appends_paths_under_configured_base() {
+        assert_eq!(chat_url("https://api.deepseek.com"), "https://api.deepseek.com/chat/completions");
+        assert_eq!(
+            chat_url("https://openrouter.ai/api/v1"),
+            "https://openrouter.ai/api/v1/chat/completions"
+        );
+        assert_eq!(
+            chat_url("http://localhost:11434/v1"),
+            "http://localhost:11434/v1/chat/completions"
+        );
+        assert_eq!(ocr_url("https://api.deepseek.com"), "https://api.deepseek.com/v1/tools/ocr");
     }
 
     #[test]
@@ -347,5 +379,13 @@ mod tests {
         let message = http_error(402, r#"{"error":{"message":"Insufficient Balance"}}"#);
         assert_eq!(message, "AI_402: Insufficient Balance");
         assert!(!message.contains("sk-"));
+    }
+
+    #[test]
+    fn marks_json_mode_and_missing_model() {
+        assert!(http_error(400, r#"{"error":{"message":"response_format is not supported"}}"#)
+            .starts_with("AI_JSON_UNSUPPORTED"));
+        assert!(http_error(404, r#"{"error":{"message":"model not found"}}"#)
+            .starts_with("AI_MODEL_UNAVAILABLE"));
     }
 }
