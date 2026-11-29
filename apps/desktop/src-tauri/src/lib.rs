@@ -65,6 +65,8 @@ pub fn run() {
             commands::ai_import::ai_key_status,
             commands::ai_import::ai_chat,
             commands::ai_import::ai_ocr,
+            commands::import_url::import_url_page,
+            commands::import_url::import_url_image,
         ])
         .run(tauri::generate_context!())
         .expect("启动 Tauri 应用失败");

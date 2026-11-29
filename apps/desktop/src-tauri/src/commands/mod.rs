@@ -3,6 +3,7 @@
 pub mod ai_import;
 pub mod app;
 pub mod fs;
+pub mod import_url;
 pub mod network;
 pub mod sql;
 pub mod wallpaper;

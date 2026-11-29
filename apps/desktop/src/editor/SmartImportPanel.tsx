@@ -18,6 +18,7 @@ import { isR18Tag, type Author, type Tag } from '@tpr/schema';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { R18Badge } from '@tpr/ui';
 import { readImportFiles, type ImportAsset } from '../editor/import-file.js';
+import { readImportUrl } from '../editor/import-url.js';
 import {
   aiKeyStatus,
   clearAiKey,
@@ -129,6 +130,8 @@ export function SmartImportPanel({
     content: 'text',
     ocrPlacement: 'after',
   });
+  const [sourceKind, setSourceKind] = useState<'file' | 'url'>('file');
+  const [urlDraft, setUrlDraft] = useState('');
   const [files, setFiles] = useState<File[]>([]);
   const [progress, setProgress] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -189,7 +192,17 @@ export function SmartImportPanel({
   );
 
   async function parseSource(): Promise<void> {
-    if (files.length === 0) {
+    const viaUrl = sourceKind === 'url';
+    if (viaUrl) {
+      if (urlDraft.trim() === '') {
+        setLocalError('先填写网页地址');
+        return;
+      }
+      if (options.content === 'images') {
+        setLocalError('网页导入不支持纯图片模式，请先把图片保存到本地再导入');
+        return;
+      }
+    } else if (files.length === 0) {
       setLocalError('先选择文件');
       return;
     }
@@ -202,13 +215,15 @@ export function SmartImportPanel({
     const taskId = taskSeq.current++;
     dispatch({ type: 'start', taskId, options });
     setLocalError(null);
-    setProgress('正在读取文件…');
+    setProgress(viaUrl ? '正在抓取网页…' : '正在读取文件…');
     setBusy(true);
     try {
-      const resolved = await readImportFiles(files, options.content, controller.signal);
+      const resolved = viaUrl
+        ? await readImportUrl(urlDraft.trim(), options.content, controller.signal)
+        : await readImportFiles(files, options.content, controller.signal);
       const warnings = [...resolved.source.warnings];
       const ocr = new Map<string, string>();
-      if (options.content === 'ocr') {
+      if (!viaUrl && options.content === 'ocr') {
         const assets = resolved.assets;
         for (const [index, asset] of assets.entries()) {
           if (controller.signal.aborted) return;
@@ -430,6 +445,7 @@ export function SmartImportPanel({
     dispatch({ type: 'reset' });
     importIdRef.current = null;
     setFiles([]);
+    setUrlDraft('');
     setLocalError(null);
     setProgress(null);
   }
@@ -460,7 +476,12 @@ export function SmartImportPanel({
   }
 
   const tauri = isTauri();
-  const canParse = files.length > 0 && !busy && (options.content === 'text' || tauri);
+  const canParse =
+    !busy &&
+    (options.content === 'text' || tauri) &&
+    (sourceKind === 'url' ? urlDraft.trim() !== '' : files.length > 0);
+  const contentOptions =
+    sourceKind === 'url' ? CONTENT_OPTIONS.filter((option) => option.value !== 'images') : CONTENT_OPTIONS;
   const phaseLabel: Record<string, string> = {
     idle: '待选来源',
     resolving: '解析中',
@@ -484,28 +505,76 @@ export function SmartImportPanel({
 
       {session.phase === 'idle' || session.phase === 'resolving' ? (
         <div className="space-y-3 rounded-lg border border-border bg-background/40 p-3">
-          <div className="space-y-1">
-            <span className={labelClass}>来源文件</span>
-            <input
-              type="file"
-              multiple
-              accept=".txt,.md,.markdown,.pdf,.docx,image/*"
-              className={inputClass}
-              disabled={busy}
-              onChange={(event) => {
-                setFiles(Array.from(event.target.files ?? []));
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className={sourceKind === 'file' ? primaryClass : buttonClass}
+              onClick={() => {
+                setSourceKind('file');
                 setLocalError(null);
               }}
-            />
-            <p className="text-xs text-muted-foreground">
-              一次导入一个文档，或最多 100 张图片；合计不超过 100 MB。
-            </p>
-            {files.length > 0 ? (
-              <p className="text-xs text-muted-foreground">
-                {'已选 ' + files.length + ' 个文件：' + files.map((file) => file.name).join('、')}
-              </p>
-            ) : null}
+              disabled={busy}
+            >
+              本地文件
+            </button>
+            <button
+              type="button"
+              className={sourceKind === 'url' ? primaryClass : buttonClass}
+              onClick={() => {
+                setSourceKind('url');
+                setOptions((current) =>
+                  current.content === 'images' ? { ...current, content: 'text' } : current,
+                );
+                setLocalError(null);
+              }}
+              disabled={busy}
+            >
+              网页链接
+            </button>
           </div>
+
+          {sourceKind === 'file' ? (
+            <div className="space-y-1">
+              <span className={labelClass}>来源文件</span>
+              <input
+                type="file"
+                multiple
+                accept=".txt,.md,.markdown,.pdf,.docx,image/*"
+                className={inputClass}
+                disabled={busy}
+                onChange={(event) => {
+                  setFiles(Array.from(event.target.files ?? []));
+                  setLocalError(null);
+                }}
+              />
+              <p className="text-xs text-muted-foreground">
+                一次导入一个文档，或最多 100 张图片；合计不超过 100 MB。
+              </p>
+              {files.length > 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  {'已选 ' + files.length + ' 个文件：' + files.map((file) => file.name).join('、')}
+                </p>
+              ) : null}
+            </div>
+          ) : (
+            <div className="space-y-1">
+              <span className={labelClass}>网页地址</span>
+              <input
+                type="url"
+                className={inputClass}
+                placeholder="https://example.com/article"
+                value={urlDraft}
+                disabled={busy}
+                onChange={(event) => {
+                  setUrlDraft(event.target.value);
+                  setLocalError(null);
+                }}
+              />
+              <p className="text-xs text-muted-foreground">
+                只抓取公开网页：本机与内网地址会被拒绝；抓不到时请保存成网页文件再导入。
+              </p>
+            </div>
+          )}
 
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="space-y-1">
@@ -532,14 +601,14 @@ export function SmartImportPanel({
                   setOptions((current) => ({ ...current, content: event.target.value as ImportOptions['content'] }))
                 }
               >
-                {CONTENT_OPTIONS.map((option) => (
+                {contentOptions.map((option) => (
                   <option key={option.value} value={option.value}>
                     {option.label}
                   </option>
                 ))}
               </select>
               <span className="text-xs text-muted-foreground">
-                {CONTENT_OPTIONS.find((option) => option.value === options.content)?.hint}
+                {contentOptions.find((option) => option.value === options.content)?.hint}
               </span>
             </label>
           </div>
@@ -608,8 +677,11 @@ export function SmartImportPanel({
               </button>
             ) : null}
           </div>
-          {files.length === 0 ? (
+          {sourceKind === 'file' && files.length === 0 ? (
             <p className="text-xs text-muted-foreground">选择文件后才能解析。</p>
+          ) : null}
+          {sourceKind === 'url' && urlDraft.trim() === '' ? (
+            <p className="text-xs text-muted-foreground">填写网页地址后才能解析。</p>
           ) : null}
         </div>
       ) : null}
