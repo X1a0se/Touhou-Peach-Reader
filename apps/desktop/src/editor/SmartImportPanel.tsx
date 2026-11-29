@@ -19,6 +19,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import { R18Badge } from '@tpr/ui';
 import { readImportFiles, type ImportAsset } from '../editor/import-file.js';
 import { readImportUrl } from '../editor/import-url.js';
+import { isTiebaThreadUrl } from '../editor/import-tieba.js';
 import {
   aiKeyStatus,
   clearAiKey,
@@ -573,6 +574,11 @@ export function SmartImportPanel({
               <p className="text-xs text-muted-foreground">
                 只抓取公开网页：本机与内网地址会被拒绝；抓不到时请保存成网页文件再导入。
               </p>
+              {isTiebaThreadUrl(urlDraft) ? (
+                <p className="text-xs text-amber-600 dark:text-amber-400">
+                  贴吧直链导入还没启用（需要通过浏览器协助抓取）。请先把帖子正文存成文件，再用「本地文件」导入。
+                </p>
+              ) : null}
             </div>
           )}
 

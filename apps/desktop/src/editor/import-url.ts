@@ -14,6 +14,7 @@ import { parseHTML } from 'linkedom';
 import { type ImportBlock, type ImportOptions, type ImportSource } from '@tpr/core';
 import { invoke } from '@tauri-apps/api/core';
 import type { ImportAsset, ResolvedImport } from './import-file.js';
+import { isTiebaThreadUrl, readTiebaImport } from './import-tieba.js';
 
 /** 正文 HTML 上限：与 Rust 的 MAX_HTML_BYTES 一致。 */
 export const MAX_URL_HTML_BYTES = 5 * 1024 * 1024;
@@ -539,6 +540,9 @@ export async function readImportUrl(
   abortIfNeeded(signal);
   if (content === 'images') {
     throw new Error('网页导入不支持纯图片模式，请先把图片保存到本地再导入');
+  }
+  if (isTiebaThreadUrl(url)) {
+    return readTiebaImport(url, content, signal);
   }
 
   const target = assertPublicUrl(url.trim());
