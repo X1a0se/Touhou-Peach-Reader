@@ -515,13 +515,31 @@ export function createEditor(platform: Platform, library: Library): Editor {
     async deleteTag(id) {
       await library.applyEdit((db) => {
         db.tags = db.tags.filter((tag) => tag.id !== id);
+        // 只有绑定确实被摘掉的文章/系列才刷新时间戳，避免无关实体在合并时撞出冲突
+        const at = now();
+        const unbound = (refs: string[]): string[] => {
+          if (!refs.includes(id)) return refs;
+          return refs.filter((tagId) => tagId !== id);
+        };
         for (const article of db.articles) {
-          article.characterTagIds = article.characterTagIds.filter((tagId) => tagId !== id);
-          article.plotTagIds = article.plotTagIds.filter((tagId) => tagId !== id);
+          const characterTagIds = unbound(article.characterTagIds);
+          const plotTagIds = unbound(article.plotTagIds);
+          if (characterTagIds === article.characterTagIds && plotTagIds === article.plotTagIds) {
+            continue;
+          }
+          article.characterTagIds = characterTagIds;
+          article.plotTagIds = plotTagIds;
+          article.updatedAt = at;
         }
         for (const series of db.series) {
-          series.characterTagIds = series.characterTagIds.filter((tagId) => tagId !== id);
-          series.plotTagIds = series.plotTagIds.filter((tagId) => tagId !== id);
+          const characterTagIds = unbound(series.characterTagIds);
+          const plotTagIds = unbound(series.plotTagIds);
+          if (characterTagIds === series.characterTagIds && plotTagIds === series.plotTagIds) {
+            continue;
+          }
+          series.characterTagIds = characterTagIds;
+          series.plotTagIds = plotTagIds;
+          series.updatedAt = at;
         }
       });
     },
@@ -575,8 +593,14 @@ export function createEditor(platform: Platform, library: Library): Editor {
         else delete target.aliases;
         target.updatedAt = now();
 
-        for (const article of db.articles) rewriteMergedTagRefs(article, sourceSet, target);
-        for (const series of db.series) rewriteMergedTagRefs(series, sourceSet, target);
+        // 绑定真的被改写的实体才刷新时间戳（同一次操作共用一个时间戳）
+        const at = now();
+        for (const article of db.articles) {
+          if (rewriteMergedTagRefs(article, sourceSet, target)) article.updatedAt = at;
+        }
+        for (const series of db.series) {
+          if (rewriteMergedTagRefs(series, sourceSet, target)) series.updatedAt = at;
+        }
 
         db.tags = db.tags.filter((tag) => !sourceSet.has(tag.id));
       });

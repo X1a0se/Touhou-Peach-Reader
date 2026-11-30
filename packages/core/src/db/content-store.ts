@@ -10,6 +10,8 @@ export interface ContentStore {
   write(articleId: string, markdown: string): Promise<void>;
   has(articleId: string): Promise<boolean>;
   invalidate(articleId: string): void;
+  /** 整表清空（合并等整体写入后必须调用，否则会读到旧正文）。 */
+  clear(): void;
 }
 
 const SELECT_CONTENT = 'SELECT markdown FROM article_contents WHERE article_id = ?';
@@ -76,6 +78,10 @@ export function createContentStore(platform: Platform, dbPath: string, capacity 
 
     invalidate(articleId: string): void {
       cache.delete(articleId);
+    },
+
+    clear(): void {
+      cache.clear();
     },
   };
 }

@@ -3,20 +3,25 @@
  *
  * 纯计算在 `merge.ts`；这里只做 IO 编排。预览阶段**绝不改动**当前库，
  * 用户点"取消"只需要删临时目录（design §10.6）。
+ *
+ * 提交是一次 `library.withTransaction`：实体差异、正文 UPSERT 与图片 BLOB 同属一个
+ * SQLite 事务，中途失败整笔回滚，正文缓存与字数缓存不会留下半成品。
  */
-import type { Platform } from '@tpr/platform';
+import type { Platform, SqlBulkStatement } from '@tpr/platform';
+import { migrateDatabase } from '@tpr/schema';
 import type { Library } from '../db/library.js';
 import { normalizeDatabase } from '../db/normalize.js';
 import { readDatabaseDir } from '../db/read.js';
 import { type DBSnapshot, toSnapshot } from '../db/snapshot.js';
-import { readImageBlob, writeImageBlob } from '../db/sql/store.js';
+import { mimeOf } from '../db/sql/codec.js';
+import { readImageBlob } from '../db/sql/store.js';
 import { ioFor } from '../db/workspace.js';
 import { type ProgressOptions, type ProgressPhase, ProgressRun } from '../progress.js';
 import {
   applyConflicts,
   type Decision,
   type MergeReport,
-  type MergeResult,
+  type MergeSide,
   mergeDatabases,
 } from './merge.js';
 
@@ -25,21 +30,32 @@ export interface MergePreview {
   id: string;
   dir: string;
   snapshot: DBSnapshot;
+  /** 对方包里可读到的正文（含归一化出来的内联正文）。 */
   contents: Map<string, string>;
   imageFiles: Map<string, { file: string }>;
+  /** 预览时的库身份与版本：提交前核对，库变了就拒绝这次预览。 */
+  target: { databaseId: string; workspaceDir: string; revision: number };
+  /** 合并草稿：`applyConflicts` 的输入，预览与提交共用同一份。 */
+  draft: MergeResult['draft'];
+  /** 默认（未裁决）合并结果。 */
   result: MergeResult;
 }
 
+type MergeResult = Awaited<ReturnType<typeof mergeDatabases>>;
+
 export interface MergeOutcome {
   report: MergeReport;
+  /** 实际按「采用对方」落地的冲突数。 */
   appliedConflicts: number;
+  /** 临时目录没删掉时的提示（合并本身已成功）。 */
+  cleanupWarning?: string | undefined;
 }
 
-/** 合并预览阶段：解压与读包占大头，图片哈希在图片多时也不便宜。 */
+/** 合并预览阶段：解压与读包占大头，图片/正文哈希在内容多时也不便宜。 */
 export const MERGE_PREPARE_PHASES: readonly ProgressPhase[] = [
   { key: 'extract', label: '正在解压待合并的包', weight: 0.45 },
   { key: 'read', label: '正在读取与校验数据', weight: 0.2 },
-  { key: 'hash', label: '正在校验图片指纹', weight: 0.2 },
+  { key: 'hash', label: '正在校验图片与正文', weight: 0.2 },
   { key: 'compare', label: '正在比对冲突', weight: 0.15 },
 ];
 
@@ -68,6 +84,17 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
     .join('');
 }
 
+/** 与 store.ts 的 INSERT_IMAGE_BLOB 同构：字节与元数据一次写入，保证不会出现 data 为 NULL 的新图行。 */
+const INSERT_IMAGE_BLOB =
+  'INSERT INTO images(position,id,file,kind,caption,mime,byte_size,updated_at,data) ' +
+  'VALUES ((SELECT COALESCE(MAX(position), -1) + 1 FROM images),?,?,?,?,?,?,?,?) ' +
+  'ON CONFLICT(id) DO UPDATE SET file=excluded.file, kind=excluded.kind, caption=excluded.caption, ' +
+  'mime=excluded.mime, byte_size=excluded.byte_size, updated_at=excluded.updated_at, data=excluded.data';
+
+const CONTENT_UPSERT =
+  'INSERT INTO article_contents(article_id, markdown) VALUES (?, ?) ' +
+  'ON CONFLICT(article_id) DO UPDATE SET markdown = excluded.markdown';
+
 export function createMergeService(platform: Platform, library: Library): MergeService {
   const io = ioFor(platform);
 
@@ -79,9 +106,16 @@ export function createMergeService(platform: Platform, library: Library): MergeS
     }
   }
 
-  async function discard(preview: MergePreview): Promise<void> {
-    if (await platform.fs.exists(preview.dir)) {
-      await platform.fs.remove(preview.dir, { recursive: true });
+  /** 删除临时目录；失败只记录，不拖累已经成功的合并。 */
+  async function discardQuietly(preview: MergePreview): Promise<string | undefined> {
+    try {
+      if (await platform.fs.exists(preview.dir)) {
+        await platform.fs.remove(preview.dir, { recursive: true });
+      }
+      return undefined;
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      return `合并已完成，但临时目录没能清理：${reason}`;
     }
   }
 
@@ -92,6 +126,12 @@ export function createMergeService(platform: Platform, library: Library): MergeS
       const baseSnapshot = library.snapshot();
       if (!current || !baseSnapshot) throw new Error('尚未打开数据库，无法合并');
 
+      const target = {
+        databaseId: current.databaseId,
+        workspaceDir: current.dir,
+        revision: library.revision,
+      };
+
       const id = `merge-${Date.now().toString(36)}`;
       const dir = platform.paths.join(platform.paths.dataDir, 'imports', id);
       await platform.fs.mkdir(dir);
@@ -100,19 +140,24 @@ export function createMergeService(platform: Platform, library: Library): MergeS
       });
 
       run.begin('read');
+      // 与直接导入共用同一条读包路径：逐条收集告警、复用 schema 迁移检查（较新的包直接报错）
+      const warnings: string[] = [];
       const raw = await readDatabaseDir(io, dir, {
         onProgress: (done, total) => run.progress(done, total),
+        onWarning: (message) => warnings.push(message),
       });
-      const { db } = normalizeDatabase(raw);
+      const { db: migrated } = migrateDatabase(raw, raw.manifest.schemaVersion);
+      const { db, markdown } = normalizeDatabase(migrated);
 
       // 图片元数据存在但包内文件缺失/不可读时，不能让它进入合并结果：
-      // 否则 apply 只写元数据，SQLite 里会多出 data 为 NULL 的图片行。
+      // 否则提交只写元数据，SQLite 里会多出 data 为 NULL 的图片行。
       run.begin('hash');
       const keptImages: typeof db.images = [];
       const incomingHashes = new Map<string, string>();
       for (const [index, image] of db.images.entries()) {
         const bytes = await readIfExists(io.join(dir, image.file));
         if (!bytes) {
+          warnings.push(`图片文件「${image.file}」在包内不存在，已跳过该图片`);
           run.progress(index + 1, db.images.length);
           continue;
         }
@@ -124,30 +169,77 @@ export function createMergeService(platform: Platform, library: Library): MergeS
         keptImages.length === db.images.length ? db : { ...db, images: keptImages },
       );
 
-      const contents = new Map<string, string>();
+      // 正文：先取归一化出来的内联正文，再读外置文件；读不到就视为"没有正文"，
+      // 不写空串——否则裁决"采用对方"会把本地正文替换成空白。
+      const contents = new Map<string, string>(markdown);
+      const incomingContents = new Map<string, string>();
+      const incomingContentHashes = new Map<string, string | null>();
       for (const article of db.articles) {
-        if (typeof article.content !== 'object' || article.content === null) continue;
-        try {
-          contents.set(article.id, await platform.fs.readText(io.join(dir, article.content.file)));
-        } catch {
-          contents.set(article.id, '');
+        let text = markdown.get(article.id);
+        if (text === undefined) {
+          const file = typeof article.content === 'object' && article.content !== null ? article.content.file : '';
+          if (file) {
+            try {
+              text = await platform.fs.readText(io.join(dir, file));
+              contents.set(article.id, text);
+            } catch {
+              text = undefined;
+            }
+          }
         }
+        if (text === undefined) {
+          incomingContentHashes.set(article.id, null);
+          continue;
+        }
+        incomingContents.set(article.id, text);
+        const bytes = new TextEncoder().encode(text);
+        incomingContentHashes.set(article.id, await sha256Hex(bytes));
       }
       const imageFiles = new Map(keptImages.map((image) => [image.id, { file: image.file }]));
 
+      // 本地正文与图片哈希：图片走 SQL 读回字节，正文走 content store（含缓存）
       const baseHashes = new Map<string, string | null>();
       for (const image of baseSnapshot.images) {
         const bytes = await readImageBlob(platform, current.dir, image.id);
         baseHashes.set(image.id, bytes ? await sha256Hex(bytes) : null);
       }
+      const baseContentHashes = new Map<string, string | null>();
+      for (const article of baseSnapshot.articles) {
+        try {
+          const text = await current.contents.read(article.id);
+          baseContentHashes.set(article.id, await sha256Hex(new TextEncoder().encode(text)));
+        } catch {
+          baseContentHashes.set(article.id, null);
+        }
+      }
+      const baseSide: MergeSide = {
+        snapshot: baseSnapshot,
+        hashImage: (imageId) => Promise.resolve(baseHashes.get(imageId) ?? null),
+        hashArticleContent: (articleId) => Promise.resolve(baseContentHashes.get(articleId) ?? null),
+        warnings: [],
+      };
+      const incomingSide: MergeSide = {
+        snapshot,
+        hashImage: (imageId) => Promise.resolve(incomingHashes.get(imageId) ?? null),
+        hashArticleContent: (articleId) => Promise.resolve(incomingContentHashes.get(articleId) ?? null),
+        content: incomingContents,
+        warnings,
+      };
+
       run.begin('compare');
-      const result = await mergeDatabases(
-        { snapshot: baseSnapshot, hashImage: (imageId) => Promise.resolve(baseHashes.get(imageId) ?? null) },
-        { snapshot, hashImage: (imageId) => Promise.resolve(incomingHashes.get(imageId) ?? null) },
-      );
+      const result = await mergeDatabases(baseSide, incomingSide);
 
       run.finish();
-      return { id, dir, snapshot, contents, imageFiles, result };
+      return {
+        id,
+        dir,
+        snapshot,
+        contents,
+        imageFiles,
+        target,
+        draft: result.draft,
+        result,
+      };
     },
 
     async apply(
@@ -156,79 +248,113 @@ export function createMergeService(platform: Platform, library: Library): MergeS
       opts: ProgressOptions = {},
     ): Promise<MergeOutcome> {
       const run = new ProgressRun('merge', MERGE_APPLY_PHASES, opts.onProgress, 'content');
+      // 库可能还没被任何界面载入过（例如脚本里直接 importBytes 后合并），先确保内存态就位
+      if (!library.current()) await library.restore();
       const current = library.current();
       if (!current) throw new Error('尚未打开数据库，无法合并');
+      if (current.databaseId !== preview.target.databaseId || library.revision !== preview.target.revision) {
+        throw new Error('合并预览已过期：当前库已变化（或已切换数据库），请重新选择文件后再合并');
+      }
 
-      const decisionsMap = new Map(Object.entries(decisions));
-      const { result, contents: conflictedContents } = applyConflicts(preview.result, decisionsMap, {
-        snapshot: preview.snapshot,
-        contents: preview.contents,
-        imageFiles: preview.imageFiles,
-      });
-      const merged = result.merged;
+      const applied = applyConflicts(preview.draft, decisions);
+      const merged = applied.merged;
 
-      // 1. 正文：incoming 新增/更新的文章 + 被裁决为 take-incoming 的文章
-      const contentIds = [...new Set([...preview.result.sources.articleContent, ...conflictedContents.keys()])];
+      // 1. 正文：新增/更新/裁决为采用对方的文章。缺正文时宁可报错，也不写空串。
+      const contentIds = [...applied.sources.articleContent];
+      const contents = new Map<string, string>();
+      const missing: string[] = [];
       for (const [index, articleId] of contentIds.entries()) {
-        const text = conflictedContents.get(articleId) ?? preview.contents.get(articleId) ?? '';
-        await library.saveContent(articleId, text);
+        const text = preview.contents.get(articleId);
+        if (text === undefined) {
+          const article = merged.maps.articles.get(articleId);
+          missing.push(article ? `「${article.title}」（${articleId}）` : articleId);
+        } else {
+          contents.set(articleId, text);
+        }
         run.progress(index + 1, contentIds.length);
       }
+      if (missing.length > 0) {
+        throw new Error(`对方数据库里读不到这些文章的正文，无法采用对方版本：${missing.join('、')}`);
+      }
 
-      // 2. 图片：incoming 新增的 + 裁决为 take-incoming 的，把字节写进本地 SQLite BLOB
+      // 2. 图片：新增/更新/裁决为采用对方的，直接以文件为来源写进 BLOB
       run.begin('images');
-      const imageIds = new Set(preview.result.sources.imageBytes);
-      for (const conflict of preview.result.report.conflicts) {
-        if (conflict.collection !== 'images') continue;
-        if (decisionsMap.get(conflict.conflictId) === 'take-incoming') imageIds.add(conflict.id);
+      const imageIds = [...applied.sources.imageBytes];
+      const missingImages: string[] = [];
+      for (const [index, imageId] of imageIds.entries()) {
+        if (!preview.imageFiles.has(imageId)) missingImages.push(imageId);
+        run.progress(index + 1, imageIds.length);
       }
-      const imageList = [...imageIds];
-      for (const [index, imageId] of imageList.entries()) {
-        const image = merged.images.find((item) => item.id === imageId);
-        const source = preview.imageFiles.get(imageId);
-        if (!image || !source) {
-          run.progress(index + 1, imageList.length);
-          continue;
-        }
-        const bytes = await readIfExists(io.join(preview.dir, source.file));
-        if (!bytes) {
-          run.progress(index + 1, imageList.length);
-          continue;
-        }
-        await writeImageBlob(platform, current.dir, image, bytes);
-        run.progress(index + 1, imageList.length);
+      if (missingImages.length > 0) {
+        throw new Error(`对方数据库里缺少这些图片的文件，无法采用对方版本：${missingImages.join('、')}`);
       }
 
-      // 3. 整体替换集合（applyEdit 会重算 counts、重建 filePaths、校验后落盘）
+      // 3. 一次事务：实体差异 + 正文 UPSERT + 图片 BLOB
       run.begin('save');
-      await library.applyEdit((draft) => {
-        draft.authors = merged.authors as typeof draft.authors;
-        draft.tags = merged.tags as typeof draft.tags;
-        draft.images = merged.images as typeof draft.images;
-        // snapshot 里的文章不含 content，落盘前必须补回
-        draft.articles = merged.articles.map((article) => {
-          const existing = draft.articles.find((item) => item.id === article.id);
+      const statements: SqlBulkStatement[] = [];
+      for (const [articleId, text] of contents) {
+        statements.push({ sql: CONTENT_UPSERT, params: [articleId, text] });
+      }
+      for (const imageId of imageIds) {
+        const source = preview.imageFiles.get(imageId);
+        if (!source) continue;
+        const file = io.join(preview.dir, source.file);
+        const bytes = await readIfExists(file);
+        if (!bytes) continue;
+        // 元数据与字节一起写：新图在同一个事务里 INSERT，旧图 UPSERT 覆盖（含 data/byte_size）
+        const image = merged.maps.images.get(imageId);
+        statements.push({
+          sql: INSERT_IMAGE_BLOB,
+          params: [
+            imageId,
+            source.file,
+            image?.kind ?? 'other',
+            image?.caption ?? null,
+            mimeOf(source.file),
+            bytes.byteLength,
+            image?.updatedAt ?? null,
+          ],
+          source: { file, kind: 'blob' },
+        });
+      }
+
+      await library.withTransaction(async (tx) => {
+        if (tx.databaseId !== preview.target.databaseId) {
+          throw new Error('合并预览已过期：当前库已变化（或已切换数据库），请重新选择文件后再合并');
+        }
+        const next = structuredClone(tx.previous);
+        next.authors = merged.authors as typeof next.authors;
+        next.tags = merged.tags as typeof next.tags;
+        next.images = merged.images as typeof next.images;
+        // snapshot 里的文章不含 content，落盘前补回 `{ file }`
+        next.articles = merged.articles.map((article) => {
+          const existing = tx.previous.articles.find((item) => item.id === article.id);
+          const fallback = { file: `articles/${article.id}.md` };
           return {
             ...article,
-            content: existing?.content ?? { file: `articles/${article.id}.md` },
+            content:
+              existing && typeof existing.content === 'object' && existing.content !== null
+                ? existing.content
+                : fallback,
           };
-        }) as typeof draft.articles;
-        draft.series = merged.series as typeof draft.series;
-        draft.featured = merged.featured as typeof draft.featured;
-        draft.credits = merged.credits as typeof draft.credits;
+        }) as typeof next.articles;
+        next.series = merged.series as typeof next.series;
+        next.featured = merged.featured as typeof next.featured;
+        next.credits = merged.credits as typeof next.credits;
+        return { next, statements, result: undefined as void };
       });
 
-      await discard(preview);
-      run.finish();
+      // 4. 缓存失效：事务已经把正文写进 SQLite，LRU 里的旧正文必须丢掉
+      library.invalidateCaches();
 
-      return {
-        report: result.report,
-        appliedConflicts: preview.result.report.conflicts.filter(
-          (conflict) => decisionsMap.get(conflict.conflictId) === 'take-incoming',
-        ).length,
-      };
+      const cleanupWarning = await discardQuietly(preview);
+      run.finish();
+      return { report: applied.report, appliedConflicts: applied.appliedConflicts, cleanupWarning };
     },
 
-    discard,
+    async discard(preview: MergePreview): Promise<void> {
+      const warning = await discardQuietly(preview);
+      if (warning) throw new Error(warning);
+    },
   };
 }

@@ -1,4 +1,4 @@
-import type { CollectionKey, Decision, MergePreview, ProgressUpdate } from '@tpr/core';
+import type { CollectionKey, Conflict, Decision, MergePreview, ProgressUpdate } from '@tpr/core';
 import { Button, EmptyState, PageHeader, Panel, ProgressBar, StatTile } from '@tpr/ui';
 import { useRef, useState } from 'react';
 import { useServices } from '../context.js';
@@ -13,9 +13,44 @@ const COLLECTIONS: { key: CollectionKey; label: string }[] = [
   { key: 'articles', label: '文章' },
   { key: 'series', label: '系列' },
   { key: 'images', label: '图片' },
+  { key: 'featured', label: '精选' },
+  { key: 'credits', label: '鸣谢' },
 ];
 
 const describe = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+const collectionLabel = (key: CollectionKey): string =>
+  COLLECTIONS.find((item) => item.key === key)?.label ?? key;
+
+/** 冲突要用户裁决的原因：缺时间戳是最容易被误判成"没有变化"的一种。 */
+const conflictReason = (kind: Conflict['kind']): string => {
+  switch (kind) {
+    case 'missing-timestamp-different-content':
+      return '一方没有记录修改时间，无法按时间判定新旧，请选择要保留的版本。';
+    case 'binary-different':
+      return '图片字节不同，必须显式选择。';
+    case 'note-different':
+      return '鸣谢说明不同。';
+    case 'order-different':
+      return '排列顺序不同。';
+    default:
+      return '两侧修改时间相同但内容不同。';
+  }
+};
+
+const timeLabel = (value: string | undefined): string => {
+  if (!value) return '无记录';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '无记录';
+  return date.toLocaleString('zh-CN', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+};
 
 export function MergePage() {
   const services = useServices();
@@ -35,12 +70,17 @@ export function MergePage() {
     let staged: string | null = null;
     try {
       if (preview) await services.merge.discard(preview);
+      // 换包即刻丢掉旧的预览与裁决：准备失败时旧预览也不能再被提交。
+      setPreview(null);
+      setDecisions({});
       // 外部路径先复制进 app data；预览只保留解包目录，随后即可删掉暂存的 .tpr。
       staged = await stageTprFile(path);
       const next = await services.merge.prepare(staged, { onProgress: setProgress });
       setPreview(next);
       setDecisions({});
     } catch (cause) {
+      setPreview(null);
+      setDecisions({});
       setError(describe(cause));
     } finally {
       if (staged && staged !== path) {
@@ -71,7 +111,6 @@ export function MergePage() {
     try {
       const outcome = await services.merge.apply(preview, decisions, { onProgress: setProgress });
       await library.refresh();
-      const taken = globalThis.Object.values(decisions).filter((value) => value === 'take-incoming').length;
       library.publishReceipt(
         'merge',
         mergeReceiptText(
@@ -81,7 +120,7 @@ export function MergePage() {
             updated: outcome.report.updated.articles,
             kept: outcome.report.kept.articles,
           },
-          taken,
+          outcome.appliedConflicts,
         ),
       );
       setPreview(null);
@@ -133,10 +172,13 @@ export function MergePage() {
               setError(null);
               setBusy(true);
               setProgress(null);
+              let staged: string | null = null;
               try {
                 if (preview) await services.merge.discard(preview);
+                setPreview(null);
+                setDecisions({});
                 // 浏览器预览没有原生路径：先把 .tpr 落进 app data，再走同一套解包流程。
-                const staged = services.platform.paths.join(
+                staged = services.platform.paths.join(
                   services.platform.paths.dataDir,
                   'imports',
                   `merge-input-${Date.now()}.tpr`,
@@ -146,8 +188,12 @@ export function MergePage() {
                 setPreview(next);
                 setDecisions({});
               } catch (cause) {
+                setPreview(null);
+                setDecisions({});
                 setError(describe(cause));
               } finally {
+                // 预览只保留解包目录，暂存的 .tpr 用完即删
+                if (staged) await services.platform.fs.remove(staged).catch(() => undefined);
                 setProgress(null);
                 setBusy(false);
               }
@@ -222,7 +268,22 @@ export function MergePage() {
           </Panel>
 
           <Panel>
-            <h3 className="text-sm font-medium">冲突（{report?.conflicts.length ?? 0}）</h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-medium">冲突（{report?.conflicts.length ?? 0}）</h3>
+              {report && report.conflicts.length > 0 ? (
+                <Button
+                  onClick={() => {
+                    // 一次写全：遍历报告的冲突，全部改成“用对方”，不留半套裁决
+                    const all: Record<string, Decision> = {};
+                    for (const conflict of report.conflicts) all[conflict.conflictId] = 'take-incoming';
+                    setDecisions(all);
+                  }}
+                  disabled={busy}
+                >
+                  全部采用对方
+                </Button>
+              ) : null}
+            </div>
             <p className="mt-1 text-xs text-muted-foreground">
               默认保留本地版本；选择“用对方”才会把对方的实体与正文写进来。
             </p>
@@ -235,12 +296,18 @@ export function MergePage() {
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-medium">
-                        {conflict.collection} · {conflict.baseLabel}
+                        {collectionLabel(conflict.collection)} · {conflict.baseLabel}
                       </span>
                       <span className="text-xs text-muted-foreground">
                         字段：{conflict.fields.join('、') || '—'}
                       </span>
                     </div>
+                    <p className="mt-1 text-xs text-muted-foreground">{conflictReason(conflict.kind)}</p>
+                    {conflict.baseUpdatedAt || conflict.incomingUpdatedAt ? (
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        本库：{timeLabel(conflict.baseUpdatedAt)} ｜ 对方：{timeLabel(conflict.incomingUpdatedAt)}
+                      </p>
+                    ) : null}
                     <div className="mt-2 flex flex-wrap gap-4 text-xs">
                       <label className="flex items-center gap-1.5">
                         <input

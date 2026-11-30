@@ -23,6 +23,37 @@ import {
 } from './sql/store.js';
 import { readActive, workspacePath } from './workspace.js';
 
+/** 语句按操作的表分组：主表 DELETE 一定要排在针对该表的附加写（UPSERT/回执）之前。 */
+const DELETED_TABLE = /^DELETE\s+FROM\s+([A-Za-z_][A-Za-z0-9_]*)/i;
+
+/** 保持相对顺序地把附加语句提前到「删除这些主表行」之前，避免撞唯一键。 */
+function orderStatements(statements: readonly SqlBulkStatement[]): SqlBulkStatement[] {
+  const deleted = new Set<string>();
+  for (const statement of statements) {
+    const match = DELETED_TABLE.exec(statement.sql.trim());
+    if (match?.[1]) deleted.add(match[1].toLowerCase());
+  }
+  if (deleted.size === 0) return [...statements];
+  const early: SqlBulkStatement[] = [];
+  const rest: SqlBulkStatement[] = [];
+  for (const statement of statements) {
+    const match = DELETED_TABLE.exec(statement.sql.trim());
+    if (!match?.[1] || !deleted.has(match[1].toLowerCase())) {
+      // 普通语句：如果它写的是稍后会被整行删掉的主表，就必须排在 DELETE 之后
+      const target = /^\s*(?:INSERT\s+INTO|UPDATE|REPLACE\s+INTO)\s+([A-Za-z_][A-Za-z0-9_]*)/i.exec(
+        statement.sql,
+      );
+      if (target?.[1] && deleted.has(target[1].toLowerCase())) {
+        rest.push(statement);
+        continue;
+      }
+    }
+    if (match?.[1]) rest.push(statement);
+    else early.push(statement);
+  }
+  return [...early, ...rest];
+}
+
 export interface LoadedDatabase {
   readonly databaseId: string;
   readonly dir: string;
@@ -81,6 +112,11 @@ export interface Library {
    * run 抛错、校验失败或事务回滚时，内存态与磁盘都不会留下半成品。
    */
   withTransaction<T>(run: (tx: LibraryTransaction) => Promise<TransactionWrite<T>>): Promise<T>;
+  /**
+   * 丢掉正文与字数的内存缓存。事务里直接改过 `article_contents`（如合并）之后必须调用，
+   * 否则 LRU 里的旧正文会盖住刚写入的新正文。
+   */
+  invalidateCaches(): void;
   /**
    * 只改显示用的 `manifest.name`（数据库包名），与 applyEdit 共用校验与落盘路径。
    * 不改变 databaseId、目录结构或任何实体数据。
@@ -262,10 +298,12 @@ export function createLibrary(platform: Platform): Library {
     const report = validateDatabase(next);
     const error = report.errors[0];
     if (error) throw new Error(`${error.code}: ${error.message}`);
+    // 同一数据库里必然先删子表（article_authors/tag_aliases/图片 BLOB 等）再删主表，
+    // 任何调用方的附加语句都必须排在主表 DELETE 之后，否则会撞唯一键、把整个事务回滚。
+    const ordered = orderStatements([...(write.statements ?? []), ...databaseDiffStatements(current.db, next)]);
 
     const statements: SqlBulkStatement[] = [
-      ...databaseDiffStatements(current.db, next),
-      ...(write.statements ?? []),
+      ...ordered,
     ];
     // bulkWrite 是单个事务（见 ISql 文档）：正文行、图片 BLOB 与回执要么全成、要么全无。
     await platform.sql.bulkWrite(dbPath, statements);
@@ -381,6 +419,11 @@ export function createLibrary(platform: Platform): Library {
 
     withTransaction(run) {
       return enqueue(() => runTransaction(run));
+    },
+
+    invalidateCaches(): void {
+      loaded?.contents.clear();
+      invalidateWordCount();
     },
 
     async rename(name) {

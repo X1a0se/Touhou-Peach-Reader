@@ -562,7 +562,8 @@ describe('editor: 合并标签', () => {
     expect(article?.characterTagIds.filter((id) => id === fixture.target.id)).toHaveLength(1);
     expect(article?.characterTagIds).not.toContain(fixture.sourceA.id);
     expect(article?.characterTagIds).not.toContain(fixture.sourceB.id);
-    expect(article?.updatedAt).toBe(beforeUpdatedAt);
+    // 绑定确实被改写：时间戳必须刷新，否则合并时会被对方旧版本盖掉
+    expect(article?.updatedAt).not.toBe(beforeUpdatedAt);
 
     const series = snapshot.series.find((item) => item.id === fixture.seriesId);
     expect(series?.characterTagIds).toContain(fixture.target.id);
