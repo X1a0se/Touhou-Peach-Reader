@@ -1666,7 +1666,7 @@ assets: { kind: 'asset-protocol', toUrl: (abs) => convertFileSrc(abs) }
 | `/search` | 4 | 搜索框 + 6 个类别 tab + 结果列表（高亮片段） |
 | `/article/:id` | 5 | 标题/简介/**标签（简介与正文之间）**/正文/封面/插图（含配文）/作者（可展开别名）/原出处；属系列时顶部"查看所属系列" |
 | `/series/:id` | 5 | 简介、状态 tag、按序文章列表 |
-| `/featured/short` `/featured/series` | 6 | 卡片 + **全部**推荐语；失效 target 显示"条目已失效" |
+| `/featured/short` `/featured/series` | 6 | 卡片 + 推荐语（**默认折叠**，Markdown 渲染）；失效 target 显示"条目已失效" |
 | `/favorites` | 7 | 文章/系列两个 tab，可取消收藏 |
 | `/editor` | 9 | 实体 CRUD（短篇/系列/作者/标签/图片/推荐语/鸣谢） |
 | `/editor/export` | 10 | 单篇/选中/全库导出 |

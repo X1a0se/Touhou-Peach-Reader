@@ -1,6 +1,9 @@
 import { type FeaturedPage as FeaturedPageKind, getFeaturedCards } from '@tpr/core';
 import { Button, EmptyState, PageHeader, Panel, R18Badge } from '@tpr/ui';
+import { useCallback, useState } from 'react';
 import { Link } from 'react-router';
+import { FeaturedRecommendations } from '../components/FeaturedRecommendations.js';
+import { RecommendationBody } from '../components/Recommendation.js';
 import { TagLinks } from '../components/TagLinks.js';
 import { WordCount } from '../components/WordCount.js';
 import { useServices } from '../context.js';
@@ -23,12 +26,30 @@ export function FeaturedPage({ page }: { page: FeaturedPageKind }) {
 
   const imageUrl = (image: { id: string; file: string }) =>
     loaded ? imageSource(services.platform, loaded.dir, image) : '';
+
+  const [actionError, setActionError] = useState<string | null>(null);
+  const openExternal = useCallback(
+    (url: string) => {
+      setActionError(null);
+      void services.platform.opener.openExternal(url).catch((cause) => {
+        setActionError(cause instanceof Error ? cause.message : String(cause));
+      });
+    },
+    [services],
+  );
+
   const valid = cards.filter((card) => card.status === 'ok');
   const broken = cards.filter((card) => card.status === 'missing');
 
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title={TITLE[page]} description="推荐语全部来自数据库的 featured.json。" />
+
+      {actionError ? (
+        <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2 text-sm text-red-600 dark:text-red-300">
+          打开链接失败：{actionError}
+        </p>
+      ) : null}
 
       {status === 'loading' && <p className="text-sm text-muted-foreground">载入中…</p>}
 
@@ -88,27 +109,7 @@ export function FeaturedPage({ page }: { page: FeaturedPageKind }) {
             </div>
           </div>
 
-          <div className="border-t border-border bg-surface-strong/60 px-4 py-3">
-            <h4 className="mb-1.5 text-xs font-medium text-muted-foreground">
-              推荐语{card.recommendations.length > 0 ? `（${card.recommendations.length}）` : ''}
-            </h4>
-            {card.recommendations.length === 0 ? (
-              <p className="text-xs text-muted-foreground">（暂无推荐语）</p>
-            ) : (
-              <ul className="flex flex-col gap-1.5">
-                {card.recommendations.map((rec, index) => (
-                  <li
-                    // biome-ignore lint/suspicious/noArrayIndexKey: 推荐语没有 id，同文本允许重复
-                    key={index}
-                    className="rounded-lg border-l-2 border-accent/60 bg-background/40 px-3 py-1 text-sm leading-6"
-                  >
-                    <span className="text-muted-foreground">{rec.author ? `@${rec.author}：` : ''}</span>
-                    <span>{rec.text}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
+          <FeaturedRecommendations recommendations={card.recommendations} onLink={openExternal} />
         </Panel>
         ))}
       </div>
@@ -134,11 +135,18 @@ export function FeaturedPage({ page }: { page: FeaturedPageKind }) {
               </div>
               <p className="mt-1 text-xs text-amber-800 dark:text-amber-200">{card.reason}</p>
               {card.recommendations.length > 0 ? (
-                <ul className="mt-2 flex flex-col gap-1 text-xs text-amber-900/80 dark:text-amber-100/80">
+                <ul className="mt-2 flex flex-col gap-1 text-amber-900/80 dark:text-amber-100/80">
                   {card.recommendations.map((rec, index) => (
-                    <li key={index}>
-                      {rec.author ? `@${rec.author}：` : ''}
-                      {rec.text}
+                    <li
+                      // biome-ignore lint/suspicious/noArrayIndexKey: 推荐语没有 id，同文本允许重复
+                      key={index}
+                    >
+                      <RecommendationBody dense text={rec.text} onLink={openExternal} />
+                      {rec.author ? (
+                        <p className="mt-0.5 text-[0.65rem] text-amber-700/80 dark:text-amber-200/70">
+                          @{rec.author}
+                        </p>
+                      ) : null}
                     </li>
                   ))}
                 </ul>

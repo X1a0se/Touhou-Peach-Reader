@@ -25,8 +25,10 @@ import { ArticleOrderPicker } from '../components/ArticleOrderPicker.js';
 import { AuthorPicker } from '../components/AuthorPicker.js';
 import { CompressImagesSwitch } from '../components/CompressImagesSwitch.js';
 import { DraftList } from '../components/DraftList.js';
+import { FeaturedTargetPicker } from '../components/FeaturedTargetPicker.js';
 import { ImageFilePicker } from '../components/ImageFilePicker.js';
 import { ListSearchInput } from '../components/ListSearchInput.js';
+import { RecommendationList } from '../components/Recommendation.js';
 import { R18Field } from '../components/R18Field.js';
 import { ScrollToBottomButton } from '../components/ScrollToBottomButton.js';
 import { SeriesAutoFillFieldPicker, SeriesMetaSyncDialog } from '../components/SeriesMetaSyncDialog.js';
@@ -3059,6 +3061,7 @@ function FeaturedPanel({
   const [targetType, setTargetType] = useState<'article' | 'series'>('article');
   const [targetId, setTargetId] = useState('');
   const [rows, setRows] = useState<Recommendation[]>([{ author: '', text: '' }]);
+  const [linkError, setLinkError] = useState<string | null>(null);
 
   const options =
     targetType === 'article'
@@ -3078,10 +3081,32 @@ function FeaturedPanel({
     );
   };
 
-  const startDraft = () => {
-    box.start();
+  const clearTarget = () => {
     setTargetId('');
     setRows([{ author: '', text: '' }]);
+  };
+  const changeTargetType = (next: 'article' | 'series') => {
+    setTargetType(next);
+    clearTarget();
+  };
+  const openLink = (url: string) => {
+    setLinkError(null);
+    void services.platform.opener.openExternal(url).catch((cause) => {
+      setLinkError(cause instanceof Error ? cause.message : String(cause));
+    });
+  };
+  const previewRows = useMemo<Recommendation[]>(
+    () =>
+      rows
+        .map((row) => ({ author: row.author?.trim() ?? '', text: row.text.trim() }))
+        .filter((row) => row.text.length > 0)
+        .map((row) => (row.author ? { author: row.author, text: row.text } : { text: row.text })),
+    [rows],
+  );
+
+  const startDraft = () => {
+    box.start();
+    clearTarget();
   };
   const openDraft = (id: string) => {
     const draft = box.open(id);
@@ -3227,59 +3252,61 @@ function FeaturedPanel({
           });
         }}
       >
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="目标类型">
-            <select
-              className={inputClass}
-              value={targetType}
-              onChange={(event) => {
-                const next = event.target.value === 'series' ? 'series' : 'article';
-                setTargetType(next);
-                setTargetId('');
-                setRows([{ author: '', text: '' }]);
-              }}
-            >
-              <option value="article">文章</option>
-              <option value="series">系列</option>
-            </select>
-          </Field>
-          <Field label="目标">
-            <select
-              className={inputClass}
-              value={targetId}
-              onChange={(event) => pick(targetType, event.target.value)}
-            >
-              <option value="">请选择</option>
-              {options.map((option) => (
-                <option key={option.id} value={option.id}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </Field>
+        <div className="flex flex-col gap-1.5">
+          <span className={labelClass}>目标</span>
+          <FeaturedTargetPicker
+            targetType={targetType}
+            targetId={targetId}
+            options={options}
+            onTypeChange={changeTargetType}
+            onPick={(id) => pick(targetType, id)}
+            onClear={clearTarget}
+          />
         </div>
 
         <div className="flex flex-col gap-2">
-          <span className={labelClass}>推荐语（可多条，可只填文本）</span>
+          <span className={labelClass}>推荐语（可多条，支持 Markdown）</span>
+          <p className="text-xs text-muted-foreground">
+            支持 **粗体**、*斜体*、`代码`、[链接](url)、- 列表、&gt; 引用，空行分段。
+          </p>
           {rows.map((row, index) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: 推荐语行按顺序编辑，只追加/删除
-            <div key={index} className="flex gap-2">
-              <input
-                className={`${inputClass} sm:w-40`}
-                value={row.author ?? ''}
-                placeholder="推荐人"
-                onChange={(event) =>
-                  setRows(
-                    rows.map((item, i) =>
-                      i === index ? { ...item, author: event.target.value } : item,
-                    ),
-                  )
-                }
-              />
-              <input
-                className={inputClass}
+            <div
+              // biome-ignore lint/suspicious/noArrayIndexKey: 推荐语行按顺序编辑，只追加/删除
+              key={index}
+              className="flex flex-col gap-2 rounded-lg border border-border bg-surface/60 p-3"
+            >
+              <div className="flex items-center gap-2">
+                <input
+                  className={`${inputClass} sm:w-48`}
+                  value={row.author ?? ''}
+                  maxLength={200}
+                  placeholder="推荐人（可留空）"
+                  onChange={(event) =>
+                    setRows(
+                      rows.map((item, i) =>
+                        i === index ? { ...item, author: event.target.value } : item,
+                      ),
+                    )
+                  }
+                />
+                <span className="shrink-0 text-xs text-muted-foreground">
+                  {row.text.length}/4000
+                </span>
+                <button
+                  type="button"
+                  className={buttonClass}
+                  onClick={() => setRows(rows.filter((_, i) => i !== index))}
+                  aria-label="删除这条推荐语"
+                >
+                  ×
+                </button>
+              </div>
+              <textarea
+                className={`${inputClass} min-h-24 resize-y`}
                 value={row.text}
-                placeholder="推荐语"
+                maxLength={4000}
+                rows={3}
+                placeholder="推荐语，支持 Markdown"
                 onChange={(event) =>
                   setRows(
                     rows.map((item, i) =>
@@ -3288,14 +3315,6 @@ function FeaturedPanel({
                   )
                 }
               />
-              <button
-                type="button"
-                className={buttonClass}
-                onClick={() => setRows(rows.filter((_, i) => i !== index))}
-                aria-label="删除这条推荐语"
-              >
-                ×
-              </button>
             </div>
           ))}
           <button
@@ -3305,6 +3324,18 @@ function FeaturedPanel({
           >
             添加一条
           </button>
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          <span className={labelClass}>预览（精选页中的显示效果）</span>
+          {linkError ? (
+            <p className="text-xs text-red-600 dark:text-red-300">打开链接失败：{linkError}</p>
+          ) : null}
+          {previewRows.length === 0 ? (
+            <p className="text-xs text-muted-foreground">填好推荐语后这里会显示预览。</p>
+          ) : (
+            <RecommendationList recommendations={previewRows} onLink={openLink} />
+          )}
         </div>
 
         <button type="submit" className={primaryClass} disabled={!targetId}>

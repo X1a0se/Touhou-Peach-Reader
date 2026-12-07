@@ -1,4 +1,5 @@
 import { cn } from '@tpr/ui';
+import type { KeyboardEventHandler } from 'react';
 
 export interface ListSearchInputProps {
   value: string;
@@ -6,6 +7,8 @@ export interface ListSearchInputProps {
   placeholder?: string;
   ariaLabel: string;
   className?: string;
+  /** 额外按键处理；Escape 清空优先，其余事件转交这里。 */
+  onKeyDown?: KeyboardEventHandler<HTMLInputElement>;
 }
 
 /** 多选列表/面板里的小型搜索框；Escape 清空。 */
@@ -15,6 +18,7 @@ export function ListSearchInput({
   placeholder = '搜索…',
   ariaLabel,
   className,
+  onKeyDown,
 }: ListSearchInputProps) {
   return (
     <input
@@ -25,7 +29,9 @@ export function ListSearchInput({
         if (event.key === 'Escape') {
           event.preventDefault();
           onChange('');
+          return;
         }
+        onKeyDown?.(event);
       }}
       placeholder={placeholder}
       aria-label={ariaLabel}
