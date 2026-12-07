@@ -1,4 +1,4 @@
-import type { DBSnapshot, SearchItem, SearchResultRow } from '@tpr/core';
+import type { DBSnapshot, SearchItem, SearchPersonRef, SearchResultRow } from '@tpr/core';
 import { groupSearchItems, hasR18PlotTag, resolveTags } from '@tpr/core';
 import { Button, cn, HighlightedText, R18Badge } from '@tpr/ui';
 import { useMemo, useState } from 'react';
@@ -25,16 +25,48 @@ const PERSON_STYLE: Record<'author' | 'translator', string> = {
   translator: 'bg-cyan-500/10 text-cyan-700 dark:text-cyan-300',
 };
 
+/** 结果行/系列组头共用的人物 chip，避免系列折叠后看不到命中原因。 */
+function PersonChips({
+  people,
+  onSelect,
+}: {
+  people: readonly SearchPersonRef[] | undefined;
+  onSelect?: ((person: SearchPersonRef) => void) | undefined;
+}) {
+  if (!people || people.length === 0) return null;
+  return (
+    <>
+      {people.map((person) => (
+        <Link
+          key={`${person.role}:${person.id}`}
+          to={`/search?q=${encodeURIComponent(person.name)}`}
+          state={personSearchState(person, person.role)}
+          onClick={() => onSelect?.(person)}
+          title={`${person.role === 'author' ? '作者' : '译者'}：${person.name}`}
+          className={cn(
+            'rounded-full px-2 py-0.5 text-[0.65rem] font-medium transition-opacity hover:opacity-80',
+            PERSON_STYLE[person.role],
+          )}
+        >
+          {person.role === 'author' ? '作者' : '译者'} · {person.name}
+        </Link>
+      ))}
+    </>
+  );
+}
+
 function ResultRow({
   item,
   snapshot,
   index,
   nested = false,
+  onPersonSelect,
 }: {
   item: SearchItem;
   snapshot: DBSnapshot | null;
   index?: number | undefined;
   nested?: boolean;
+  onPersonSelect?: ((person: SearchPersonRef) => void) | undefined;
 }) {
   const to =
     item.kind === 'article'
@@ -74,20 +106,7 @@ function ResultRow({
           >
             {KIND_LABEL[item.kind] ?? item.kind}
           </span>
-          {item.matchedPeople?.map((person) => (
-            <Link
-              key={`${person.role}:${person.id}`}
-              to={`/search?q=${encodeURIComponent(person.name)}`}
-              state={personSearchState(person, person.role)}
-              title={`${person.role === 'author' ? '作者' : '译者'}：${person.name}`}
-              className={cn(
-                'rounded-full px-2 py-0.5 text-[0.65rem] font-medium transition-opacity hover:opacity-80',
-                PERSON_STYLE[person.role],
-              )}
-            >
-              {person.role === 'author' ? '作者' : '译者'} · {person.name}
-            </Link>
-          ))}
+          <PersonChips people={item.matchedPeople} onSelect={onPersonSelect} />
           {index !== undefined ? (
             <span className="shrink-0 text-[0.65rem] text-muted-foreground">第 {index} 篇</span>
           ) : null}
@@ -145,6 +164,7 @@ function SeriesGroup({
   snapshot,
   expanded,
   onToggle,
+  onPersonSelect,
 }: {
   series: NonNullable<SearchItem['series']>;
   items: readonly SearchItem[];
@@ -152,6 +172,7 @@ function SeriesGroup({
   snapshot: DBSnapshot | null;
   expanded: boolean;
   onToggle(): void;
+  onPersonSelect?: ((person: SearchPersonRef) => void) | undefined;
 }) {
   const panelId = `search-series-${series.id}`;
   const entity = snapshot?.maps.series.get(series.id);
@@ -160,6 +181,10 @@ function SeriesGroup({
       ? resolveTags(snapshot, [...entity.characterTagIds, ...entity.plotTagIds])
       : [];
   const r18 = snapshot && entity ? hasR18PlotTag(snapshot, entity.plotTagIds) : false;
+  const matchedPeople =
+    seriesItem?.matchedPeople && seriesItem.matchedPeople.length > 0
+      ? seriesItem.matchedPeople
+      : items.find((item) => item.matchedPeople?.length)?.matchedPeople;
 
   return (
     <li className="flex flex-col">
@@ -168,6 +193,7 @@ function SeriesGroup({
           <span className="rounded-full bg-violet-500/10 px-2 py-0.5 text-[0.65rem] font-medium text-violet-700 dark:text-violet-300">
             系列
           </span>
+          <PersonChips people={matchedPeople} onSelect={onPersonSelect} />
           <span className="rounded-full border border-border px-2 py-0.5 text-[0.65rem] text-muted-foreground">
             {series.status === 'completed' ? '已完结' : '连载中'}
           </span>
@@ -222,6 +248,7 @@ function SeriesGroup({
             snapshot={snapshot}
             index={item.series?.index}
             nested
+            onPersonSelect={onPersonSelect}
           />
         ))}
       </ul>
@@ -232,9 +259,11 @@ function SeriesGroup({
 function SearchResultList({
   rows,
   snapshot,
+  onPersonSelect,
 }: {
   rows: readonly SearchResultRow[];
   snapshot: DBSnapshot | null;
+  onPersonSelect?: ((person: SearchPersonRef) => void) | undefined;
 }) {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
 
@@ -255,6 +284,7 @@ function SearchResultList({
             key={`${row.item.kind}:${row.item.id}`}
             item={row.item}
             snapshot={snapshot}
+            onPersonSelect={onPersonSelect}
           />
         ) : (
           <SeriesGroup
@@ -265,6 +295,7 @@ function SearchResultList({
             snapshot={snapshot}
             expanded={expanded.has(row.series.id)}
             onToggle={() => toggle(row.series.id)}
+            onPersonSelect={onPersonSelect}
           />
         ),
       )}
@@ -280,9 +311,11 @@ function SearchResultList({
 export function SearchResults({
   items,
   snapshot,
+  onPersonSelect,
 }: {
   items: readonly SearchItem[];
   snapshot: DBSnapshot | null;
+  onPersonSelect?: ((person: SearchPersonRef) => void) | undefined;
 }) {
   const rows = useMemo(() => groupSearchItems(items), [items]);
   const resultKey = useMemo(
@@ -295,5 +328,12 @@ export function SearchResults({
     [rows],
   );
 
-  return <SearchResultList key={resultKey} rows={rows} snapshot={snapshot} />;
+  return (
+    <SearchResultList
+      key={resultKey}
+      rows={rows}
+      snapshot={snapshot}
+      onPersonSelect={onPersonSelect}
+    />
+  );
 }

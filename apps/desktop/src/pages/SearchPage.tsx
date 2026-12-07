@@ -1,4 +1,4 @@
-import type { FilterKind } from '@tpr/core';
+import type { FilterKind, SearchPersonRef } from '@tpr/core';
 import { Button, cn, EmptyState, PageHeader, Panel } from '@tpr/ui';
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigationType, useSearchParams } from 'react-router';
@@ -8,14 +8,7 @@ import { useLibraryContext } from '../library/LibraryProvider.js';
 import { canonicalPath } from '../motion/interaction.js';
 import { useLocalFlash } from '../motion/useLocalEnter.js';
 import { useReducedMotion } from '../motion/useReducedMotion.js';
-import { readPersonIntent } from '../search/personIntent.js';
-import {
-  canonicalQuery,
-  readTagIntent,
-  resolveTagAck,
-  type TagAck,
-} from '../search/tagIntent.js';
-import { useSettingsContext } from '../settings/SettingsProvider.js';
+import { type PersonSearchIntent, readPersonIntent } from '../search/personIntent.js';
 import { SearchResults } from '../search/SearchResults.js';
 import { SearchTagFilter } from '../search/SearchTagFilter.js';
 import {
@@ -23,8 +16,10 @@ import {
   computeTagSuggestions,
   type TagSuggestion,
 } from '../search/suggest.js';
+import { canonicalQuery, readTagIntent, resolveTagAck, type TagAck } from '../search/tagIntent.js';
 import { normalizeSelectedTags, toggleSelectedTag } from '../search/tags.js';
 import { useSearch } from '../search/useSearch.js';
+import { useSettingsContext } from '../settings/SettingsProvider.js';
 
 const FILTERS: ReadonlyArray<{ value: FilterKind; label: string }> = [
   { value: 'all', label: '全部' },
@@ -69,6 +64,7 @@ export function SearchPage() {
   const { settings } = useSettingsContext();
   const reduced = useReducedMotion(settings.reduceMotion);
   const personIntent = useMemo(() => readPersonIntent(location.state), [location.state]);
+  const [activePerson, setActivePerson] = useState<PersonSearchIntent | null>(null);
   const consumedPersonKey = useRef<string | null>(null);
   const intent = useMemo(() => readTagIntent(location.state), [location.state]);
   const [consumedKey, setConsumedKey] = useState<string | null>(null);
@@ -144,10 +140,12 @@ export function SearchPage() {
   };
 
   // 人物链接：只在站内 PUSH 首次到达时把筛选切到对应角色，不把角色写进 URL。
+  // activePerson 同时留存横幅信息：syncParams 的 replace 会丢掉 location.state。
   useEffect(() => {
     if (personIntent === null || navigationType !== 'PUSH') return;
     if (location.key.length === 0 || consumedPersonKey.current === location.key) return;
     consumedPersonKey.current = location.key;
+    setActivePerson(personIntent);
     search.setFilter(personIntent.role);
     if (canonicalQuery(search.query) !== canonicalQuery(personIntent.query)) {
       search.setQuery(personIntent.query);
@@ -185,11 +183,25 @@ export function SearchPage() {
     });
   };
 
+  const selectPerson = useCallback(
+    (person: SearchPersonRef) => {
+      setActivePerson({
+        source: 'person',
+        personId: person.id,
+        personName: person.name,
+        role: person.role,
+        query: person.name,
+      });
+      search.setFilter(person.role);
+    },
+    [search.setFilter],
+  );
+
   const personBanner =
-    personIntent !== null &&
-    canonicalQuery(search.query) === canonicalQuery(personIntent.query) &&
-    search.filter === personIntent.role
-      ? personIntent
+    activePerson !== null &&
+    canonicalQuery(search.query) === canonicalQuery(activePerson.query) &&
+    search.filter === activePerson.role
+      ? activePerson
       : null;
   const missingPerson =
     (search.filter === 'author' || search.filter === 'translator') &&
@@ -318,11 +330,12 @@ export function SearchPage() {
       {personBanner ? (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-sky-500/30 bg-sky-500/10 px-4 py-2.5 text-sm">
           <span className="font-medium text-sky-700 dark:text-sky-300">
-            人物检索：{personBanner.personName}（{personBanner.role === 'author' ? '作者' : '译者'}）
+            人物检索：{personBanner.personName}（{personBanner.role === 'author' ? '作者' : '译者'}
+            ）
           </span>
           <span className="text-xs text-muted-foreground">
-            只看带有该{personBanner.role === 'author' ? '作者' : '译者'}标识的作品；同名标签请用 # 或「角色 /
-            情节」筛选。
+            只看带有该{personBanner.role === 'author' ? '作者' : '译者'}标识的作品；同名标签请用 #
+            或「角色 / 情节」筛选。
           </span>
         </div>
       ) : null}
@@ -384,7 +397,9 @@ export function SearchPage() {
         )
       ) : null}
 
-      {search.items.length > 0 ? <SearchResults items={search.items} snapshot={snapshot} /> : null}
+      {search.items.length > 0 ? (
+        <SearchResults items={search.items} snapshot={snapshot} onPersonSelect={selectPerson} />
+      ) : null}
     </div>
   );
 }
