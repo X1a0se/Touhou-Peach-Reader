@@ -9,6 +9,7 @@ import { useLibraryContext } from '../library/LibraryProvider.js';
 import { imageSource } from '../lib/images.js';
 import { useEntryMotion, useLocalEnter } from '../motion/useLocalEnter.js';
 import { useReading } from '../reading/ReadingProvider.js';
+import { personSearchState } from '../search/personIntent.js';
 import { tagSearchState } from '../search/tagIntent.js';
 
 const STATUS_LABEL: Record<string, string> = {
@@ -138,13 +139,39 @@ export function SeriesPage() {
               {view.authors.length > 0 ? (
                 <>
                   <dt className="text-muted-foreground">作者</dt>
-                  <dd>{view.authors.map((person) => person.name).join('、')}</dd>
+                  <dd className="flex flex-wrap items-center gap-x-1 gap-y-1">
+                    {view.authors.map((person, index) => (
+                      <span key={person.id} className="inline-flex items-center">
+                        {index > 0 ? <span className="text-muted-foreground">、</span> : null}
+                        <Link
+                          to={`/search?q=${encodeURIComponent(person.name)}`}
+                          state={personSearchState(person, 'author')}
+                          className="hover:text-accent"
+                        >
+                          {person.name}
+                        </Link>
+                      </span>
+                    ))}
+                  </dd>
                 </>
               ) : null}
               {view.translators.length > 0 ? (
                 <>
                   <dt className="text-muted-foreground">译者</dt>
-                  <dd>{view.translators.map((person) => person.name).join('、')}</dd>
+                  <dd className="flex flex-wrap items-center gap-x-1 gap-y-1">
+                    {view.translators.map((person, index) => (
+                      <span key={person.id} className="inline-flex items-center">
+                        {index > 0 ? <span className="text-muted-foreground">、</span> : null}
+                        <Link
+                          to={`/search?q=${encodeURIComponent(person.name)}`}
+                          state={personSearchState(person, 'translator')}
+                          className="hover:text-accent"
+                        >
+                          {person.name}
+                        </Link>
+                      </span>
+                    ))}
+                  </dd>
                 </>
               ) : null}
               <dt className="text-muted-foreground">篇数</dt>

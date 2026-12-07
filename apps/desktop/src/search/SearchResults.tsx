@@ -5,19 +5,24 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { TagLinks } from '../components/TagLinks.js';
 import { WordCount } from '../components/WordCount.js';
+import { personSearchState } from './personIntent.js';
 
 const KIND_STYLE: Record<string, string> = {
   article: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
   series: 'bg-violet-500/10 text-violet-700 dark:text-violet-300',
-  author: 'bg-sky-500/10 text-sky-700 dark:text-sky-300',
   tag: 'bg-amber-500/10 text-amber-700 dark:text-amber-300',
 };
 
 const KIND_LABEL: Record<string, string> = {
   article: '文章',
   series: '系列',
-  author: '作者',
   tag: '标签',
+};
+
+/** 人物 chip：作者天蓝、译者青，和结果类型徽章区分开。 */
+const PERSON_STYLE: Record<'author' | 'translator', string> = {
+  author: 'bg-sky-500/10 text-sky-700 dark:text-sky-300',
+  translator: 'bg-cyan-500/10 text-cyan-700 dark:text-cyan-300',
 };
 
 function ResultRow({
@@ -69,6 +74,20 @@ function ResultRow({
           >
             {KIND_LABEL[item.kind] ?? item.kind}
           </span>
+          {item.matchedPeople?.map((person) => (
+            <Link
+              key={`${person.role}:${person.id}`}
+              to={`/search?q=${encodeURIComponent(person.name)}`}
+              state={personSearchState(person, person.role)}
+              title={`${person.role === 'author' ? '作者' : '译者'}：${person.name}`}
+              className={cn(
+                'rounded-full px-2 py-0.5 text-[0.65rem] font-medium transition-opacity hover:opacity-80',
+                PERSON_STYLE[person.role],
+              )}
+            >
+              {person.role === 'author' ? '作者' : '译者'} · {person.name}
+            </Link>
+          ))}
           {index !== undefined ? (
             <span className="shrink-0 text-[0.65rem] text-muted-foreground">第 {index} 篇</span>
           ) : null}

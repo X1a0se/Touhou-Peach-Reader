@@ -7,11 +7,19 @@
 import type { TagCategory } from '@tpr/schema';
 import { Index } from 'flexsearch';
 import { isEmptyQuery, normalizeTagName, parseQuery } from './parse-query.js';
+import type { PeopleFilter } from './people.js';
 import { bigramsOnly, isCjk, tokenizeZh } from './tokenize.js';
 
-export type HitKind = 'article' | 'series' | 'author' | 'tag';
+export type HitKind = 'article' | 'series' | 'tag';
 
-export type FilterKind = 'all' | 'short' | 'series' | 'author' | 'tag-character' | 'tag-plot';
+export type FilterKind =
+  | 'all'
+  | 'short'
+  | 'series'
+  | 'author'
+  | 'translator'
+  | 'tag-character'
+  | 'tag-plot';
 
 export const FIELD_NAMES = ['title', 'summary', 'body', 'people', 'tags'] as const;
 export type FieldName = (typeof FIELD_NAMES)[number];
@@ -44,6 +52,10 @@ export interface SearchDoc {
   tagNames: string[];
   /** 关联标签的实体 id，供「屏蔽标签」按 id 精确排除（重命名/别名不会漏） */
   tagIds?: readonly string[];
+  /** 关联作者实体 id，供人物检索按 id 精确过滤 */
+  authorIds?: readonly string[];
+  /** 关联译者实体 id，供人物检索按 id 精确过滤 */
+  translatorIds?: readonly string[];
   category?: TagCategory;
   tokens: SearchFieldTokens;
 }
@@ -64,6 +76,8 @@ export interface SearchOptions {
   excludeTags?: readonly string[];
   /** 需要排除的标签实体 id；与 `excludeTags` 同时生效，优先按 id 精确匹配。 */
   excludeTagIds?: readonly string[];
+  /** 人物过滤；ids 为空表示显式要求「没有匹配人物」，结果应为空。 */
+  people?: PeopleFilter;
 }
 
 export interface SearchEngine {
@@ -118,7 +132,8 @@ export function createSearchEngine(): SearchEngine {
       case 'series':
         return doc.kind === 'series';
       case 'author':
-        return doc.kind === 'author';
+      case 'translator':
+        return doc.kind === 'article' || doc.kind === 'series';
       case 'tag-character':
         return doc.kind === 'tag' && doc.category === 'character';
       case 'tag-plot':
@@ -126,6 +141,20 @@ export function createSearchEngine(): SearchEngine {
       default:
         return true;
     }
+  };
+
+  const matchesPeople = (
+    doc: SearchDoc,
+    people: PeopleFilter | undefined,
+    ids: ReadonlySet<string>,
+  ): boolean => {
+    if (!people) return true;
+    if (ids.size === 0) return false;
+    const isAuthor = doc.authorIds?.some((id) => ids.has(id)) ?? false;
+    const isTranslator = doc.translatorIds?.some((id) => ids.has(id)) ?? false;
+    if (people.role === 'author') return isAuthor;
+    if (people.role === 'translator') return isTranslator;
+    return isAuthor || isTranslator;
   };
 
   const add = (incoming: readonly SearchDoc[]) => {
@@ -158,7 +187,10 @@ export function createSearchEngine(): SearchEngine {
     explicitTags: readonly string[],
   ): SearchHit[] => {
     const filter = opts.filter ?? 'all';
+    // 人物筛选必须有人物实体；否则会把「所有文章」误当成人物结果。
+    if ((filter === 'author' || filter === 'translator') && !opts.people) return [];
     const limit = opts.limit ?? DEFAULT_LIMIT;
+    const peopleIds = new Set(opts.people?.ids ?? []);
     const scoreByRid = new Map<string, number>();
     const fieldsByRid = new Map<string, Set<string>>();
 
@@ -170,6 +202,7 @@ export function createSearchEngine(): SearchEngine {
           const doc = docs.get(rid);
           if (!doc) continue;
           if (!matchesFilter(doc, filter)) continue;
+          if (!matchesPeople(doc, opts.people, peopleIds)) continue;
           scoreByRid.set(rid, (scoreByRid.get(rid) ?? 0) + FIELD_WEIGHTS[field]);
           const fields = fieldsByRid.get(rid) ?? new Set<string>();
           fields.add(field);
@@ -195,6 +228,7 @@ export function createSearchEngine(): SearchEngine {
     const candidates: SearchHit[] = [];
     const consider = (doc: SearchDoc, score: number) => {
       if (!matchesFilter(doc, filter)) return;
+      if (!matchesPeople(doc, opts.people, peopleIds)) return;
       if (!requireVirtual.every((tag) => doc.virtual.includes(tag))) return;
       if (requireTags.length > 0 && !requireTags.every((name) => doc.tagNames.includes(name)))
         return;
@@ -266,8 +300,7 @@ export function createSearchEngine(): SearchEngine {
 }
 
 function ridOf(hit: SearchHit): string {
-  const prefix =
-    hit.kind === 'article' ? 'a' : hit.kind === 'series' ? 's' : hit.kind === 'author' ? 'p' : 't';
+  const prefix = hit.kind === 'article' ? 'a' : hit.kind === 'series' ? 's' : 't';
   return `${prefix}:${hit.id}`;
 }
 

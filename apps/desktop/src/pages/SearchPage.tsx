@@ -1,6 +1,6 @@
 import type { FilterKind } from '@tpr/core';
 import { Button, cn, EmptyState, PageHeader, Panel } from '@tpr/ui';
-import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigationType, useSearchParams } from 'react-router';
 import { useBlocklist } from '../blocklist/BlocklistProvider.js';
 import { useServices } from '../context.js';
@@ -8,7 +8,13 @@ import { useLibraryContext } from '../library/LibraryProvider.js';
 import { canonicalPath } from '../motion/interaction.js';
 import { useLocalFlash } from '../motion/useLocalEnter.js';
 import { useReducedMotion } from '../motion/useReducedMotion.js';
-import { readTagIntent, resolveTagAck, type TagAck } from '../search/tagIntent.js';
+import { readPersonIntent } from '../search/personIntent.js';
+import {
+  canonicalQuery,
+  readTagIntent,
+  resolveTagAck,
+  type TagAck,
+} from '../search/tagIntent.js';
 import { useSettingsContext } from '../settings/SettingsProvider.js';
 import { SearchResults } from '../search/SearchResults.js';
 import { SearchTagFilter } from '../search/SearchTagFilter.js';
@@ -25,6 +31,7 @@ const FILTERS: ReadonlyArray<{ value: FilterKind; label: string }> = [
   { value: 'short', label: '短篇' },
   { value: 'series', label: '系列' },
   { value: 'author', label: '作者' },
+  { value: 'translator', label: '译者' },
   { value: 'tag-character', label: '角色' },
   { value: 'tag-plot', label: '情节' },
 ];
@@ -61,6 +68,8 @@ export function SearchPage() {
   }
   const { settings } = useSettingsContext();
   const reduced = useReducedMotion(settings.reduceMotion);
+  const personIntent = useMemo(() => readPersonIntent(location.state), [location.state]);
+  const consumedPersonKey = useRef<string | null>(null);
   const intent = useMemo(() => readTagIntent(location.state), [location.state]);
   const [consumedKey, setConsumedKey] = useState<string | null>(null);
   const [ack, setAck] = useState<TagAck | null>(null);
@@ -113,12 +122,15 @@ export function SearchPage() {
   ]);
 
   // URL 只写入非空 q，每个标签一个 tag 参数（Goal 25）。
-  const syncParams = (nextQuery: string, nextTags: readonly string[]) => {
-    const next = new URLSearchParams();
-    if (nextQuery) next.set('q', nextQuery);
-    for (const tag of nextTags) next.append('tag', tag);
-    setParams(next, { replace: true });
-  };
+  const syncParams = useCallback(
+    (nextQuery: string, nextTags: readonly string[]) => {
+      const next = new URLSearchParams();
+      if (nextQuery) next.set('q', nextQuery);
+      for (const tag of nextTags) next.append('tag', tag);
+      setParams(next, { replace: true });
+    },
+    [setParams],
+  );
 
   const changeQuery = (value: string) => {
     search.setQuery(value);
@@ -130,6 +142,27 @@ export function SearchPage() {
     search.setTags(next);
     syncParams(search.query, next);
   };
+
+  // 人物链接：只在站内 PUSH 首次到达时把筛选切到对应角色，不把角色写进 URL。
+  useEffect(() => {
+    if (personIntent === null || navigationType !== 'PUSH') return;
+    if (location.key.length === 0 || consumedPersonKey.current === location.key) return;
+    consumedPersonKey.current = location.key;
+    search.setFilter(personIntent.role);
+    if (canonicalQuery(search.query) !== canonicalQuery(personIntent.query)) {
+      search.setQuery(personIntent.query);
+      syncParams(personIntent.query, search.tags);
+    }
+  }, [
+    personIntent,
+    navigationType,
+    location.key,
+    search.query,
+    search.tags,
+    search.setFilter,
+    search.setQuery,
+    syncParams,
+  ]);
 
   const suggestion = useMemo(
     () => computeTagSuggestions(search.query, caret, snapshot?.tags ?? []),
@@ -151,6 +184,19 @@ export function SearchPage() {
       setCaret(next.caret);
     });
   };
+
+  const personBanner =
+    personIntent !== null &&
+    canonicalQuery(search.query) === canonicalQuery(personIntent.query) &&
+    search.filter === personIntent.role
+      ? personIntent
+      : null;
+  const missingPerson =
+    (search.filter === 'author' || search.filter === 'translator') &&
+    canonicalQuery(search.query).length > 0 &&
+    search.status === 'done' &&
+    search.total === 0 &&
+    search.people.length === 0;
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (!open || !suggestion) return;
@@ -174,7 +220,9 @@ export function SearchPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         title="搜索"
-        description={search.status === 'indexing' ? '正在建索引…' : '按标题、正文、作者、标签检索'}
+        description={
+          search.status === 'indexing' ? '正在建索引…' : '按标题、正文、作者、译者、标签检索'
+        }
       />
 
       <Panel className="p-4">
@@ -193,7 +241,7 @@ export function SearchPage() {
             onClick={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
             onFocus={() => setFocused(true)}
             onBlur={() => window.setTimeout(() => setFocused(false), 120)}
-            placeholder="标题、正文、作者、标签…（输入 # 可联想标签）"
+            placeholder="标题、正文、作者、译者、标签…（输入 # 可联想标签）"
             role="combobox"
             aria-label="搜索关键词"
             aria-autocomplete="list"
@@ -267,6 +315,18 @@ export function SearchPage() {
         ) : null}
       </Panel>
 
+      {personBanner ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-sky-500/30 bg-sky-500/10 px-4 py-2.5 text-sm">
+          <span className="font-medium text-sky-700 dark:text-sky-300">
+            人物检索：{personBanner.personName}（{personBanner.role === 'author' ? '作者' : '译者'}）
+          </span>
+          <span className="text-xs text-muted-foreground">
+            只看带有该{personBanner.role === 'author' ? '作者' : '译者'}标识的作品；同名标签请用 # 或「角色 /
+            情节」筛选。
+          </span>
+        </div>
+      ) : null}
+
       {search.status === 'done' && search.total > 0 ? (
         <p ref={countRef} className="text-sm text-muted-foreground">
           共 {search.total} 条结果 · {search.tookMs} ms · 索引 {search.indexSize}
@@ -305,12 +365,23 @@ export function SearchPage() {
       ) : null}
 
       {search.status === 'done' && search.total === 0 ? (
-        <EmptyState
-          icon="🍃"
-          titleRef={emptyTitleRef}
-          title="没有找到匹配项"
-          description="换个关键词、减少标签，或切换筛选条件。"
-        />
+        missingPerson ? (
+          <EmptyState
+            icon="🍃"
+            titleRef={emptyTitleRef}
+            title="没有找到这位作者/译者"
+            description={`「${search.query.trim()}」不是库里的${
+              search.filter === 'author' ? '作者' : '译者'
+            }名字。可以改用完整名字，或切到「全部」按内容搜索。`}
+          />
+        ) : (
+          <EmptyState
+            icon="🍃"
+            titleRef={emptyTitleRef}
+            title="没有找到匹配项"
+            description="换个关键词、减少标签，或切换筛选条件。"
+          />
+        )
       ) : null}
 
       {search.items.length > 0 ? <SearchResults items={search.items} snapshot={snapshot} /> : null}

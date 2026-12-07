@@ -1,7 +1,7 @@
 /**
  * 从快照建搜索索引（design §11.3）。
  *
- * - 作者/标签实体也会进索引，供「作者 / 角色 / 情节」筛选
+ * - 标签实体也会进索引，供「角色 / 情节」筛选；作者/译者是文章/系列的属性，不再单独建实体文档
  * - 文章正文按需从 ContentStore 读，读完只留 token，不留原文
  * - 每 `chunk` 篇让出一次事件循环，避免长任务冻结 UI
  */
@@ -55,22 +55,6 @@ export async function buildSearchIndex(
 
   const docs: SearchDoc[] = [];
 
-  for (const author of snapshot.authors) {
-    const names = namesAndAliases(author);
-    docs.push({
-      rid: `p:${author.id}`,
-      kind: 'author',
-      id: author.id,
-      updatedAt: snapshot.manifest.updatedAt,
-      virtual: [],
-      tagNames: [],
-      tokens: {
-        title: tokenizeZh(author.canonicalName),
-        people: tokenizeZh(names.join(' ')),
-      },
-    });
-  }
-
   for (const tag of snapshot.tags) {
     const names = namesAndAliases({ name: tag.name, aliases: tag.aliases });
     docs.push({
@@ -107,6 +91,8 @@ export async function buildSearchIndex(
       virtual,
       tagNames: tags.map((name) => normalizeTagName(name)),
       tagIds: [...series.characterTagIds, ...series.plotTagIds],
+      authorIds: series.authorIds,
+      translatorIds: series.translatorIds,
       tokens: {
         title: tokenizeZh(series.title),
         summary: tokenizeZh(series.summary ?? ''),
@@ -143,6 +129,8 @@ export async function buildSearchIndex(
       virtual,
       tagNames: tags.map((name) => normalizeTagName(name)),
       tagIds: [...article.characterTagIds, ...article.plotTagIds],
+      authorIds: article.authorIds,
+      translatorIds: article.translatorIds,
       tokens: {
         title: tokenizeZh(article.title),
         summary: tokenizeZh(article.summary ?? ''),
@@ -171,7 +159,6 @@ export function resolveHit(snapshot: DBSnapshot, kind: string, id: string): Arti
   const maps: IdMaps = snapshot.maps;
   if (kind === 'article') return maps.articles.get(id);
   if (kind === 'series') return maps.series.get(id);
-  if (kind === 'author') return maps.authors.get(id);
   if (kind === 'tag') return maps.tags.get(id);
   return undefined;
 }
@@ -179,5 +166,4 @@ export function resolveHit(snapshot: DBSnapshot, kind: string, id: string): Arti
 export type ArticleLike =
   | DBSnapshot['articles'][number]
   | DBSnapshot['series'][number]
-  | DBSnapshot['authors'][number]
   | DBSnapshot['tags'][number];

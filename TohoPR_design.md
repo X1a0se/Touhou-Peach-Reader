@@ -1266,10 +1266,10 @@ export const toIndexText = (input: string) => tokenizeZh(input).join(' ');
 
 ```ts
 // packages/core/src/search/build.ts
-export type HitKind = 'article' | 'series' | 'author' | 'tag';
+export type HitKind = 'article' | 'series' | 'tag';
 
 interface IndexDoc {
-  rid: string;                      // 'a:'+id / 's:'+id / 'p:'+id / 't:'+id
+  rid: string;                      // 'a:'+id / 's:'+id / 't:'+id
   kind: HitKind;
   title: string;                    // 原名（用于展示）
   tokens: { title: string; summary: string; body: string; people: string; tags: string };
@@ -1284,7 +1284,7 @@ export async function buildSearchIndex(
 
 - 索引的 5 个字段：`title`（标题）、`summary`（简介）、`body`（正文，文章专属）、`people`（作者/译者主名 + 全部别名）、`tags`（角色/情节/主题 tag 名 + 别名 + 虚拟标签中文名）。
 - 每 `chunk = 200` 篇 `await new Promise(r => setTimeout(r, 0))` 让出主线程，`onProgress` 驱动"索引中 n/m"。
-- 作者/标签实体也进索引（Goal 4 的筛选类别里有"作者/角色/情节"）：作者 doc 的 `tokens.people` = 全部别名，`tokens.title` = 主名；tag doc 同理。
+- 只有标签实体生成独立结果行（tag doc 的 `tokens.title` = 主名，`tokens.tags` = 别名）。作者/译者不再生成 author doc，只作为作品的 `tokens.people`（主名 + 全部别名）与 `authorIds`/`translatorIds` 参与召回和人物过滤，避免结果里出现无法点击的作者行。
 - 内存预算：2 万篇 × 平均 6 KB 正文 ≈ 120 MB 原文，索引后约 1.5–2 倍；**不保留原文**（`body` 的 token 串用完即丢），正文靠 `ContentStore` 二次读取做高亮。
 
 ### 11.4 引擎适配层（隔离 FlexSearch）
@@ -1298,8 +1298,9 @@ export interface SearchEngine {
   readonly size: number;
   dispose(): void;
 }
-export type FilterKind = 'all' | 'short' | 'series' | 'author' | 'tag-character' | 'tag-plot';
-export interface SearchOptions { filter?: FilterKind; limit?: number }   // limit 默认 50
+export type FilterKind = 'all' | 'short' | 'series' | 'author' | 'translator' | 'tag-character' | 'tag-plot';
+export interface PeopleFilter { ids: readonly string[]; role: 'author' | 'translator' | 'any' }
+export interface SearchOptions { filter?: FilterKind; limit?: number; people?: PeopleFilter }   // limit 默认 50
 export interface SearchHit { kind: HitKind; id: string; score: number; matchedFields: string[] }
 ```
 
@@ -1371,13 +1372,16 @@ export function buildSnippets(
 | 全部 | `all` | 不设 tag 过滤 |
 | 短篇 | `short` | `kind='article'` + `virtual='短篇文'` |
 | 系列 | `series` | `kind='series'` |
-| 作者 | `author` | `kind='author'` |
+| 作者 | `author` | `kind='article'/'series'` 且 `authorIds` 命中人物 |
+| 译者 | `translator` | `kind='article'/'series'` 且 `translatorIds` 命中人物 |
 | 角色 | `tag-character` | `kind='tag'` + tag 实体 `category='character'` |
 | 情节 | `tag-plot` | `kind='tag'` + `category='plot'` |
 
 4. 索引失效：快照 `revision` 变化后 500 ms 触发重建（全量但分块）；编辑单篇时可走 `remove+add` 增量，v1 不做增量、留给优化。
 5. **多标签筛选（Goal 25）**：筛选按钮下方可展开标签选择器，支持按名称/别名/分类搜索；选中标签按 AND 组合，与查询串里的 `#标签` 取并集。选择写入 URL 的重复 `tag` 参数（如 `/search?q=茶会&tag=红魔馆&tag=日常`），`q` 为空时省略，便于分享/后退恢复。标签选择器默认收起，只显示前 40 个匹配项并提示总数。
 6. **同系列折叠（Goal 25）**：core 的 `groupSearchItems` 只负责展示分组，不改引擎排名。同一系列命中 ≥2 篇文章时折叠为一行：组头取该系列所有命中里排名最高的一项（文章或系列实体）的位置，系列实体命中时吸收进组头，不再单独占行；组内文章保持原排名顺序。默认收起，展开后显示「第 N 篇」；只命中 1 篇或没有系列归属的文章保持原样。桌面端只调用 core 的分组函数，符合 §13.5。
+7. **人物检索（作者/译者）**：索引不再生成 author 实体文档。查询串先由 `resolvePeopleByName` 按完整名字/别名解析人物（引号短语与 `#标签` 不参与）；`author`/`translator` 筛选只在精确匹配为空时才用子串回退。人物按实际角色过滤后交给引擎，只保留 `authorIds`/`translatorIds` 命中的文章与系列。服务返回 `people: PersonMatch[]`，命中项带 `matchedPeople` 供结果页渲染可点击的「作者 · 名字 / 译者 · 名字」chip；详情页的作者/译者名字也带同一导航状态，搜索页据此把筛选切到对应角色，且不写进 URL。
+8. **同名标签不误判**：`tag-character`/`tag-plot` 筛选完全跳过人物识别，确保「雾雨魔理沙」在角色筛选下仍只返回标签行。
 
 ### 11.8 性能预算与测试
 

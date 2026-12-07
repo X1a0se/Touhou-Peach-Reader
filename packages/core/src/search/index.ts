@@ -19,6 +19,13 @@ export {
 } from './engine.js';
 export { groupSearchItems, SERIES_GROUP_MIN, type SearchResultRow } from './group.js';
 export {
+  type PeopleFilter,
+  type PersonMatch,
+  type PersonRole,
+  resolvePeopleByName,
+  type SearchPersonRef,
+} from './people.js';
+export {
   isEmptyQuery,
   normalizeTagName,
   type ParsedQuery,

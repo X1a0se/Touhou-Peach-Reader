@@ -69,7 +69,17 @@ async function buildFixture() {
 
   const snapshot = toSnapshot(raw);
   const built = await buildSearchIndex(snapshot, { content: contents, chunk: 1 });
-  return { snapshot, engine: built.engine, contents, short, entry, series, author, character };
+  return {
+    snapshot,
+    engine: built.engine,
+    contents,
+    short,
+    entry,
+    series,
+    author,
+    translator,
+    character,
+  };
 }
 
 describe('tokenizeZh', () => {
@@ -125,10 +135,9 @@ describe('search index', () => {
     expect(hits.length).toBeGreaterThan(0);
   });
 
-  it('作者别名命中（同一作者的另一个名字能搜到）', async () => {
+  it('作者别名仍能召回作品（不再生成作者实体结果）', async () => {
     const { engine } = await buildFixture();
     const hits = engine.search('Marisa');
-    expect(hits.some((hit) => hit.kind === 'author')).toBe(true);
     expect(hits.some((hit) => hit.kind === 'article')).toBe(true);
   });
 
@@ -145,17 +154,31 @@ describe('search index', () => {
     expect(hits.every((hit) => hit.kind === 'series')).toBe(true);
   });
 
-  it('筛选：短篇 / 系列 / 作者 / 角色', async () => {
-    const { engine } = await buildFixture();
+  it('筛选：短篇 / 系列 / 作者 / 译者 / 角色', async () => {
+    const { engine, author, translator } = await buildFixture();
     expect(
       engine.search('魔理沙', { filter: 'short' }).every((hit) => hit.kind === 'article'),
     ).toBe(true);
     expect(engine.search('日常', { filter: 'series' }).every((hit) => hit.kind === 'series')).toBe(
       true,
     );
-    expect(
-      engine.search('魔理沙', { filter: 'author' }).every((hit) => hit.kind === 'author'),
-    ).toBe(true);
+
+    const authorHits = engine.search('魔理沙', {
+      filter: 'author',
+      people: { ids: [author.id], role: 'author' },
+    });
+    expect(authorHits.length).toBeGreaterThan(0);
+    expect(authorHits.every((hit) => hit.kind === 'article' || hit.kind === 'series')).toBe(true);
+
+    const translatorHits = engine.search('译者乙', {
+      filter: 'translator',
+      people: { ids: [translator.id], role: 'translator' },
+    });
+    expect(translatorHits.some((hit) => hit.kind === 'series')).toBe(true);
+    expect(translatorHits.every((hit) => hit.kind === 'article' || hit.kind === 'series')).toBe(
+      true,
+    );
+
     expect(
       engine.search('魔理沙', { filter: 'tag-character' }).every((hit) => hit.kind === 'tag'),
     ).toBe(true);
@@ -217,18 +240,17 @@ describe('search 多标签（Goal 25）', () => {
   });
 
   it('排除标签按名称或 id 生效，连标签自身一起排除', async () => {
-    const { engine, entry, short, series, character, author } = await buildFixture();
+    const { engine, entry, short, series, character } = await buildFixture();
     const excluded = new Set([entry.id, short.id, series.id, character.id]);
 
     const byName = engine.search('魔理沙', { excludeTags: ['雾雨魔理沙'] });
-    expect(byName.some((hit) => excluded.has(hit.id))).toBe(false);
-    expect(byName.some((hit) => hit.kind === 'author' && hit.id === author.id)).toBe(true);
+    expect(byName).toEqual([]);
 
     const byId = engine.search('魔理沙', { excludeTagIds: [character.id] });
     expect(byId.map((hit) => hit.id)).toEqual(byName.map((hit) => hit.id));
 
-    // 不相关查询不应因排除逻辑误删文档。
-    const unrelated = engine.search('译者乙', { excludeTagIds: [character.id] });
+    // 不相关查询不应因排除逻辑误删文档（红魔馆标签本身不带角色标签）。
+    const unrelated = engine.search('红魔馆', { excludeTagIds: [character.id] });
     expect(unrelated.length).toBeGreaterThan(0);
     expect(unrelated.every((hit) => !excluded.has(hit.id))).toBe(true);
   });
@@ -288,6 +310,12 @@ describe('search service（导入后的真实数据流）', () => {
 
     // 1) 在内存盘上造一个合法的包目录，再把正文写进 markdown
     const raw = makeDatabase();
+    const translator = makeAuthor({ canonicalName: '译者乙' });
+    raw.authors = [...raw.authors, translator];
+    raw.series = raw.series.map((series) => ({
+      ...series,
+      translatorIds: [...series.translatorIds, translator.id],
+    }));
     const { db, markdown } = normalizeDatabase(raw);
     for (const article of db.articles) {
       markdown.set(article.id, `# ${article.title}\n\n魔理沙在红魔馆读魔导书。\n`);
@@ -322,6 +350,37 @@ describe('search service（导入后的真实数据流）', () => {
     const completed = await services.search.search('#已完结');
     expect(completed.items.some((item) => item.kind === 'series')).toBe(true);
     expect(completed.items.every((item) => item.kind === 'series')).toBe(true);
+
+    // 人物筛选：只留带对应作者/译者标识的文章与系列，并回传人物 chip。
+    const byAuthor = await services.search.search('雾雨魔理沙', { filter: 'author' });
+    expect(byAuthor.people.map((person) => person.name)).toContain('雾雨魔理沙');
+    expect(byAuthor.items.length).toBeGreaterThan(0);
+    expect(byAuthor.items.every((item) => item.kind === 'article' || item.kind === 'series')).toBe(
+      true,
+    );
+    expect(
+      byAuthor.items.every((item) => item.matchedPeople?.some((person) => person.role === 'author')),
+    ).toBe(true);
+
+    const byTranslator = await services.search.search('译者乙', { filter: 'translator' });
+    expect(byTranslator.people.map((person) => person.name)).toContain('译者乙');
+    expect(byTranslator.items.some((item) => item.kind === 'series')).toBe(true);
+    expect(
+      byTranslator.items.every((item) =>
+        item.matchedPeople?.some((person) => person.role === 'translator'),
+      ),
+    ).toBe(true);
+
+    // 角色标签筛选不把同名标签当成人物。
+    const tagOnly = await services.search.search('魔理沙', { filter: 'tag-character' });
+    expect(tagOnly.total).toBeGreaterThan(0);
+    expect(tagOnly.people).toEqual([]);
+    expect(tagOnly.items.every((item) => item.kind === 'tag')).toBe(true);
+
+    // 精确名字找不到人物时，作者筛选直接回空，而不是退回全文命中。
+    const missing = await services.search.search('不存在的人', { filter: 'author' });
+    expect(missing.total).toBe(0);
+    expect(missing.people).toEqual([]);
 
     // 多标签筛选：空查询 + 两个标签，只留同时带两个标签的系列第一篇
     const tagged = await services.search.search('', {

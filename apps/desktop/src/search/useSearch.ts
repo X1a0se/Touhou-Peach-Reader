@@ -1,4 +1,4 @@
-import type { FilterKind, SearchItem, Services } from '@tpr/core';
+import type { FilterKind, PersonMatch, SearchItem, Services } from '@tpr/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { canonicalQuery, type SearchRequestIdentity } from './tagIntent.js';
 import { normalizeSelectedTags } from './tags.js';
@@ -8,6 +8,8 @@ export type SearchStatus = 'idle' | 'indexing' | 'running' | 'done' | 'error';
 export interface SearchState {
   status: SearchStatus;
   items: SearchItem[];
+  /** 本次查询解析出的作者/译者（用于人物检索横幅与空结果提示） */
+  people: PersonMatch[];
   total: number;
   tookMs: number;
   indexSize: number;
@@ -19,6 +21,7 @@ export interface SearchState {
 const EMPTY: SearchState = {
   status: 'idle',
   items: [],
+  people: [],
   total: 0,
   tookMs: 0,
   indexSize: 0,
@@ -104,6 +107,7 @@ export function useSearch(
           setState({
             status: 'done',
             items: result.items,
+            people: result.people,
             total: result.total,
             tookMs: result.tookMs,
             indexSize: result.indexSize,
@@ -116,6 +120,7 @@ export function useSearch(
           setState((prev) => ({
             ...prev,
             status: 'error',
+            people: [],
             error: cause instanceof Error ? cause.message : String(cause),
           }));
         });

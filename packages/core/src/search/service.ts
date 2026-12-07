@@ -11,6 +11,12 @@ import { articleSeriesPosition } from '../db/view.js';
 import { buildSearchIndex } from './build.js';
 import type { FilterKind, HitKind, SearchEngine, SearchHit } from './engine.js';
 import { parseQuery } from './parse-query.js';
+import {
+  type PersonMatch,
+  type PersonRole,
+  resolvePeopleByName,
+  type SearchPersonRef,
+} from './people.js';
 import { buildSnippets, type SnippetPart } from './snippet.js';
 
 export interface SearchSeriesRef {
@@ -33,6 +39,8 @@ export interface SearchItem {
   matchedFields: string[];
   badges: string[];
   snippets: SnippetPart[][];
+  /** 命中文章/系列实际关联的、与本次查询匹配的人物 */
+  matchedPeople?: SearchPersonRef[];
   /** 仅文章条目有：所属系列与篇号，供结果页按系列折叠 */
   series?: SearchSeriesRef;
 }
@@ -42,6 +50,8 @@ export interface SearchResponse {
   total: number;
   tookMs: number;
   indexSize: number;
+  /** 查询串解析出的作者/译者；没有人物意图时为空数组 */
+  people: PersonMatch[];
   /** 建索引时读不到正文的篇数（只用于日志/诊断） */
   missingContent: number;
 }
@@ -70,9 +80,38 @@ const SNIPPET_LIMIT = 120;
 const KIND_LABEL: Record<HitKind, string> = {
   article: '文章',
   series: '系列',
-  author: '作者',
   tag: '标签',
 };
+
+/** 结果行上的人物 chip：只列出本次解析到、且确实关联该作品的人。 */
+function matchedPeopleFor(
+  hit: SearchHit,
+  snapshot: DBSnapshot,
+  people: readonly PersonMatch[],
+  role: PersonRole | 'any',
+): SearchPersonRef[] {
+  if (people.length === 0 || hit.kind === 'tag') return [];
+  const entity =
+    hit.kind === 'article'
+      ? snapshot.maps.articles.get(hit.id)
+      : snapshot.maps.series.get(hit.id);
+  if (!entity) return [];
+  const authorIds = new Set(entity.authorIds);
+  const translatorIds = new Set(entity.translatorIds);
+  const out: SearchPersonRef[] = [];
+  if (role !== 'translator') {
+    for (const person of people) {
+      if (authorIds.has(person.id)) out.push({ id: person.id, name: person.name, role: 'author' });
+    }
+  }
+  if (role !== 'author') {
+    for (const person of people) {
+      if (translatorIds.has(person.id))
+        out.push({ id: person.id, name: person.name, role: 'translator' });
+    }
+  }
+  return out;
+}
 
 function truncate(text: string, max: number): string {
   const flat = text.replace(/\s+/g, ' ').trim();
@@ -136,7 +175,7 @@ export function createSearchService(library: Library): SearchService {
               : '主题';
       return [label];
     }
-    return ['作者'];
+    return [];
   };
 
   const titleFor = (hit: SearchHit, snap: DBSnapshot): { title: string; subtitle: string } => {
@@ -148,13 +187,6 @@ export function createSearchService(library: Library): SearchService {
       case 'series': {
         const series = snap.maps.series.get(hit.id);
         return { title: series?.title ?? hit.id, subtitle: series?.summary ?? '' };
-      }
-      case 'author': {
-        const author = snap.maps.authors.get(hit.id);
-        return {
-          title: author?.canonicalName ?? hit.id,
-          subtitle: author?.aliases?.length ? `别名：${author.aliases.join('、')}` : '作者',
-        };
       }
       case 'tag': {
         const tag = snap.maps.tags.get(hit.id);
@@ -214,13 +246,36 @@ export function createSearchService(library: Library): SearchService {
     await ready();
     const snap = snapshot;
     if (!snap || !engine) {
-      return { items: [], total: 0, tookMs: 0, indexSize: 0, missingContent: 0 };
+      return { items: [], total: 0, tookMs: 0, indexSize: 0, missingContent: 0, people: [] };
     }
 
     const started = performance.now();
     const limit = opts.limit ?? 50;
+    const filter = opts.filter ?? 'all';
+    const role: PersonRole | 'any' =
+      filter === 'author' ? 'author' : filter === 'translator' ? 'translator' : 'any';
+    // 角色/情节筛选是标签检索，不能把同名作者误当成筛选条件。
+    const peopleEnabled = filter !== 'tag-character' && filter !== 'tag-plot';
+    let people: PersonMatch[] = peopleEnabled ? resolvePeopleByName(snap, query) : [];
+    if (people.length === 0 && peopleEnabled && role !== 'any') {
+      people = resolvePeopleByName(snap, query, { match: 'contains' });
+    }
+    if (role !== 'any') {
+      people = people.filter((person) => person.roles.includes(role));
+    }
+    if (role !== 'any' && people.length === 0) {
+      return {
+        items: [],
+        total: 0,
+        tookMs: Math.round((performance.now() - started) * 10) / 10,
+        indexSize: engine.size,
+        missingContent,
+        people: [],
+      };
+    }
     const searchOptions = {
       ...(opts.filter ? { filter: opts.filter } : {}),
+      ...(people.length > 0 ? { people: { ids: people.map((person) => person.id), role } } : {}),
       ...(opts.tags && opts.tags.length > 0 ? { tags: opts.tags } : {}),
       ...(opts.excludeTags && opts.excludeTags.length > 0 ? { excludeTags: opts.excludeTags } : {}),
       ...(opts.excludeTagIds && opts.excludeTagIds.length > 0
@@ -240,6 +295,7 @@ export function createSearchService(library: Library): SearchService {
           ? []
           : await snippetsFor(hit, snap, terms);
       const series = seriesRefFor(hit, snap);
+      const peopleRefs = matchedPeopleFor(hit, snap, people, role);
       items.push({
         kind: hit.kind,
         id: hit.id,
@@ -254,6 +310,7 @@ export function createSearchService(library: Library): SearchService {
         badges: badgesFor(hit, snap),
         snippets,
         ...(series ? { series } : {}),
+        ...(peopleRefs.length > 0 ? { matchedPeople: peopleRefs } : {}),
       });
     }
 
@@ -263,6 +320,7 @@ export function createSearchService(library: Library): SearchService {
       tookMs: Math.round((performance.now() - started) * 10) / 10,
       indexSize: engine.size,
       missingContent,
+      people,
     };
   };
 
