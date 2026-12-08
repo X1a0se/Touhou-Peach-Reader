@@ -4,6 +4,7 @@ node_modules/
 # builds
 dist/
 target/
+target-gnu/
 *.tmp
 .dirty
 
@@ -15,6 +16,12 @@ pnpm-debug.log*
 
 # tauri generated
 apps/desktop/src-tauri/gen/
+
+# local tool state
+.local/
+
+# editor backups
+*.bak
 
 # os
 .DS_Store
