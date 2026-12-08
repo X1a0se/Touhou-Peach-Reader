@@ -38,8 +38,8 @@
 
 | 版本类型 | 文件名格式 | 适用场景 |
 |---|---|---|
-| **安装版（推荐）** | `TouhouPeachReader-0.2.0-x64-setup.exe` | 标准 Windows 安装包，安装后自动生成桌面与开始菜单快捷方式 |
-| **免安装版（便携版）** | `TouhouPeachReader-0.2.0-portable.exe` | 单文件可执行程序，下载后放在任意文件夹双击即可直接运行 |
+| **安装版（推荐）** | `TouhouPeachReader-0.2.3-x64-setup.exe` | 标准 Windows 安装包，安装后自动生成桌面与开始菜单快捷方式 |
+| **免安装版（便携版）** | `TouhouPeachReader-0.2.3-portable.exe` | 单文件可执行程序，下载后放在任意文件夹双击即可直接运行 |
 | **官方数据库包** | [`TouhouPeachReader-DB-*.tpr`](https://github.com/X1a0se/Touhou-Peach-Reader/releases/latest) | 收录文章与插图的数据库包（可手动下载，也可在软件内一键在线下载） |
 
 ### 第二步：导入数据库（`.tpr`）

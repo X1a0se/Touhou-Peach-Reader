@@ -9,6 +9,7 @@ target-gnu/
 .dirty
 
 # tooling
+.tmp-*
 .vite/
 coverage/
 *.log
