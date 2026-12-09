@@ -4,7 +4,7 @@ export interface BookCoverProps {
   isSeries?: boolean;
   r18?: boolean;
   coverUrl?: string | null;
-  size?: 'lg' | 'md' | 'sm' | 'xs';
+  size?: 'lg' | 'featured' | 'md' | 'sm' | 'xs';
 }
 
 /**
@@ -25,11 +25,13 @@ export function BookCover({
   const titleSize =
     size === 'lg'
       ? 'text-[13.5px]'
-      : size === 'md'
-        ? 'text-[11.5px]'
-        : size === 'sm'
-          ? 'text-[10.5px]'
-          : 'text-[8px]';
+      : size === 'featured'
+        ? 'text-[12.5px]'
+        : size === 'md'
+          ? 'text-[11.5px]'
+          : size === 'sm'
+            ? 'text-[10.5px]'
+            : 'text-[8px]';
   const authorSize = size === 'lg' ? 'text-[10.5px]' : 'text-[9.5px]';
 
   if (coverUrl) {
