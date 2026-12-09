@@ -2,6 +2,7 @@
 @import "../../../packages/ui/src/styles.css";
 @import "./styles/tokens.css";
 @import "./styles/shell.css";
+@import "./styles/reader.css";
 
 @source "../../../packages/ui/src";
 

@@ -60,6 +60,7 @@ export function Layout() {
   const { settings, save } = useSettingsContext();
   const { collapsed, toggle } = useSidebarCollapse();
   const isHome = location.pathname === '/';
+  const isReader = location.pathname.startsWith('/article/');
   const title = findNavItem(location.pathname)?.label ?? services.app.getName();
   const reducedMotion = useReducedMotion(settings.reduceMotion);
   const isDark = resolveDark(settings.theme);
@@ -72,6 +73,22 @@ export function Layout() {
   const toggleTheme = () => {
     void save({ theme: isDark ? 'light' : 'dark' });
   };
+
+  if (isReader) {
+    return (
+      <OnboardingProvider>
+        <Suspense fallback={<RouteFallback />}>
+          <Outlet />
+        </Suspense>
+        <ProgressOverlay progress={library.progress} />
+        <OperationReceiptView
+          receipt={library.receipt}
+          onDismiss={library.dismissReceipt}
+          reduced={reducedMotion}
+        />
+      </OnboardingProvider>
+    );
+  }
 
   return (
     <OnboardingProvider>

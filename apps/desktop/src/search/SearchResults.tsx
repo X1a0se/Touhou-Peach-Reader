@@ -1,29 +1,25 @@
 import type { DBSnapshot, SearchItem, SearchPersonRef, SearchResultRow } from '@tpr/core';
 import { groupSearchItems, hasR18PlotTag, resolveTags } from '@tpr/core';
-import { Button, cn, HighlightedText, R18Badge } from '@tpr/ui';
+import { HighlightedText } from '@tpr/ui';
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router';
-import { TagLinks } from '../components/TagLinks.js';
+import { Link, useNavigate } from 'react-router';
 import { WordCount } from '../components/WordCount.js';
+import { BookCover } from '../components/work/BookCover.js';
+import { DualTagList } from '../components/work/DualTagList.js';
+import { FavButton } from '../components/work/FavButton.js';
+import {
+  firstAuthorName,
+  formatCreators,
+  handleCardKeyDown,
+  resolveCoverUrl,
+  shouldTriggerCardClick,
+} from '../components/work/helpers.js';
+import { WorkStatusBadge } from '../components/work/WorkStatusBadge.js';
+import { useServices } from '../context.js';
+import { useFavorites } from '../favorites/FavoritesProvider.js';
 import { personSearchState } from './personIntent.js';
 
-const KIND_STYLE: Record<string, string> = {
-  article: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
-  series: 'bg-violet-500/10 text-violet-700 dark:text-violet-300',
-  tag: 'bg-amber-500/10 text-amber-700 dark:text-amber-300',
-};
-
-const KIND_LABEL: Record<string, string> = {
-  article: '文章',
-  series: '系列',
-  tag: '标签',
-};
-
-/** 人物 chip：作者天蓝、译者青，和结果类型徽章区分开。 */
-const PERSON_STYLE: Record<'author' | 'translator', string> = {
-  author: 'bg-sky-500/10 text-sky-700 dark:text-sky-300',
-  translator: 'bg-cyan-500/10 text-cyan-700 dark:text-cyan-300',
-};
+export type SearchViewMode = 'list' | 'grid';
 
 /** 结果行/系列组头共用的人物 chip，避免系列折叠后看不到命中原因。 */
 function PersonChips({
@@ -41,33 +37,43 @@ function PersonChips({
           key={`${person.role}:${person.id}`}
           to={`/search?q=${encodeURIComponent(person.name)}`}
           state={personSearchState(person, person.role)}
-          onClick={() => onSelect?.(person)}
+          onClick={(event) => {
+            event.stopPropagation();
+            onSelect?.(person);
+          }}
           title={`${person.role === 'author' ? '作者' : '译者'}：${person.name}`}
-          className={cn(
-            'rounded-full px-2 py-0.5 text-[0.65rem] font-medium transition-opacity hover:opacity-80',
-            PERSON_STYLE[person.role],
-          )}
+          className="tpr-creator-pill"
         >
-          {person.role === 'author' ? '作者' : '译者'} · {person.name}
+          <span>{person.role === 'author' ? '作者' : '译者'}</span>
+          <span>·</span>
+          <span>{person.name}</span>
         </Link>
       ))}
     </>
   );
 }
 
-function ResultRow({
+function ResultCard({
   item,
   snapshot,
+  databaseDir,
+  viewMode,
   index,
   nested = false,
   onPersonSelect,
 }: {
   item: SearchItem;
   snapshot: DBSnapshot | null;
+  databaseDir: string | undefined;
+  viewMode: SearchViewMode;
   index?: number | undefined;
   nested?: boolean;
   onPersonSelect?: ((person: SearchPersonRef) => void) | undefined;
 }) {
+  const services = useServices();
+  const navigate = useNavigate();
+  const favorites = useFavorites();
+
   const to =
     item.kind === 'article'
       ? `/article/${item.id}`
@@ -76,6 +82,7 @@ function ResultRow({
         : null;
   const article = item.kind === 'article' ? snapshot?.maps.articles.get(item.id) : undefined;
   const series = item.kind === 'series' ? snapshot?.maps.series.get(item.id) : undefined;
+  const parentSeries = article?.seriesId ? snapshot?.maps.series.get(article.seriesId) : undefined;
   const tags =
     snapshot && article
       ? resolveTags(snapshot, [...article.characterTagIds, ...article.plotTagIds])
@@ -88,57 +95,85 @@ function ResultRow({
       : snapshot && series
         ? hasR18PlotTag(snapshot, series.plotTagIds)
         : false;
+  const coverImageId = article?.coverImageId ?? series?.coverImageId;
+  const coverUrl = snapshot
+    ? resolveCoverUrl(services.platform, databaseDir, snapshot, coverImageId)
+    : null;
+  const creators =
+    snapshot && article
+      ? formatCreators(snapshot, article.authorIds, article.translatorIds)
+      : snapshot && series
+        ? formatCreators(snapshot, series.authorIds)
+        : '';
+  const authorShort =
+    snapshot && article
+      ? firstAuthorName(snapshot, article.authorIds)
+      : snapshot && series
+        ? firstAuthorName(snapshot, series.authorIds)
+        : '';
 
-  return (
-    <li
-      className={cn(
-        'flex flex-col gap-1.5 px-4 py-3 transition-colors hover:bg-surface-strong/60',
-        nested ? 'bg-surface/30 pl-8' : null,
-      )}
-    >
-      <div className="flex flex-col gap-1">
-        <div className="flex items-center gap-2">
-          <span
-            className={cn(
-              'rounded-full px-2 py-0.5 text-[0.65rem] font-medium',
-              KIND_STYLE[item.kind] ?? 'bg-muted text-muted-foreground',
-            )}
-          >
-            {KIND_LABEL[item.kind] ?? item.kind}
-          </span>
+  const statusKind: 'oneshot' | 'ongoing' | 'completed' | null =
+    item.kind === 'series'
+      ? series?.status === 'completed'
+        ? 'completed'
+        : 'ongoing'
+      : item.kind === 'article'
+        ? article?.type === 'series-entry'
+          ? parentSeries?.status === 'completed'
+            ? 'completed'
+            : 'ongoing'
+          : 'oneshot'
+        : null;
+
+  const isFav =
+    item.kind === 'article'
+      ? favorites.isFavorite('article', item.id)
+      : item.kind === 'series'
+        ? favorites.isFavorite('series', item.id)
+        : false;
+
+  if (nested) {
+    return (
+      <li
+        tabIndex={to ? 0 : undefined}
+        onClick={(event) => {
+          if (!to || !shouldTriggerCardClick(event)) return;
+          navigate(to);
+        }}
+        onKeyDown={(event) => {
+          if (to) handleCardKeyDown(event, () => navigate(to));
+        }}
+        className={`flex flex-col gap-2 border-t border-[var(--tpr-border-soft)] bg-[var(--tpr-bg)] px-5 py-3.5 transition-colors ${
+          to ? 'cursor-pointer hover:bg-[var(--tpr-surface-hover)]' : ''
+        }`}
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          {index !== undefined ? <span className="tpr-badge-hit-reason">第 {index} 话</span> : null}
           <PersonChips people={item.matchedPeople} onSelect={onPersonSelect} />
-          {index !== undefined ? (
-            <span className="shrink-0 text-[0.65rem] text-muted-foreground">第 {index} 篇</span>
-          ) : null}
-          {item.badges.map((badge) => (
-            <span
-              key={badge}
-              className="rounded-full border border-border px-2 py-0.5 text-[0.65rem] text-muted-foreground"
-            >
-              {badge}
-            </span>
-          ))}
-          {r18 ? <R18Badge /> : null}
+          {r18 ? <span className="tpr-badge-r18">R18</span> : null}
           {to ? (
-            <Link to={to} className="truncate text-sm font-medium hover:text-accent">
+            <Link
+              to={to}
+              onClick={(event) => event.stopPropagation()}
+              className="tpr-font-display tpr-truncate text-[15px] font-bold text-[var(--tpr-fg)] hover:text-[var(--tpr-accent-text)]"
+            >
               {item.title}
             </Link>
           ) : (
-            <span className="truncate text-sm font-medium">{item.title}</span>
+            <span className="tpr-font-display tpr-truncate text-[15px] font-bold text-[var(--tpr-fg)]">
+              {item.title}
+            </span>
           )}
-          {item.kind === 'article' || item.kind === 'series' ? (
+          {article ? (
             <WordCount
-              ids={article ? [article.id] : (series?.articleIds ?? [])}
-              className="shrink-0 text-[0.65rem] text-muted-foreground"
+              ids={[article.id]}
+              className="tpr-font-mono-num ml-auto shrink-0 text-[12px] text-[var(--tpr-muted)]"
             />
           ) : null}
-          <span className="ml-auto shrink-0 font-mono text-[0.65rem] text-muted-foreground">
-            {item.id}
-          </span>
         </div>
 
         {item.snippets.length > 0 ? (
-          <div className="flex flex-col gap-1 text-xs">
+          <div className="tpr-snippet-box flex flex-col gap-1">
             {item.snippets.map((parts, snippetIndex) => (
               <HighlightedText
                 // biome-ignore lint/suspicious/noArrayIndexKey: 片段无语义 id
@@ -148,20 +183,116 @@ function ResultRow({
             ))}
           </div>
         ) : item.subtitle ? (
-          <p className="truncate text-xs text-muted-foreground">{item.subtitle}</p>
+          <p className="m-0 text-[13px] text-[var(--tpr-muted)]">{item.subtitle}</p>
         ) : null}
-      </div>
+      </li>
+    );
+  }
 
-      <TagLinks tags={tags} limit={6} />
-    </li>
+  return (
+    <article
+      tabIndex={to ? 0 : undefined}
+      aria-label={to ? `打开《${item.title}》` : item.title}
+      onClick={(event) => {
+        if (!to || !shouldTriggerCardClick(event)) return;
+        navigate(to);
+      }}
+      onKeyDown={(event) => {
+        if (to) handleCardKeyDown(event, () => navigate(to));
+      }}
+      className={`tpr-result-card p-5 ${to ? 'is-clickable' : ''}`}
+    >
+      <div className="flex items-start gap-4">
+        {item.kind === 'article' || item.kind === 'series' ? (
+          <BookCover
+            title={item.title}
+            author={authorShort}
+            isSeries={item.kind === 'series' || article?.type === 'series-entry'}
+            r18={r18}
+            coverUrl={coverUrl}
+            size={viewMode === 'grid' ? 'sm' : 'md'}
+          />
+        ) : null}
+
+        <div className="flex min-w-0 flex-1 flex-col gap-2">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              {statusKind ? (
+                <WorkStatusBadge
+                  kind={statusKind}
+                  chapters={series?.articleIds.length ?? parentSeries?.articleIds.length}
+                  r18={r18}
+                  compact={viewMode === 'grid'}
+                />
+              ) : (
+                <span className="tpr-badge-oneshot">标签</span>
+              )}
+              <PersonChips people={item.matchedPeople} onSelect={onPersonSelect} />
+              {item.badges.map((badge) => (
+                <span key={badge} className="tpr-badge-hit-reason">
+                  {badge}
+                </span>
+              ))}
+              {item.kind === 'article' || item.kind === 'series' ? (
+                <WordCount
+                  ids={article ? [article.id] : (series?.articleIds ?? [])}
+                  className="tpr-font-mono-num text-[12px] text-[var(--tpr-muted)]"
+                />
+              ) : null}
+            </div>
+
+            {item.kind === 'article' || item.kind === 'series' ? (
+              <FavButton
+                active={isFav}
+                onToggle={() =>
+                  void favorites.toggle(item.kind === 'series' ? 'series' : 'article', item.id)
+                }
+              />
+            ) : null}
+          </div>
+
+          <h3 className="tpr-result-card-title tpr-font-display tpr-clamp-2 m-0 text-[18px] font-bold leading-snug text-[var(--tpr-fg)] transition-colors">
+            {to ? (
+              <Link to={to} onClick={(event) => event.stopPropagation()}>
+                {item.title}
+              </Link>
+            ) : (
+              <span>{item.title}</span>
+            )}
+          </h3>
+
+          {creators ? <p className="m-0 text-[13px] text-[var(--tpr-muted)]">{creators}</p> : null}
+
+          {item.snippets.length > 0 ? (
+            <div className="tpr-snippet-box flex flex-col gap-1">
+              {item.snippets.map((parts, snippetIndex) => (
+                <HighlightedText
+                  // biome-ignore lint/suspicious/noArrayIndexKey: 片段无语义 id
+                  key={snippetIndex}
+                  parts={parts}
+                />
+              ))}
+            </div>
+          ) : item.subtitle ? (
+            <p className="tpr-clamp-2 m-0 text-[13.5px] text-[var(--tpr-fg-2)]">{item.subtitle}</p>
+          ) : null}
+
+          {tags.length > 0 ? (
+            <DualTagList tags={tags} maxVisible={viewMode === 'grid' ? 4 : 6} className="mt-0.5" />
+          ) : null}
+        </div>
+      </div>
+    </article>
   );
 }
 
-function SeriesGroup({
+function SeriesGroupCard({
   series,
   items,
   seriesItem,
   snapshot,
+  databaseDir,
+  viewMode,
   expanded,
   onToggle,
   onPersonSelect,
@@ -170,10 +301,14 @@ function SeriesGroup({
   items: readonly SearchItem[];
   seriesItem: SearchItem | undefined;
   snapshot: DBSnapshot | null;
+  databaseDir: string | undefined;
+  viewMode: SearchViewMode;
   expanded: boolean;
   onToggle(): void;
   onPersonSelect?: ((person: SearchPersonRef) => void) | undefined;
 }) {
+  const services = useServices();
+  const favorites = useFavorites();
   const panelId = `search-series-${series.id}`;
   const entity = snapshot?.maps.series.get(series.id);
   const tags =
@@ -181,88 +316,134 @@ function SeriesGroup({
       ? resolveTags(snapshot, [...entity.characterTagIds, ...entity.plotTagIds])
       : [];
   const r18 = snapshot && entity ? hasR18PlotTag(snapshot, entity.plotTagIds) : false;
+  const coverUrl =
+    snapshot && entity
+      ? resolveCoverUrl(services.platform, databaseDir, snapshot, entity.coverImageId)
+      : null;
+  const creators = snapshot && entity ? formatCreators(snapshot, entity.authorIds) : '';
+  const authorShort = snapshot && entity ? firstAuthorName(snapshot, entity.authorIds) : '';
+  const isFav = favorites.isFavorite('series', series.id);
   const matchedPeople =
     seriesItem?.matchedPeople && seriesItem.matchedPeople.length > 0
       ? seriesItem.matchedPeople
       : items.find((item) => item.matchedPeople?.length)?.matchedPeople;
 
   return (
-    <li className="flex flex-col">
-      <div className="flex flex-col gap-1.5 px-4 py-3 transition-colors hover:bg-surface-strong/60">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="rounded-full bg-violet-500/10 px-2 py-0.5 text-[0.65rem] font-medium text-violet-700 dark:text-violet-300">
-            系列
-          </span>
-          <PersonChips people={matchedPeople} onSelect={onPersonSelect} />
-          <span className="rounded-full border border-border px-2 py-0.5 text-[0.65rem] text-muted-foreground">
-            {series.status === 'completed' ? '已完结' : '连载中'}
-          </span>
-          {r18 ? <R18Badge /> : null}
-          <Link
-            to={`/series/${series.id}`}
-            className="truncate text-sm font-medium hover:text-accent"
-          >
-            {series.title}
-          </Link>
-          <span className="shrink-0 text-[0.65rem] text-muted-foreground">
-            命中 {items.length} 篇 · 共 {series.total} 篇
-          </span>
-          <WordCount
-            ids={entity?.articleIds ?? []}
-            className="text-[0.65rem] text-muted-foreground"
-          />
-          <Button
-            size="sm"
-            variant="secondary"
-            className="ml-auto shrink-0"
-            aria-expanded={expanded}
-            aria-controls={panelId}
-            onClick={onToggle}
-          >
-            {expanded ? '收起' : `展开 ${items.length} 篇`}
-          </Button>
-        </div>
+    <section className={`tpr-result-card ${viewMode === 'grid' ? 'col-span-full' : ''}`}>
+      <div className="flex items-start gap-4 p-5">
+        <BookCover
+          title={series.title}
+          author={authorShort}
+          isSeries
+          r18={r18}
+          coverUrl={coverUrl}
+          size="md"
+        />
 
-        {seriesItem && seriesItem.snippets.length > 0 ? (
-          <div className="flex flex-col gap-1 text-xs">
-            {seriesItem.snippets.map((parts, snippetIndex) => (
-              <HighlightedText
-                // biome-ignore lint/suspicious/noArrayIndexKey: 片段无语义 id
-                key={snippetIndex}
-                parts={parts}
+        <div className="flex min-w-0 flex-1 flex-col gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <WorkStatusBadge
+                kind={series.status === 'completed' ? 'completed' : 'ongoing'}
+                chapters={series.total}
+                r18={r18}
               />
-            ))}
-          </div>
-        ) : seriesItem?.subtitle ? (
-          <p className="truncate text-xs text-muted-foreground">{seriesItem.subtitle}</p>
-        ) : null}
+              <span className="tpr-badge-hit-reason">命中 {items.length} 篇</span>
+              <PersonChips people={matchedPeople} onSelect={onPersonSelect} />
+              <WordCount
+                ids={entity?.articleIds ?? []}
+                className="tpr-font-mono-num text-[12px] text-[var(--tpr-muted)]"
+              />
+            </div>
 
-        <TagLinks tags={tags} limit={6} />
+            <div className="flex items-center gap-2">
+              <FavButton
+                active={isFav}
+                onToggle={() => void favorites.toggle('series', series.id)}
+              />
+              <button
+                type="button"
+                aria-expanded={expanded}
+                aria-controls={panelId}
+                onClick={onToggle}
+                className="tpr-btn-ghost min-h-[32px] px-3 text-[12.5px]"
+              >
+                <span>{expanded ? '收起命中' : `展开 ${items.length} 篇`}</span>
+                <svg
+                  className={`h-3.5 w-3.5 transition-transform ${expanded ? 'rotate-180' : ''}`}
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <polyline points="6 9 12 15 18 9" />
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <h3 className="tpr-font-display m-0 text-[18.5px] font-bold leading-snug text-[var(--tpr-fg)]">
+            <Link to={`/series/${series.id}`} className="hover:text-[var(--tpr-accent-text)]">
+              {series.title}
+            </Link>
+          </h3>
+
+          {creators ? <p className="m-0 text-[13px] text-[var(--tpr-muted)]">{creators}</p> : null}
+
+          {seriesItem && seriesItem.snippets.length > 0 ? (
+            <div className="tpr-snippet-box flex flex-col gap-1">
+              {seriesItem.snippets.map((parts, snippetIndex) => (
+                <HighlightedText
+                  // biome-ignore lint/suspicious/noArrayIndexKey: 片段无语义 id
+                  key={snippetIndex}
+                  parts={parts}
+                />
+              ))}
+            </div>
+          ) : seriesItem?.subtitle ? (
+            <p className="tpr-clamp-2 m-0 text-[13.5px] text-[var(--tpr-fg-2)]">
+              {seriesItem.subtitle}
+            </p>
+          ) : null}
+
+          <DualTagList tags={tags} maxVisible={6} className="mt-0.5" />
+        </div>
       </div>
 
-      <ul id={panelId} hidden={!expanded} className="divide-y divide-border border-t border-border">
-        {items.map((item) => (
-          <ResultRow
-            key={`${item.kind}:${item.id}`}
-            item={item}
-            snapshot={snapshot}
-            index={item.series?.index}
-            nested
-            onPersonSelect={onPersonSelect}
-          />
-        ))}
-      </ul>
-    </li>
+      {expanded ? (
+        <ul id={panelId} className="m-0 list-none p-0">
+          {items.map((item) => (
+            <ResultCard
+              key={`${item.kind}:${item.id}`}
+              item={item}
+              snapshot={snapshot}
+              databaseDir={databaseDir}
+              viewMode={viewMode}
+              index={item.series?.index}
+              nested
+              onPersonSelect={onPersonSelect}
+            />
+          ))}
+        </ul>
+      ) : null}
+    </section>
   );
 }
 
 function SearchResultList({
   rows,
   snapshot,
+  databaseDir,
+  viewMode,
   onPersonSelect,
 }: {
   rows: readonly SearchResultRow[];
   snapshot: DBSnapshot | null;
+  databaseDir: string | undefined;
+  viewMode: SearchViewMode;
   onPersonSelect?: ((person: SearchPersonRef) => void) | undefined;
 }) {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
@@ -277,46 +458,52 @@ function SearchResultList({
   };
 
   return (
-    <ul className="flex flex-col divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface/70 shadow-sm backdrop-blur-sm">
+    <div className={viewMode === 'grid' ? 'tpr-results-grid' : 'tpr-results-list'}>
       {rows.map((row) =>
         row.kind === 'item' ? (
-          <ResultRow
+          <ResultCard
             key={`${row.item.kind}:${row.item.id}`}
             item={row.item}
             snapshot={snapshot}
+            databaseDir={databaseDir}
+            viewMode={viewMode}
             onPersonSelect={onPersonSelect}
           />
         ) : (
-          <SeriesGroup
+          <SeriesGroupCard
             key={`series:${row.series.id}`}
             series={row.series}
             items={row.items}
             seriesItem={row.seriesItem}
             snapshot={snapshot}
+            databaseDir={databaseDir}
+            viewMode={viewMode}
             expanded={expanded.has(row.series.id)}
             onToggle={() => toggle(row.series.id)}
             onPersonSelect={onPersonSelect}
           />
         ),
       )}
-    </ul>
+    </div>
   );
 }
 
 /**
- * 搜索结果列表（Goal 25）：普通命中保持原样；同一系列 >=2 篇时折叠成一组，默认收起。
- * 分组函数在 core 里，组件只负责展开状态与渲染；结果集合变化时用 key 重建列表，
- * 从而重置展开状态，避免额外的 effect。
+ * 搜索结果列表（Goal 25 / search.html）：普通命中展示实色卡片；同一系列 >=2 篇时折叠成一组。
  */
 export function SearchResults({
   items,
   snapshot,
+  viewMode = 'list',
   onPersonSelect,
 }: {
   items: readonly SearchItem[];
   snapshot: DBSnapshot | null;
+  viewMode?: SearchViewMode;
   onPersonSelect?: ((person: SearchPersonRef) => void) | undefined;
 }) {
+  const services = useServices();
+  const databaseDir = services.library.current()?.dir;
   const rows = useMemo(() => groupSearchItems(items), [items]);
   const resultKey = useMemo(
     () =>
@@ -333,6 +520,8 @@ export function SearchResults({
       key={resultKey}
       rows={rows}
       snapshot={snapshot}
+      databaseDir={databaseDir}
+      viewMode={viewMode}
       onPersonSelect={onPersonSelect}
     />
   );
