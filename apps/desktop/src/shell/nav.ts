@@ -73,7 +73,9 @@ export const NAV_GROUPS: readonly NavGroup[] = [
 
 /** 顶栏「当前页名」用：按路径前缀匹配，优先取更长（更具体）的条目。 */
 export function findNavItem(pathname: string): NavItem | null {
-  const items = NAV_GROUPS.flatMap((group) => group.items).sort((a, b) => b.to.length - a.to.length);
+  const items = NAV_GROUPS.flatMap((group) => group.items).sort(
+    (a, b) => b.to.length - a.to.length,
+  );
   for (const item of items) {
     if (item.to === pathname) return item;
     if (item.to !== '/' && pathname.startsWith(`${item.to}/`)) return item;

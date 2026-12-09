@@ -1,0 +1,195 @@
+/* ==========================================================================
+   Touhou-Peach-Reader Design Tokens (DESIGN.md v1.5)
+   Pure solid paper & ink surfaces — NO glassmorphism, NO custom wallpapers.
+   Uses --tpr-* semantic prefix so unmigrated legacy pages using @tpr/ui tokens
+   remain visually intact during incremental migration.
+   ========================================================================== */
+
+:root,
+[data-theme="paper-peach"] {
+  /* Base Paper Surfaces */
+  --tpr-bg: #faf6f0;
+  --tpr-surface: #fffdf9;
+  --tpr-surface-warm: #f3ece2;
+  --tpr-surface-hover: #ece3d6;
+  --tpr-surface-active: #e3d8c8;
+
+  /* Ink & Typography Colors */
+  --tpr-fg: #1f1a17;
+  --tpr-fg-2: #4a403a;
+  --tpr-muted: #73665e;
+
+  /* Paper Hairlines */
+  --tpr-border: #dfd5c8;
+  --tpr-border-soft: #ede5da;
+
+  /* Primary Brand Accent: Peach Vermilion (绯桃朱红) */
+  --tpr-accent: #b84244;
+  --tpr-accent-on: #ffffff;
+  --tpr-accent-hover: #a33638;
+  --tpr-accent-active: #8e2c2e;
+  --tpr-accent-text: #a83a3d;
+  --tpr-accent-soft: #f9eaea;
+  --tpr-accent-border: #e7baba;
+  --tpr-meta: #a83a3d;
+  --tpr-focus-ring: 0 0 0 3px rgba(184, 66, 68, 0.28);
+
+  /* Work Status 3-State Badges */
+  --tpr-badge-oneshot-bg: #efe8de;
+  --tpr-badge-oneshot-fg: #52463e;
+  --tpr-badge-ongoing-bg: #f8ece3;
+  --tpr-badge-ongoing-fg: #8c4b16;
+  --tpr-badge-ongoing-dot: #c4732a;
+  --tpr-badge-completed-bg: #e8f2ec;
+  --tpr-badge-completed-fg: #2c5e39;
+  --tpr-badge-completed-dot: #3f7a4d;
+
+  /* Dual Tag System: character vs plot */
+  --tpr-tag-char-bg: #ebf0f2;
+  --tpr-tag-char-fg: #2e4a56;
+  --tpr-tag-char-border: #c7d5dc;
+  --tpr-tag-plot-bg: #fffdf9;
+  --tpr-tag-plot-fg: #4a403a;
+  --tpr-tag-plot-border: #dfd5c8;
+
+  /* R18 & Stale Status */
+  --tpr-r18-bg: #f7e5e7;
+  --tpr-r18-fg: #8f1d2c;
+  --tpr-r18-border: #dfaab1;
+  --tpr-stale-bg: #f2eee9;
+  --tpr-stale-fg: #6a625c;
+  --tpr-stale-border: #cfc7be;
+
+  /* Semantic Status Colors */
+  --tpr-success: #3f7a4d;
+  --tpr-success-soft: #e8f2ec;
+  --tpr-success-border: #b8d5c1;
+  --tpr-warn: #b57224;
+  --tpr-warn-soft: #f8ece3;
+  --tpr-warn-border: #e4c4a5;
+  --tpr-warn-fg: #804d12;
+  --tpr-danger: #b33434;
+  --tpr-danger-soft: #fbecec;
+  --tpr-danger-border: #e7b7b7;
+  --tpr-danger-fg: #8e2323;
+
+  /* Scrims & Elevations (Solid / Low-noise, NO blur) */
+  --tpr-scrim: rgba(24, 20, 17, 0.46);
+  --tpr-tour-scrim: rgba(22, 18, 15, 0.56);
+  --tpr-elev-card: 0 1px 2px rgba(31, 26, 23, 0.04);
+  --tpr-elev-pop: 0 12px 32px rgba(31, 26, 23, 0.12);
+
+  /* Typography Families (Offline-first CJK fallback stack) */
+  --tpr-font-display: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", Georgia, serif;
+  --tpr-font-ui:
+    "PingFang SC", "Microsoft YaHei UI", "Hiragino Sans GB", "Noto Sans SC", system-ui,
+    -apple-system, sans-serif;
+  --tpr-font-mono: "IBM Plex Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+  --tpr-font-kai: "LXGW WenKai", "Kaiti SC", "STKaiti", "KaiTi", "楷体", serif;
+
+  /* Motion */
+  --tpr-motion-fast: 170ms;
+  --tpr-motion-base: 260ms;
+  --tpr-motion-exit: 130ms;
+  --tpr-ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+  --tpr-ease-exit: cubic-bezier(0.4, 0, 1, 1);
+}
+
+/* ==========================================================================
+   Dark Theme: Ink Night (夜间墨韵)
+   Matches .dark, [data-theme="ink-night"], and [data-mode="dark"].
+   ========================================================================== */
+:root.dark,
+[data-theme="ink-night"],
+[data-mode="dark"] {
+  --tpr-bg: #151312;
+  --tpr-surface: #1e1b19;
+  --tpr-surface-warm: #26221f;
+  --tpr-surface-hover: #2e2925;
+  --tpr-surface-active: #38322d;
+
+  --tpr-fg: #efeae3;
+  --tpr-fg-2: #c5bcb2;
+  --tpr-muted: #968b80;
+
+  --tpr-border: #342e2a;
+  --tpr-border-soft: #2a2521;
+
+  --tpr-accent: #bf4547;
+  --tpr-accent-on: #ffffff;
+  --tpr-accent-hover: #ac3a3c;
+  --tpr-accent-active: #993133;
+  --tpr-accent-text: #e58484;
+  --tpr-accent-soft: #312020;
+  --tpr-accent-border: #5e3435;
+  --tpr-meta: #e58484;
+  --tpr-focus-ring: 0 0 0 3px rgba(229, 132, 132, 0.34);
+
+  /* Work Status 3-State Badges */
+  --tpr-badge-oneshot-bg: #2c2723;
+  --tpr-badge-oneshot-fg: #cfc5bb;
+  --tpr-badge-ongoing-bg: #33251b;
+  --tpr-badge-ongoing-fg: #e5aa70;
+  --tpr-badge-ongoing-dot: #d99b4e;
+  --tpr-badge-completed-bg: #1f2e24;
+  --tpr-badge-completed-fg: #8dc99b;
+  --tpr-badge-completed-dot: #63a673;
+
+  /* Dual Tag System */
+  --tpr-tag-char-bg: #1f2a30;
+  --tpr-tag-char-fg: #a7c6d4;
+  --tpr-tag-char-border: #32454f;
+  --tpr-tag-plot-bg: #1e1b19;
+  --tpr-tag-plot-fg: #c5bcb2;
+  --tpr-tag-plot-border: #342e2a;
+
+  /* R18 & Stale Status */
+  --tpr-r18-bg: #361c20;
+  --tpr-r18-fg: #f099a3;
+  --tpr-r18-border: #69313a;
+  --tpr-stale-bg: #1c1a18;
+  --tpr-stale-fg: #9b928a;
+  --tpr-stale-border: #3b3530;
+
+  /* Semantic Status Colors */
+  --tpr-success: #63a673;
+  --tpr-success-soft: #1d2d22;
+  --tpr-success-border: #32523c;
+  --tpr-warn: #d99b4e;
+  --tpr-warn-soft: #2e2419;
+  --tpr-warn-border: #59432b;
+  --tpr-warn-fg: #e8b97d;
+  --tpr-danger: #df6666;
+  --tpr-danger-soft: #311f20;
+  --tpr-danger-border: #633436;
+  --tpr-danger-fg: #f09a9a;
+
+  --tpr-scrim: rgba(10, 8, 7, 0.62);
+  --tpr-tour-scrim: rgba(8, 7, 6, 0.68);
+  --tpr-elev-card: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --tpr-elev-pop: 0 16px 40px rgba(0, 0, 0, 0.48);
+}
+
+/* Reduced Motion Contract */
+[data-reduce-motion="true"] *,
+[data-reduce-motion="true"] *::before,
+[data-reduce-motion="true"] *::after,
+[data-motion="reduced"] *,
+[data-motion="reduced"] *::before,
+[data-motion="reduced"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

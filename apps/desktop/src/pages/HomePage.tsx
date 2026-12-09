@@ -1,38 +1,39 @@
-import { hasR18PlotTag, resolveTags } from '@tpr/core';
-import { Button, EmptyState, Panel, R18Badge, SectionHeading, StatTile } from '@tpr/ui';
 import { Link, useNavigate } from 'react-router';
 import { HomeEmptyState } from '../components/HomeEmptyState.js';
-import { RandomSection } from '../components/RandomSection.js';
-import { TagLinks } from '../components/TagLinks.js';
-import { WordCount } from '../components/WordCount.js';
+import { ContinueReadingBanner } from '../components/home/ContinueReadingBanner.js';
+import { CuratedPicksGrid } from '../components/home/CuratedPicksGrid.js';
+import { GachaDiscoveryStage } from '../components/home/GachaDiscoveryStage.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
 import { readFileBytes } from '../library/useLibrary.js';
 import { useReading } from '../reading/ReadingProvider.js';
 
-const count = (value: number | undefined): string => (value === undefined ? '—' : String(value));
-
-const percent = (progress: number): string =>
-  `${Math.round(Math.min(1, Math.max(0, progress)) * 100)}%`;
+const formatCount = (value: number | undefined): string =>
+  value === undefined ? '—' : String(value);
 
 export function HomePage() {
   const library = useLibraryContext();
   const { importBytes, exportAll, pickAndImport, busy, snapshot, status } = library;
   const navigate = useNavigate();
-  const { history } = useReading();
-  // 足迹按最近阅读倒序；跳过文章已被删除（to 为空）的条目。
-  const continueEntry = history.find((entry) => entry.to !== null) ?? null;
+  const { history, removeHistory } = useReading();
 
   return (
-    <div className="flex flex-col gap-6">
-      {library.error !== null && (
-        <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-600 dark:text-red-300">
+    <div className="flex flex-col gap-8">
+      {library.error !== null ? (
+        <div
+          role="alert"
+          className="rounded-lg border border-[var(--tpr-danger-border)] bg-[var(--tpr-danger-soft)] px-4 py-3 text-[13.5px] text-[var(--tpr-danger-fg)]"
+        >
           {library.error}
-        </p>
-      )}
+        </div>
+      ) : null}
 
-      {status === 'loading' && <p className="text-sm text-muted-foreground">正在载入本地数据库…</p>}
+      {status === 'loading' ? (
+        <div className="tpr-paper-card p-6 text-[14px] text-[var(--tpr-muted)]">
+          正在载入本地数据库…
+        </div>
+      ) : null}
 
-      {status === 'empty' && (
+      {status === 'empty' ? (
         <HomeEmptyState
           busy={busy}
           onDownload={() => navigate('/import')}
@@ -42,159 +43,118 @@ export function HomePage() {
             if (file) void readFileBytes(file).then(importBytes);
           }}
         />
-      )}
+      ) : null}
 
-      {status === 'ready' && snapshot && (
+      {status === 'ready' && snapshot ? (
         <>
-          {continueEntry !== null && (
-            <Panel className="flex flex-wrap items-center justify-between gap-4">
+          {/* 区块一：顶部「继续阅读」横幅（含最近记录正常续读 & 失效态） */}
+          <ContinueReadingBanner
+            snapshot={snapshot}
+            history={history}
+            onRemoveHistory={removeHistory}
+          />
+
+          {/* 区块二：核心「随便看看」抽卡发现区 */}
+          <GachaDiscoveryStage snapshot={snapshot} />
+
+          {/* 区块三：底部「精选速览」（无精选时回退最近更新） */}
+          <CuratedPicksGrid snapshot={snapshot} />
+
+          {/* 书库概览与全库导出条（保留原首页数据库统计与导出全库 .tpr 入口） */}
+          <section aria-label="当前数据库概览" className="tpr-paper-card p-5">
+            <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="min-w-0">
-                <p className="text-[0.68rem] font-semibold tracking-[0.2em] text-accent uppercase">
-                  继续阅读
-                </p>
-                <Link
-                  to={continueEntry.to ?? '/'}
-                  className="mt-1 block truncate text-lg font-medium hover:text-accent"
+                <div className="flex flex-wrap items-baseline gap-2.5">
+                  <span className="text-[11px] font-semibold tracking-wider text-[var(--tpr-meta)]">
+                    当前数据库
+                  </span>
+                  <h2 className="tpr-font-display tpr-truncate m-0 text-[18px] font-bold text-[var(--tpr-fg)]">
+                    {snapshot.manifest.name}
+                  </h2>
+                  <span className="tpr-font-mono-num text-[12px] text-[var(--tpr-muted)]">
+                    更新于 {snapshot.manifest.updatedAt.slice(0, 10)}
+                  </span>
+                </div>
+                <dl className="mt-2.5 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[12.5px] text-[var(--tpr-muted)]">
+                  {(
+                    [
+                      ['文章', snapshot.manifest.counts.articles],
+                      ['系列', snapshot.manifest.counts.series],
+                      ['作者', snapshot.manifest.counts.authors],
+                      ['标签', snapshot.manifest.counts.tags],
+                      ['图片', snapshot.manifest.counts.images],
+                      ['鸣谢', snapshot.manifest.counts.credits],
+                    ] as const
+                  ).map(([label, value]) => (
+                    <div key={label} className="inline-flex items-baseline gap-1.5">
+                      <dt>{label}</dt>
+                      <dd className="tpr-font-mono-num m-0 font-semibold text-[var(--tpr-fg)]">
+                        {formatCount(value)}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </div>
+
+              <button
+                type="button"
+                className="tpr-btn-ghost shrink-0"
+                disabled={busy}
+                onClick={() => void exportAll()}
+              >
+                <svg
+                  className="h-4 w-4 shrink-0"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
                 >
-                  {continueEntry.title}
-                </Link>
-                <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                  {continueEntry.series !== null ? (
-                    <span>
-                      《{continueEntry.series.title}》
-                      {continueEntry.series.index === null ? '' : ` 第 ${continueEntry.series.index} 篇`}
-                    </span>
-                  ) : (
-                    <span>短篇</span>
-                  )}
-                  <span aria-hidden>·</span>
-                  <span>上次阅读 {continueEntry.lastReadAt.slice(0, 10)}</span>
-                  <span aria-hidden>·</span>
-                  <span>已读 {percent(continueEntry.progress)}</span>
-                </p>
-              </div>
-              <Link to={continueEntry.to ?? '/'}>
-                <Button variant="primary" size="sm">
-                  继续阅读
-                </Button>
-              </Link>
-            </Panel>
-          )}
-
-          <Panel className="relative overflow-hidden p-6">
-            <div
-              aria-hidden
-              className="pointer-events-none absolute -top-20 -right-16 h-56 w-56 rounded-full bg-accent-soft blur-2xl"
-            />
-            <div className="relative flex flex-wrap items-start justify-between gap-4">
-              <div className="min-w-0">
-                <p className="text-[0.68rem] font-semibold tracking-[0.2em] text-accent uppercase">
-                  当前数据库
-                </p>
-                <h2 className="tpr-heading mt-1 truncate text-2xl font-semibold tracking-tight">
-                  {snapshot.manifest.name}
-                </h2>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  更新于 {snapshot.manifest.updatedAt.slice(0, 10)}
-                </p>
-              </div>
-              <Button onClick={() => void exportAll()} disabled={busy}>
-                导出全库 .tpr
-              </Button>
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="17 8 12 3 7 8" />
+                  <line x1="12" y1="3" x2="12" y2="15" />
+                </svg>
+                <span>导出全库 .tpr</span>
+              </button>
             </div>
+          </section>
 
-            <dl className="relative mt-5 grid grid-cols-3 gap-3 sm:grid-cols-6">
-              {(
-                [
-                  ['文章', snapshot.manifest.counts.articles],
-                  ['系列', snapshot.manifest.counts.series],
-                  ['作者', snapshot.manifest.counts.authors],
-                  ['标签', snapshot.manifest.counts.tags],
-                  ['图片', snapshot.manifest.counts.images],
-                  ['鸣谢', snapshot.manifest.counts.credits],
-                ] as const
-              ).map(([label, value]) => (
-                <StatTile key={label} label={label} value={count(value)} />
-              ))}
-            </dl>
-          </Panel>
-
-          <RandomSection snapshot={snapshot} />
-
-          <Panel>
-            <SectionHeading
-              title="最近文章"
-              description={`${snapshot.manifest.updatedAt.slice(0, 10)} 更新`}
-              actions={
-                <Link to="/articles" className="text-xs text-accent hover:underline">
-                  全部文章 →
-                </Link>
-              }
-            />
-            <ul className="mt-3 flex flex-col divide-y divide-border">
-              {snapshot.articles
-                .slice()
-                .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0))
-                .slice(0, 5)
-                .map((article) => (
-                  <li key={article.id} className="flex flex-col gap-1 py-2.5">
-                    <Link
-                      to={`/article/${article.id}`}
-                      className="group flex items-center gap-3 text-sm"
-                    >
-                      <span
-                        className={
-                          article.type === 'short'
-                            ? 'rounded-full bg-emerald-500/10 px-2 py-0.5 text-[0.65rem] font-medium text-emerald-700 dark:text-emerald-300'
-                            : 'rounded-full bg-violet-500/10 px-2 py-0.5 text-[0.65rem] font-medium text-violet-700 dark:text-violet-300'
-                        }
-                      >
-                        {article.type === 'short' ? '短篇' : '系列'}
-                      </span>
-                      {hasR18PlotTag(snapshot, article.plotTagIds) ? <R18Badge /> : null}
-                      <span className="truncate group-hover:text-accent">{article.title}</span>
-                      <span className="ml-auto shrink-0 font-mono text-[0.65rem] text-muted-foreground">
-                        <WordCount ids={[article.id]} className="font-sans" />
-                      </span>
-                    </Link>
-                    <TagLinks
-                      tags={resolveTags(snapshot, [...article.characterTagIds, ...article.plotTagIds])}
-                      limit={4}
-                      className="pl-1"
-                    />
-                  </li>
-                ))}
-            </ul>
-          </Panel>
-
-          {library.warnings.length > 0 && (
-            <Panel className="border-amber-500/40 bg-amber-500/5">
-              <h3 className="text-sm font-medium text-amber-700 dark:text-amber-300">
+          {library.warnings.length > 0 ? (
+            <section className="rounded-xl border border-[var(--tpr-warn-border)] bg-[var(--tpr-warn-soft)] p-4">
+              <h3 className="m-0 text-[13.5px] font-semibold text-[var(--tpr-warn-fg)]">
                 导入提示（{library.warnings.length}）
               </h3>
-              <ul className="mt-2 flex flex-col gap-1 text-xs text-muted-foreground">
+              <ul className="mt-2 mb-0 flex flex-col gap-1 pl-0 text-[12px] text-[var(--tpr-fg-2)]">
                 {library.warnings.slice(0, 6).map((warning, index) => (
-                  <li key={`${warning.code}-${index}`} className="font-mono">
+                  <li
+                    // biome-ignore lint/suspicious/noArrayIndexKey: 警告可能重复，无唯一 id
+                    key={`${warning.code}-${index}`}
+                    className="tpr-font-mono-num list-none"
+                  >
                     {warning.code}: {warning.message}
                   </li>
                 ))}
               </ul>
-            </Panel>
-          )}
+            </section>
+          ) : null}
 
-          {snapshot.articles.length === 0 && (
-            <EmptyState
-              title="这篇数据库还没有文章"
-              description="去编辑器新建一篇，或用合并功能把别的包并进来。"
-              action={
-                <Link to="/editor">
-                  <Button size="sm">打开编辑器</Button>
-                </Link>
-              }
-            />
-          )}
+          {snapshot.articles.length === 0 ? (
+            <section className="tpr-paper-card flex flex-col items-center gap-3 p-8 text-center">
+              <h3 className="tpr-font-display m-0 text-[18px] font-bold text-[var(--tpr-fg)]">
+                这篇数据库还没有文章
+              </h3>
+              <p className="m-0 text-[13.5px] text-[var(--tpr-muted)]">
+                去编辑器新建一篇，或用合并功能把别的包并进来。
+              </p>
+              <Link to="/editor" className="tpr-btn-primary mt-1 min-h-[36px] px-4 text-[13.5px]">
+                打开编辑器
+              </Link>
+            </section>
+          ) : null}
         </>
-      )}
+      ) : null}
     </div>
   );
 }

@@ -1,5 +1,7 @@
 @import "tailwindcss";
 @import "../../../packages/ui/src/styles.css";
+@import "./styles/tokens.css";
+@import "./styles/shell.css";
 
 @source "../../../packages/ui/src";
 
@@ -9,11 +11,12 @@ body,
   height: 100%;
 }
 
+html,
 body {
   margin: 0;
-  background: transparent;
-  color: var(--foreground);
-  font-family:
-    'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
+  background-color: var(--tpr-bg);
+  color: var(--tpr-fg);
+  font-family: var(--tpr-font-ui);
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
