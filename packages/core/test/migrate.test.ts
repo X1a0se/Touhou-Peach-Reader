@@ -2,19 +2,21 @@ import { createMemoryPlatform } from '@tpr/platform/memory';
 import type { RawDatabase } from '@tpr/schema';
 import { makeDatabase } from '@tpr/schema/testing';
 import { describe, expect, it } from 'vitest';
-import { LAYOUT, articleMd } from '../src/db/layout.js';
+import { articleMd, LAYOUT } from '../src/db/layout.js';
 import { createLibrary } from '../src/db/library.js';
 import { ensureLocalDatabase } from '../src/db/migrate.js';
+import { canonicalDatabase } from '../src/db/sql/codec.js';
+import { SQL_SCHEMA_VERSION } from '../src/db/sql/schema.js';
 import { databasePathOf, readImageBlob, readSqliteFromFile } from '../src/db/sql/store.js';
 import { ioFor, workspacePath, writeActive } from '../src/db/workspace.js';
 import { serializeDatabase, writeDatabaseDir } from '../src/db/write.js';
-import { canonicalDatabase } from '../src/db/sql/codec.js';
-import { SQL_SCHEMA_VERSION } from '../src/db/sql/schema.js';
 
 const IMAGE_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
 
 const markdownFor = (db: RawDatabase): Map<string, string> =>
-  new Map(db.articles.map((article) => [article.id, `# ${article.title}\n\n旧格式正文：${article.id}\n`]));
+  new Map(
+    db.articles.map((article) => [article.id, `# ${article.title}\n\n旧格式正文：${article.id}\n`]),
+  );
 
 /** 造一个旧格式 workspace：JSON + Markdown 文件 + 图片文件，并指向它。 */
 async function seedLegacy(
@@ -66,8 +68,12 @@ describe('migrate: 旧 JSON 文件库 -> database.sqlite', () => {
     expect(await platform.fs.exists(platform.paths.join(dir, LAYOUT.manifest))).toBe(false);
     expect(await platform.fs.exists(platform.paths.join(dir, LAYOUT.articlesDir))).toBe(false);
     expect(await platform.fs.exists(platform.paths.join(dir, LAYOUT.imagesDir))).toBe(false);
-    expect(await platform.fs.exists(platform.paths.join(dir, LAYOUT.legacyDir, LAYOUT.manifest))).toBe(true);
-    expect(await platform.fs.exists(platform.paths.join(dir, LAYOUT.legacyDir, LAYOUT.articlesDir))).toBe(true);
+    expect(
+      await platform.fs.exists(platform.paths.join(dir, LAYOUT.legacyDir, LAYOUT.manifest)),
+    ).toBe(true);
+    expect(
+      await platform.fs.exists(platform.paths.join(dir, LAYOUT.legacyDir, LAYOUT.articlesDir)),
+    ).toBe(true);
 
     // 再次打开不重复迁移，也不破坏库。
     await expect(ensureLocalDatabase(platform, dir)).resolves.toBeUndefined();
@@ -111,7 +117,9 @@ describe('migrate: 旧 JSON 文件库 -> database.sqlite', () => {
 
     const reopenedLibrary = createLibrary(platform);
     const reopened = await reopenedLibrary.restore();
-    expect(reopened?.articles.find((item) => item.id === target.id)?.title).toBe('迁移后改过的标题');
+    expect(reopened?.articles.find((item) => item.id === target.id)?.title).toBe(
+      '迁移后改过的标题',
+    );
     await expect(reopenedLibrary.readContent(target.id)).resolves.toBe('迁移后改过的正文');
     expect(await platform.fs.exists(databasePathOf(platform, dir))).toBe(true);
   });
@@ -124,7 +132,9 @@ describe('migrate: 旧 JSON 文件库 -> database.sqlite', () => {
 
     await expect(createLibrary(platform).restore()).rejects.toThrow(/旧数据库迁移失败/);
     expect(await platform.fs.exists(databasePathOf(platform, dir))).toBe(false);
-    expect(await platform.fs.exists(platform.paths.join(dir, `${LAYOUT.database}.migrating`))).toBe(false);
+    expect(await platform.fs.exists(platform.paths.join(dir, `${LAYOUT.database}.migrating`))).toBe(
+      false,
+    );
     expect(await platform.fs.exists(platform.paths.join(dir, LAYOUT.manifest))).toBe(true);
     expect(await platform.fs.exists(platform.paths.join(dir, LAYOUT.legacyDir))).toBe(false);
   });
@@ -152,7 +162,10 @@ describe('migrate: 旧 JSON 文件库 -> database.sqlite', () => {
     await ensureLocalDatabase(platform, dir);
 
     for (const table of ['authors', 'tags', 'images', 'featured']) {
-      const columns = await platform.sql.query(dbPath, "SELECT name FROM pragma_table_info('" + table + "')");
+      const columns = await platform.sql.query(
+        dbPath,
+        "SELECT name FROM pragma_table_info('" + table + "')",
+      );
       const names = columns.map((row) => String(row.name));
       expect(names).toContain('updated_at');
       expect(names.filter((name) => name === 'updated_at')).toHaveLength(1);
@@ -182,7 +195,10 @@ describe('migrate: 旧 JSON 文件库 -> database.sqlite', () => {
 
     await ensureLocalDatabase(platform, dir);
 
-    const columns = await platform.sql.query(dbPath, "SELECT name FROM pragma_table_info('series')");
+    const columns = await platform.sql.query(
+      dbPath,
+      "SELECT name FROM pragma_table_info('series')",
+    );
     expect(columns.map((row) => String(row.name))).toContain('illustration_ids_present');
     const tables = await platform.sql.query(
       dbPath,
@@ -221,7 +237,10 @@ describe('migrate: 旧 JSON 文件库 -> database.sqlite', () => {
 
     await ensureLocalDatabase(platform, dir);
 
-    const columns = await platform.sql.query(dbPath, "SELECT name FROM pragma_table_info('series')");
+    const columns = await platform.sql.query(
+      dbPath,
+      "SELECT name FROM pragma_table_info('series')",
+    );
     expect(columns.map((row) => String(row.name))).toContain('auto_fill_fields');
     const upgradedRows = await platform.sql.query(dbPath, 'PRAGMA user_version');
     expect(Number(upgradedRows[0]?.user_version)).toBe(SQL_SCHEMA_VERSION);

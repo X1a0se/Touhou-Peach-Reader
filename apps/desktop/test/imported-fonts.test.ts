@@ -1,11 +1,11 @@
 import { DEFAULT_READING_TYPOGRAPHY } from '@tpr/core';
 import { describe, expect, it } from 'vitest';
 import {
-  MAX_FONT_BYTES,
-  READING_FONT_STACKS,
   fontFormatForName,
   fontSignatureMatches,
   fontStack,
+  MAX_FONT_BYTES,
+  READING_FONT_STACKS,
   validateFontFile,
 } from '../src/fonts/fonts.js';
 

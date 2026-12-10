@@ -2,7 +2,15 @@ import type { FavoriteKind } from '@tpr/core';
 import { useState } from 'react';
 import { useFavorites } from '../favorites/FavoritesProvider.js';
 
-export function FavoriteButton({ kind, id, className }: { kind: FavoriteKind; id: string; className?: string }) {
+export function FavoriteButton({
+  kind,
+  id,
+  className,
+}: {
+  kind: FavoriteKind;
+  id: string;
+  className?: string;
+}) {
   const { isFavorite, toggle } = useFavorites();
   const active = isFavorite(kind, id);
   // 只在「收藏」这一刻跳一下：key 变化让同一个 span 重新播放入场动画

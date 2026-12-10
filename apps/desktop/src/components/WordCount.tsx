@@ -94,7 +94,8 @@ export function WordCount({ ids, className }: WordCountProps) {
   let label = '';
   if (visible && key === '') label = '0 字';
   else if (visible && state.key === key && state.error) label = '—';
-  else if (visible && state.key === key && state.sum !== null) label = `${formatWordCount(state.sum)} 字`;
+  else if (visible && state.key === key && state.sum !== null)
+    label = `${formatWordCount(state.sum)} 字`;
   else if (visible) label = '…';
 
   return (

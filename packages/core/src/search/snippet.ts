@@ -30,7 +30,11 @@ function normalize(text: string): string {
   return text.normalize('NFKC').toLowerCase();
 }
 
-function collectRanges(source: string, terms: readonly string[], opts: Required<SnippetOptions>): Range[] {
+function collectRanges(
+  source: string,
+  terms: readonly string[],
+  opts: Required<SnippetOptions>,
+): Range[] {
   const normalized = normalize(source);
   const ranges: Range[] = [];
 
@@ -91,11 +95,13 @@ export function buildSnippets(
     if (window.start > 0) parts.push({ text: '…', highlighted: false });
 
     for (const hit of hits) {
-      if (hit.start > cursor) parts.push({ text: source.slice(cursor, hit.start), highlighted: false });
+      if (hit.start > cursor)
+        parts.push({ text: source.slice(cursor, hit.start), highlighted: false });
       parts.push({ text: source.slice(hit.start, hit.end), highlighted: true });
       cursor = hit.end;
     }
-    if (cursor < window.end) parts.push({ text: source.slice(cursor, window.end), highlighted: false });
+    if (cursor < window.end)
+      parts.push({ text: source.slice(cursor, window.end), highlighted: false });
     if (window.end < source.length) parts.push({ text: '…', highlighted: false });
 
     snippets.push(parts);

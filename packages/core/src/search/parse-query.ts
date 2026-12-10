@@ -39,7 +39,11 @@ export const VIRTUAL_TAG_LABELS: readonly VirtualTagLabel[] = [
 
 /** 归一化标签名：NFKC + 小写 + 去首尾空白（与 ids.normalizeName 对齐） */
 export function normalizeTagName(name: string): string {
-  return name.normalize('NFKC').toLowerCase().replace(/[\s\u3000]+/gu, ' ').trim();
+  return name
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[\s\u3000]+/gu, ' ')
+    .trim();
 }
 
 export function parseQuery(query: string): ParsedQuery {

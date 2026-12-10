@@ -1,7 +1,7 @@
+import { IconHome, PageHeader, Skeleton } from '@tpr/ui';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { IconHome, PageHeader, Skeleton } from '@tpr/ui';
 
 describe('PageHeader', () => {
   it('渲染标题、说明与操作区', () => {

@@ -1,5 +1,6 @@
 import type { Platform, SqlBulkStatement } from '@tpr/platform';
 import { type RawDatabase, validateDatabase } from '@tpr/schema';
+import type { ProgressOptions } from '../progress.js';
 import { countWords } from '../text/word-count.js';
 import { type ContentStore, createContentStore } from './content-store.js';
 import {
@@ -13,7 +14,6 @@ import type { ImportOutcome } from './import.js';
 import { importDatabaseFromBytes, importDatabaseFromPath } from './import.js';
 import { ensureLocalDatabase } from './migrate.js';
 import { computeCounts } from './normalize.js';
-import type { ProgressOptions } from '../progress.js';
 import { type DBSnapshot, toSnapshot } from './snapshot.js';
 import {
   databaseDiffStatements,
@@ -300,11 +300,12 @@ export function createLibrary(platform: Platform): Library {
     if (error) throw new Error(`${error.code}: ${error.message}`);
     // 同一数据库里必然先删子表（article_authors/tag_aliases/图片 BLOB 等）再删主表，
     // 任何调用方的附加语句都必须排在主表 DELETE 之后，否则会撞唯一键、把整个事务回滚。
-    const ordered = orderStatements([...(write.statements ?? []), ...databaseDiffStatements(current.db, next)]);
+    const ordered = orderStatements([
+      ...(write.statements ?? []),
+      ...databaseDiffStatements(current.db, next),
+    ]);
 
-    const statements: SqlBulkStatement[] = [
-      ...ordered,
-    ];
+    const statements: SqlBulkStatement[] = [...ordered];
     // bulkWrite 是单个事务（见 ISql 文档）：正文行、图片 BLOB 与回执要么全成、要么全无。
     await platform.sql.bulkWrite(dbPath, statements);
     adopt(current, next);

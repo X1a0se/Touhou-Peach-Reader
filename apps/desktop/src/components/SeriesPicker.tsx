@@ -117,7 +117,9 @@ export function SeriesPicker({ series, value, onChange }: SeriesPickerProps) {
         </div>
       ) : null}
 
-      {notice ? <span className="text-xs text-emerald-700 dark:text-emerald-300">{notice}</span> : null}
+      {notice ? (
+        <span className="text-xs text-emerald-700 dark:text-emerald-300">{notice}</span>
+      ) : null}
       {error ? <span className="text-xs text-destructive">{error}</span> : null}
     </div>
   );

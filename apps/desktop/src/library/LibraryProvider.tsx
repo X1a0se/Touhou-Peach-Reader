@@ -1,7 +1,7 @@
 import { createContext, type ReactNode, useContext, useEffect } from 'react';
 import { useServices } from '../context.js';
 import { onTauriDrop } from '../platform/files.js';
-import { useLibrary, type LibraryState } from './useLibrary.js';
+import { type LibraryState, useLibrary } from './useLibrary.js';
 
 const LibraryContext = createContext<LibraryState | null>(null);
 

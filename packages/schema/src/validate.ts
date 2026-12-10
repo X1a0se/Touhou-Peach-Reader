@@ -1,5 +1,5 @@
-import type { RawDatabase } from './raw.js';
 import { normalizeName } from './ids.js';
+import type { RawDatabase } from './raw.js';
 
 /**
  * 语义校验（design §6.5）。
@@ -136,10 +136,15 @@ export function validateDatabase(db: RawDatabase): ValidateResult {
   for (const a of db.articles) {
     if (a.type === 'series-entry' && !a.seriesId) {
       errors.push(
-        err('E_SERIES_TYPE_MISMATCH', 'article', `文章「${a.title}」标记为系列内文章，但缺少 seriesId`, {
-          entityId: a.id,
-          field: 'seriesId',
-        }),
+        err(
+          'E_SERIES_TYPE_MISMATCH',
+          'article',
+          `文章「${a.title}」标记为系列内文章，但缺少 seriesId`,
+          {
+            entityId: a.id,
+            field: 'seriesId',
+          },
+        ),
       );
     }
     if (a.type === 'short' && a.seriesId) {
@@ -224,11 +229,16 @@ export function validateDatabase(db: RawDatabase): ValidateResult {
       const owner = series.get(a.seriesId);
       if (owner && !owner.articleIds.includes(a.id)) {
         warnings.push(
-          warn('W_SERIES_MEMBERSHIP', 'article', `文章标了所属系列「${owner.title}」，但系列目录里没有它`, {
-            entityId: a.id,
-            field: 'seriesId',
-            hint: '在编辑器里重新保存这篇文章（或系列目录）即可修复。',
-          }),
+          warn(
+            'W_SERIES_MEMBERSHIP',
+            'article',
+            `文章标了所属系列「${owner.title}」，但系列目录里没有它`,
+            {
+              entityId: a.id,
+              field: 'seriesId',
+              hint: '在编辑器里重新保存这篇文章（或系列目录）即可修复。',
+            },
+          ),
         );
       }
     }
@@ -394,7 +404,12 @@ export function validateDatabase(db: RawDatabase): ValidateResult {
   }
 
   // ---- URL 协议（只提示，不阻断）----
-  const checkUrl = (entity: IssueEntity, entityId: string | undefined, field: string, value: string | undefined): void => {
+  const checkUrl = (
+    entity: IssueEntity,
+    entityId: string | undefined,
+    field: string,
+    value: string | undefined,
+  ): void => {
     if (value === undefined) return;
     if (isHttpUrl(value)) return;
     warnings.push(
@@ -414,7 +429,9 @@ export function validateDatabase(db: RawDatabase): ValidateResult {
 }
 
 /** 导入前丢弃虚拟标签（`v:` 前缀），返回被丢弃的条目 */
-export function stripVirtualTags<T extends { id: string }>(items: T[]): { kept: T[]; dropped: T[] } {
+export function stripVirtualTags<T extends { id: string }>(
+  items: T[],
+): { kept: T[]; dropped: T[] } {
   const kept: T[] = [];
   const dropped: T[] = [];
   for (const item of items) {

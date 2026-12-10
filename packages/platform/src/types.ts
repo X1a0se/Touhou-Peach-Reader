@@ -141,11 +141,7 @@ export interface ISql {
 
 export interface IZip {
   /** 解压整个包到 destDir；zip-slip、符号链接、超限条目进 rejected，不中断整体 */
-  extractAll(
-    zipPath: string,
-    destDir: string,
-    opts?: ZipExtractOptions,
-  ): Promise<ZipExtractResult>;
+  extractAll(zipPath: string, destDir: string, opts?: ZipExtractOptions): Promise<ZipExtractResult>;
   /** 直接吃字节（浏览器/测试用） */
   extractBytes(
     bytes: Uint8Array,

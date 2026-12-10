@@ -130,21 +130,21 @@
 }
 
 /* 设置里的「减少动效」：位移归零，淡入淡出保留最短时长 */
-[data-motion='reduced'] {
+[data-motion="reduced"] {
   --dur-slow: 0ms;
   --dur-base: 0ms;
   --dur-fast: 120ms;
 }
 
-[data-motion='reduced'] .tpr-stagger > :nth-child(-n + 6),
-[data-motion='reduced'] .tpr-slide-down,
-[data-motion='reduced'] .tpr-star {
+[data-motion="reduced"] .tpr-stagger > :nth-child(-n + 6),
+[data-motion="reduced"] .tpr-slide-down,
+[data-motion="reduced"] .tpr-star {
   animation: none;
   animation-delay: 0s;
 }
 
-[data-motion='reduced'] .tpr-pressable,
-[data-motion='reduced'] .tpr-pressable:active {
+[data-motion="reduced"] .tpr-pressable,
+[data-motion="reduced"] .tpr-pressable:active {
   transition: none;
   transform: none;
 }
@@ -171,36 +171,36 @@
 }
 
 /* 浮层进出场（引导、确认弹窗）：遮罩淡入淡出，卡片缩放 */
-.tpr-tour-mask[data-state='entering'] {
+.tpr-tour-mask[data-state="entering"] {
   animation: tpr-fade-in var(--dur-base) var(--ease-out) both;
 }
 
-.tpr-tour-mask[data-state='exiting'] {
+.tpr-tour-mask[data-state="exiting"] {
   animation: tpr-fade-out var(--dur-fast) var(--ease-in) both;
 }
 
-.tpr-tour-card[data-state='entering'],
-.tpr-dialog-panel[data-state='entering'] {
+.tpr-tour-card[data-state="entering"],
+.tpr-dialog-panel[data-state="entering"] {
   animation: tpr-pop-in var(--dur-base) var(--ease-out) both;
 }
 
-.tpr-tour-card[data-state='exiting'],
-.tpr-dialog-panel[data-state='exiting'] {
+.tpr-tour-card[data-state="exiting"],
+.tpr-dialog-panel[data-state="exiting"] {
   animation: tpr-pop-out var(--dur-fast) var(--ease-in) both;
 }
 
-.tpr-dialog-mask[data-state='entering'] {
+.tpr-dialog-mask[data-state="entering"] {
   animation: tpr-fade-in var(--dur-base) var(--ease-out) both;
 }
 
-.tpr-dialog-mask[data-state='exiting'] {
+.tpr-dialog-mask[data-state="exiting"] {
   animation: tpr-fade-out var(--dur-fast) var(--ease-in) both;
 }
 
-[data-motion='reduced'] .tpr-tour-mask,
-[data-motion='reduced'] .tpr-tour-card,
-[data-motion='reduced'] .tpr-dialog-mask,
-[data-motion='reduced'] .tpr-dialog-panel {
+[data-motion="reduced"] .tpr-tour-mask,
+[data-motion="reduced"] .tpr-tour-card,
+[data-motion="reduced"] .tpr-dialog-mask,
+[data-motion="reduced"] .tpr-dialog-panel {
   animation: none;
 }
 

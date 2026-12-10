@@ -2,14 +2,14 @@ import { createMemoryPlatform } from '@tpr/platform/memory';
 import type { RawDatabase } from '@tpr/schema';
 import { makeDatabase, makeTag } from '@tpr/schema/testing';
 import { describe, expect, it } from 'vitest';
+import { getFeaturedCards } from '../src/db/featured.js';
+import { createLibrary, type Library } from '../src/db/library.js';
+import type { DBSnapshot } from '../src/db/snapshot.js';
 import { readImageBlob } from '../src/db/sql/store.js';
+import { articleSeriesPosition } from '../src/db/view.js';
 import { ioFor } from '../src/db/workspace.js';
 import { serializeDatabase, writeDatabaseDir } from '../src/db/write.js';
-import { createLibrary, type Library } from '../src/db/library.js';
 import { createEditor, type Editor } from '../src/editor/index.js';
-import { getFeaturedCards } from '../src/db/featured.js';
-import type { DBSnapshot } from '../src/db/snapshot.js';
-import { articleSeriesPosition } from '../src/db/view.js';
 
 async function openDatabase(source: RawDatabase = makeDatabase()): Promise<{
   platform: ReturnType<typeof createMemoryPlatform>;
@@ -20,7 +20,9 @@ async function openDatabase(source: RawDatabase = makeDatabase()): Promise<{
   const db = source;
   const seed = createMemoryPlatform({ dataDir: '/seed' });
   const io = ioFor(seed);
-  const markdown = new Map(db.articles.map((article) => [article.id, `# ${article.title}\n\n正文：${article.id}\n`]));
+  const markdown = new Map(
+    db.articles.map((article) => [article.id, `# ${article.title}\n\n正文：${article.id}\n`]),
+  );
   await writeDatabaseDir(io, '/seed', serializeDatabase(db, markdown));
   for (const image of db.images) {
     const path = seed.paths.join('/seed', image.file);
@@ -96,7 +98,11 @@ describe('editor: 全实体 CRUD（Goal 9）', () => {
     const { library, editor } = await openDatabase();
     const before = library.snapshot()?.tags.length ?? 0;
 
-    const id = await editor.saveTag({ category: 'character', name: '雾雨魔理沙', aliases: ['黑白'] });
+    const id = await editor.saveTag({
+      category: 'character',
+      name: '雾雨魔理沙',
+      aliases: ['黑白'],
+    });
     expect(id).toBe(library.snapshot()?.tags.find((tag) => tag.name === '雾雨魔理沙')?.id);
 
     const aliasId = await editor.saveTag({ category: 'character', name: '黑白' });
@@ -176,14 +182,14 @@ describe('editor: 全实体 CRUD（Goal 9）', () => {
 
     const restarted = createLibrary(platform);
     await restarted.restore();
-    expect(restarted.snapshot()?.series.find((series) => series.id === seriesId)?.illustrationImageIds).toEqual([
-      imageId,
-    ]);
+    expect(
+      restarted.snapshot()?.series.find((series) => series.id === seriesId)?.illustrationImageIds,
+    ).toEqual([imageId]);
 
     await editor.deleteImage(imageId);
-    expect(library.snapshot()?.series.find((series) => series.id === seriesId)?.illustrationImageIds).toEqual(
-      [],
-    );
+    expect(
+      library.snapshot()?.series.find((series) => series.id === seriesId)?.illustrationImageIds,
+    ).toEqual([]);
   });
 
   it('edit-cascade: 删除文章同时从系列目录与精选里移除', async () => {
@@ -253,7 +259,11 @@ describe('editor: 全实体 CRUD（Goal 9）', () => {
     expect(entries).toHaveLength(1);
     expect(entries?.[0]?.recommendations).toHaveLength(1);
 
-    const cards = getFeaturedCards(library.snapshot() as never, { dir: '', join: (...parts: string[]) => parts.join('/') }, 'short');
+    const cards = getFeaturedCards(
+      library.snapshot() as never,
+      { dir: '', join: (...parts: string[]) => parts.join('/') },
+      'short',
+    );
     expect(cards.some((card) => card.targetId === article?.id)).toBe(true);
 
     await editor.saveCredits([{ name: '丙' }, { name: '乙', role: '校对' }, { name: '甲' }]);
@@ -299,7 +309,9 @@ describe('editor: 全实体 CRUD（Goal 9）', () => {
     const after = library.snapshot()?.series[0]?.articleIds ?? [];
     expect(after).toEqual([...series.articleIds, id]);
     expect(after).toHaveLength(before + 1);
-    expect(library.snapshot()?.articles.find((article) => article.id === id)?.type).toBe('series-entry');
+    expect(library.snapshot()?.articles.find((article) => article.id === id)?.type).toBe(
+      'series-entry',
+    );
     expect(articleSeriesPosition(library.snapshot() as DBSnapshot, id)?.index).toBe(before + 1);
   });
 
@@ -325,7 +337,9 @@ describe('editor: 全实体 CRUD（Goal 9）', () => {
     });
 
     expect(library.snapshot()?.series[0]?.articleIds).toEqual(before);
-    expect(library.snapshot()?.articles.find((article) => article.id === second)?.title).toBe('只改标题');
+    expect(library.snapshot()?.articles.find((article) => article.id === second)?.title).toBe(
+      '只改标题',
+    );
   });
 
   it('edit-article-series-move: 换系列时从原目录移出、追加到新目录末尾', async () => {
@@ -360,8 +374,12 @@ describe('editor: 全实体 CRUD（Goal 9）', () => {
     });
 
     const snapshot = library.snapshot();
-    expect(snapshot?.series.find((series) => series.id === source.id)?.articleIds).not.toContain(articleId);
-    expect(snapshot?.series.find((series) => series.id === targetId)?.articleIds).toEqual([articleId]);
+    expect(snapshot?.series.find((series) => series.id === source.id)?.articleIds).not.toContain(
+      articleId,
+    );
+    expect(snapshot?.series.find((series) => series.id === targetId)?.articleIds).toEqual([
+      articleId,
+    ]);
     expect(articleSeriesPosition(snapshot as DBSnapshot, articleId)?.series.id).toBe(targetId);
   });
 
@@ -385,7 +403,9 @@ describe('editor: 全实体 CRUD（Goal 9）', () => {
     });
 
     const snapshot = library.snapshot();
-    expect(snapshot?.series.find((item) => item.id === series.id)?.articleIds).not.toContain(articleId);
+    expect(snapshot?.series.find((item) => item.id === series.id)?.articleIds).not.toContain(
+      articleId,
+    );
     const article = snapshot?.articles.find((item) => item.id === articleId);
     expect(article?.type).toBe('short');
     expect(article?.seriesId).toBeUndefined();
@@ -451,7 +471,9 @@ describe('editor: 全实体 CRUD（Goal 9）', () => {
     expect(authorFirst).toBeTruthy();
     await wait();
     await editor.saveAuthor({ id: authorId, canonicalName: '时间作者改', aliases: [] });
-    const authorSecond = library.snapshot()?.authors.find((item) => item.id === authorId)?.updatedAt;
+    const authorSecond = library
+      .snapshot()
+      ?.authors.find((item) => item.id === authorId)?.updatedAt;
     expect(authorSecond && authorFirst && authorSecond > authorFirst).toBe(true);
 
     const tagId = await editor.saveTag({ category: 'character', name: '时间标签', aliases: [] });
@@ -479,13 +501,17 @@ describe('editor: 全实体 CRUD（Goal 9）', () => {
     await editor.saveFeatured('article', articleId, [{ text: '第一条' }]);
     const featuredFirst = library
       .snapshot()
-      ?.featured.find((item) => item.targetType === 'article' && item.targetId === articleId)?.updatedAt;
+      ?.featured.find(
+        (item) => item.targetType === 'article' && item.targetId === articleId,
+      )?.updatedAt;
     expect(featuredFirst).toBeTruthy();
     await wait();
     await editor.saveFeatured('article', articleId, [{ text: '第二条' }]);
     const featuredSecond = library
       .snapshot()
-      ?.featured.find((item) => item.targetType === 'article' && item.targetId === articleId)?.updatedAt;
+      ?.featured.find(
+        (item) => item.targetType === 'article' && item.targetId === articleId,
+      )?.updatedAt;
     expect(featuredSecond && featuredFirst && featuredSecond > featuredFirst).toBe(true);
 
     // 新字段必须真的写进 SQLite：重启后编辑器排序不能丢时间。
@@ -496,7 +522,9 @@ describe('editor: 全实体 CRUD（Goal 9）', () => {
     expect(reopened?.tags.find((item) => item.id === tagId)?.updatedAt).toBe(tagSecond);
     expect(reopened?.images.find((item) => item.id === imageId)?.updatedAt).toBe(imageSecond);
     expect(
-      reopened?.featured.find((item) => item.targetType === 'article' && item.targetId === articleId)?.updatedAt,
+      reopened?.featured.find(
+        (item) => item.targetType === 'article' && item.targetId === articleId,
+      )?.updatedAt,
     ).toBe(featuredSecond);
   });
 
@@ -536,7 +564,15 @@ describe('editor: 合并标签', () => {
     article.characterTagIds = [...article.characterTagIds, sourceA.id, sourceB.id];
     series.characterTagIds = [...series.characterTagIds, sourceA.id];
     short.characterTagIds = [sourceB.id];
-    return { db, target, sourceA, sourceB, articleId: article.id, seriesId: series.id, shortId: short.id };
+    return {
+      db,
+      target,
+      sourceA,
+      sourceB,
+      articleId: article.id,
+      seriesId: series.id,
+      shortId: short.id,
+    };
   }
 
   it('merge-tags-batch: 批量合并同类别标签，别名与引用都落到目标标签并持久化', async () => {
@@ -753,7 +789,13 @@ describe('editor: 清空可选字段（Goal 28）', () => {
     expect(filled?.notes).toBe('临时备注');
     expect(filled?.sourceUrl).toBe('https://example.com/author');
 
-    await editor.saveAuthor({ id: authorId, canonicalName, aliases: [], notes: null, sourceUrl: null });
+    await editor.saveAuthor({
+      id: authorId,
+      canonicalName,
+      aliases: [],
+      notes: null,
+      sourceUrl: null,
+    });
     const cleared = library.snapshot()?.authors.find((author) => author.id === authorId);
     expect(cleared?.notes).toBeUndefined();
     expect(cleared?.sourceUrl).toBeUndefined();

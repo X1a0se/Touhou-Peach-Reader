@@ -5,7 +5,12 @@ import { describe, expect, it } from 'vitest';
 import { createLibrary } from '../src/db/library.js';
 import { ioFor } from '../src/db/workspace.js';
 import { serializeDatabase, writeDatabaseDir } from '../src/db/write.js';
-import { describeEta, type ProgressPhase, ProgressRun, type ProgressUpdate } from '../src/progress.js';
+import {
+  describeEta,
+  type ProgressPhase,
+  ProgressRun,
+  type ProgressUpdate,
+} from '../src/progress.js';
 
 const PHASES: readonly ProgressPhase[] = [
   { key: 'extract', label: '解压', weight: 0.5 },
@@ -72,7 +77,9 @@ describe('progress: 导入真实上报', () => {
     const db: RawDatabase = makeDatabase(undefined, { withFiles: true });
     const seed = createMemoryPlatform({ dataDir: '/seed' });
     const io = ioFor(seed);
-    const markdown = new Map(db.articles.map((article) => [article.id, `# ${article.title}\n\n正文\n`]));
+    const markdown = new Map(
+      db.articles.map((article) => [article.id, `# ${article.title}\n\n正文\n`]),
+    );
     await writeDatabaseDir(io, '/seed', serializeDatabase(db, markdown));
     await seed.zip.createFromDir('/seed', '/seed/out.tpr', { order: ['manifest.json'] });
     const bytes = await seed.fs.readBytes('/seed/out.tpr');

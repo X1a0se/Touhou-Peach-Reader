@@ -107,7 +107,7 @@ function tryDecode(bytes: Uint8Array, encoding: string, fatal = false): string |
 
 function finishDecoding(text: string, encoding: string): DecodedText {
   // 记事本导出的文本偶尔带 NUL；留着会让渲染与搜索都变怪
-  return { text: text.replace(/\u0000/g, ''), encoding };
+  return { text: text.replaceAll('\0', ''), encoding };
 }
 
 /**
@@ -354,14 +354,18 @@ function readZipEntryRaw(bytes: Uint8Array, view: DataView, entry: ZipEntry): Ui
 }
 
 async function inflateRaw(raw: Uint8Array): Promise<Uint8Array> {
-  const stream = new Blob([raw as unknown as BlobPart]).stream().pipeThrough(
-    new DecompressionStream('deflate-raw'),
-  );
+  const stream = new Blob([raw as unknown as BlobPart])
+    .stream()
+    .pipeThrough(new DecompressionStream('deflate-raw'));
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
 /** 按条目记录的压缩方式取出完整字节（存储 / deflate-raw） */
-async function readZipBytes(bytes: Uint8Array, view: DataView, entry: ZipEntry): Promise<Uint8Array> {
+async function readZipBytes(
+  bytes: Uint8Array,
+  view: DataView,
+  entry: ZipEntry,
+): Promise<Uint8Array> {
   const raw = readZipEntryRaw(bytes, view, entry);
   if (entry.method === 0) return raw;
   if (entry.method === 8) {

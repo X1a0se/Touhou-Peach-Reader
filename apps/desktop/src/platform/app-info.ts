@@ -99,7 +99,9 @@ export interface RuntimeInfoOptions {
   gapMs?: number;
 }
 
-async function loadAppRuntimeInfo(options: RuntimeInfoOptions = {}): Promise<AppRuntimeInfo | null> {
+async function loadAppRuntimeInfo(
+  options: RuntimeInfoOptions = {},
+): Promise<AppRuntimeInfo | null> {
   const { waitMs = 15_000, attempts = 5, timeoutMs = 5_000, gapMs = 800 } = options;
   if (!(await waitForInvoke(waitMs))) return null;
   // 冷启动时 WebView2 可能先渲染、Tauri IPC 后可用：前几秒 invoke 会一直

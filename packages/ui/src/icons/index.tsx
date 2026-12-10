@@ -11,6 +11,7 @@ export interface IconProps {
 function Icon({ className, title, children }: IconProps & { children: ReactNode }) {
   const labelled = title !== undefined;
   return (
+    // biome-ignore lint/a11y/noSvgWithoutTitle: 传入 title 时渲染 <title> 与 role="img"，否则设置 aria-hidden="true"
     <svg
       viewBox="0 0 24 24"
       fill="none"

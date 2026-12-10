@@ -1,6 +1,6 @@
 import type { RawDatabase } from '@tpr/schema';
-import { articleJson, articleMd, LAYOUT, seriesJson } from './layout.js';
 import type { DbIo } from './layout.js';
+import { articleJson, articleMd, LAYOUT, seriesJson } from './layout.js';
 
 export interface TextFile {
   /** 包内相对路径，`/` 分隔 */
@@ -14,7 +14,10 @@ const json = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
  * 把整库序列化成"相对路径 + 文本"的扁平列表（manifest.json 放最后）。
  * 纯函数：不碰文件系统，便于单测与导出闭包筛选。
  */
-export function serializeDatabase(db: RawDatabase, markdown: Map<string, string> = new Map()): TextFile[] {
+export function serializeDatabase(
+  db: RawDatabase,
+  markdown: Map<string, string> = new Map(),
+): TextFile[] {
   const files: TextFile[] = [
     { path: LAYOUT.authors, text: json(db.authors) },
     { path: LAYOUT.tags, text: json(db.tags) },

@@ -1,5 +1,4 @@
 import type { FilterKind, SearchPersonRef } from '@tpr/core';
-import { Button, cn, EmptyState, PageHeader, Panel } from '@tpr/ui';
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigationType, useSearchParams } from 'react-router';
 import { useBlocklist } from '../blocklist/BlocklistProvider.js';
@@ -9,7 +8,7 @@ import { canonicalPath } from '../motion/interaction.js';
 import { useLocalFlash } from '../motion/useLocalEnter.js';
 import { useReducedMotion } from '../motion/useReducedMotion.js';
 import { type PersonSearchIntent, readPersonIntent } from '../search/personIntent.js';
-import { SearchResults } from '../search/SearchResults.js';
+import { SearchResults, type SearchViewMode } from '../search/SearchResults.js';
 import { SearchTagFilter } from '../search/SearchTagFilter.js';
 import {
   applyTagSuggestion,
@@ -36,6 +35,7 @@ export function SearchPage() {
   const { status: libraryStatus, snapshot } = useLibraryContext();
   const blocklist = useBlocklist();
   const [applyBlocklist, setApplyBlocklist] = useState(true);
+  const [viewMode, setViewMode] = useState<SearchViewMode>('list');
   const excludeTags = useMemo(
     () => (applyBlocklist ? blocklist.tags.map((tag) => tag.name) : []),
     [applyBlocklist, blocklist.tags],
@@ -55,7 +55,7 @@ export function SearchPage() {
   const tagSelectionKey = JSON.stringify(tagParams);
   const location = useLocation();
   const navigationType = useNavigationType();
-  // 记录本次导航的规范化地址：同一查询原地再点一次（新 key、同地址）不重播回执。
+
   const path = canonicalPath(location.pathname, location.search);
   const nav = useRef<{ key: string; path: string; previousPath: string | null } | null>(null);
   if (nav.current === null || nav.current.key !== location.key) {
@@ -85,11 +85,11 @@ export function SearchPage() {
     setConsumedKey(nextAck.key);
     setAck(nextAck);
   }, [nextAck]);
-  const countRef = useLocalFlash<HTMLParagraphElement>(
+  const countRef = useLocalFlash<HTMLSpanElement>(
     ack?.kind === 'results' ? ack.key : null,
     reduced,
   );
-  const emptyTitleRef = useLocalFlash<HTMLParagraphElement>(
+  const emptyTitleRef = useLocalFlash<HTMLHeadingElement>(
     ack?.kind === 'zero' ? ack.key : null,
     reduced,
   );
@@ -98,7 +98,7 @@ export function SearchPage() {
   const [focused, setFocused] = useState(false);
   const [active, setActive] = useState(0);
 
-  // URL -> 搜索状态：只在 URL 真正变化时同步，避免输入过程中被旧 URL 回滚。
+  // URL -> 搜索状态
   const appliedUrl = useRef<string | null>(null);
   useEffect(() => {
     const urlKey = JSON.stringify([queryParam, tagParamKey]);
@@ -117,7 +117,6 @@ export function SearchPage() {
     search.setTags,
   ]);
 
-  // URL 只写入非空 q，每个标签一个 tag 参数（Goal 25）。
   const syncParams = useCallback(
     (nextQuery: string, nextTags: readonly string[]) => {
       const next = new URLSearchParams();
@@ -139,8 +138,6 @@ export function SearchPage() {
     syncParams(search.query, next);
   };
 
-  // 人物链接：只在站内 PUSH 首次到达时把筛选切到对应角色，不把角色写进 URL。
-  // activePerson 同时留存横幅信息：syncParams 的 replace 会丢掉 location.state。
   useEffect(() => {
     if (personIntent === null || navigationType !== 'PUSH') return;
     if (location.key.length === 0 || consumedPersonKey.current === location.key) return;
@@ -183,6 +180,23 @@ export function SearchPage() {
     });
   };
 
+  const triggerHashSuggest = () => {
+    const base = search.query.endsWith('#')
+      ? search.query
+      : search.query.length === 0 || search.query.endsWith(' ')
+        ? `${search.query}#`
+        : `${search.query} #`;
+    changeQuery(base);
+    setFocused(true);
+    requestAnimationFrame(() => {
+      const input = inputRef.current;
+      if (!input) return;
+      input.focus();
+      input.setSelectionRange(base.length, base.length);
+      setCaret(base.length);
+    });
+  };
+
   const selectPerson = useCallback(
     (person: SearchPersonRef) => {
       setActivePerson({
@@ -203,6 +217,7 @@ export function SearchPage() {
     search.filter === activePerson.role
       ? activePerson
       : null;
+
   const missingPerson =
     (search.filter === 'author' || search.filter === 'translator') &&
     canonicalQuery(search.query).length > 0 &&
@@ -228,177 +243,518 @@ export function SearchPage() {
     }
   };
 
-  return (
-    <div className="flex flex-col gap-6">
-      <PageHeader
-        title="搜索"
-        description={
-          search.status === 'indexing' ? '正在建索引…' : '按标题、正文、作者、译者、标签检索'
-        }
-      />
+  const discoveryTags = useMemo(() => {
+    const allTags = snapshot?.tags ?? [];
+    const chars = allTags.filter((t) => t.category === 'character').slice(0, 12);
+    const plots = allTags.filter((t) => t.category === 'plot').slice(0, 14);
+    return { chars, plots };
+  }, [snapshot]);
 
-      <Panel className="p-4">
+  const isDiscovery =
+    search.status === 'idle' &&
+    search.query.trim().length === 0 &&
+    search.tags.length === 0 &&
+    libraryStatus === 'ready';
+
+  const resetSearch = () => {
+    changeQuery('');
+    changeTags([]);
+    search.setFilter('all');
+    setActivePerson(null);
+  };
+
+  return (
+    <div className="flex flex-col gap-5">
+      {/* ==================== 页头 ==================== */}
+      <section
+        aria-labelledby="searchPageHeading"
+        className="flex flex-wrap items-end justify-between gap-4"
+      >
+        <div className="min-w-0">
+          <p className="tpr-font-mono-num m-0 text-[11.5px] font-semibold tracking-[0.12em] text-[var(--tpr-meta)] uppercase">
+            全文检索与多维筛选 · FULL-TEXT SEARCH
+          </p>
+          <div className="mt-1.5 flex flex-wrap items-baseline gap-3">
+            <h1
+              id="searchPageHeading"
+              className="tpr-font-display m-0 text-[28px] font-bold leading-[1.3] text-[var(--tpr-fg)]"
+            >
+              全文搜索
+            </h1>
+            <p className="m-0 text-[13.5px] text-[var(--tpr-muted)]">
+              {search.status === 'indexing'
+                ? '正在建立全文索引…'
+                : '毫秒级检索标题、简介、正文、作者、译者、别名与双类标签'}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* ==================== 一、顶部主搜索栏 + # 标签联想浮层 ==================== */}
+      <section aria-label="主搜索与多条件筛选" className="flex flex-col gap-3.5">
         <div className="relative">
-          <input
-            // biome-ignore lint/a11y/noAutofocus: 搜索页的主输入框
-            autoFocus
-            ref={inputRef}
-            value={search.query}
-            onChange={(event) => {
-              changeQuery(event.target.value);
-              setCaret(event.target.selectionStart ?? event.target.value.length);
-            }}
-            onKeyDown={onKeyDown}
-            onKeyUp={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
-            onClick={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
-            onFocus={() => setFocused(true)}
-            onBlur={() => window.setTimeout(() => setFocused(false), 120)}
-            placeholder="标题、正文、作者、译者、标签…（输入 # 可联想标签）"
-            role="combobox"
-            aria-label="搜索关键词"
-            aria-autocomplete="list"
-            aria-expanded={open}
-            aria-controls="search-tag-suggestions"
-            className="w-full rounded-lg border border-border bg-surface/60 px-4 py-2.5 text-sm outline-none transition-colors placeholder:text-muted-foreground focus:border-accent focus:ring-2 focus:ring-[var(--ring)]"
-          />
+          <label htmlFor="main-search-input" className="sr-only">
+            搜索标题、正文、作者、译者，或输入 # 联想标签
+          </label>
+          <div className="tpr-search-hero-box">
+            <svg
+              className="pointer-events-none absolute left-4 h-[18px] w-[18px] text-[var(--tpr-muted)]"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.85"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="11" cy="11" r="7.5" />
+              <path d="M20 20l-3.8-3.8" />
+            </svg>
+
+            <input
+              id="main-search-input"
+              // biome-ignore lint/a11y/noAutofocus: 搜索页的主输入框
+              autoFocus
+              ref={inputRef}
+              value={search.query}
+              onChange={(event) => {
+                changeQuery(event.target.value);
+                setCaret(event.target.selectionStart ?? event.target.value.length);
+              }}
+              onKeyDown={onKeyDown}
+              onKeyUp={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
+              onClick={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
+              onFocus={() => setFocused(true)}
+              onBlur={() => window.setTimeout(() => setFocused(false), 120)}
+              placeholder="搜索标题、正文、作者、译者，或输入 # 联想标签…"
+              role="combobox"
+              aria-label="搜索关键词"
+              aria-autocomplete="list"
+              aria-expanded={open}
+              aria-controls="search-tag-suggestions"
+              className="tpr-search-hero-input"
+            />
+
+            <div className="absolute right-3 flex items-center gap-1.5">
+              {search.query.length > 0 ? (
+                <button
+                  type="button"
+                  aria-label="清空输入内容"
+                  onClick={() => changeQuery('')}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md border-0 bg-transparent text-[var(--tpr-muted)] hover:bg-[var(--tpr-surface-hover)] hover:text-[var(--tpr-fg)]"
+                >
+                  <svg
+                    className="h-3.5 w-3.5"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.1"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <line x1="18" y1="6" x2="6" y2="18" />
+                    <line x1="6" y1="6" x2="18" y2="18" />
+                  </svg>
+                </button>
+              ) : null}
+
+              <button
+                type="button"
+                onClick={triggerHashSuggest}
+                className="tpr-font-mono-num inline-flex h-7 items-center gap-1 rounded-md border border-[var(--tpr-border)] bg-[var(--tpr-surface-warm)] px-2 text-[11.5px] font-medium text-[var(--tpr-fg-2)] transition-colors hover:border-[var(--tpr-accent-border)] hover:text-[var(--tpr-accent-text)]"
+                title="输入 # 打开角色与剧情标签联想"
+              >
+                <span>#</span>
+                <span>联想标签</span>
+              </button>
+            </div>
+          </div>
+
           {open && suggestion ? (
             <div
               id="search-tag-suggestions"
               role="listbox"
               aria-label="标签联想"
-              className="absolute inset-x-0 top-full z-20 mt-1 overflow-hidden rounded-lg border border-border bg-background shadow-xl"
+              className="tpr-tag-suggest-popover"
             >
-              {suggestion.items.map((item, index) => (
-                <button
-                  key={`${item.category}:${item.name}`}
-                  type="button"
-                  role="option"
-                  aria-selected={index === activeIndex}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => applySuggestion(item)}
-                  className={cn(
-                    'flex w-full items-center gap-2 px-3 py-2 text-left text-sm',
-                    index === activeIndex
-                      ? 'bg-accent-soft text-accent'
-                      : 'hover:bg-surface-strong',
-                  )}
-                >
-                  <span className="font-medium">#{item.name}</span>
-                  <span className="ml-auto text-[0.7rem] text-muted-foreground">{item.hint}</span>
-                </button>
-              ))}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--tpr-border-soft)] bg-[var(--tpr-bg)] px-3.5 py-2 text-[12px] text-[var(--tpr-muted)]">
+                <span>已按角色、剧情与状态标签实时联想</span>
+                <div className="tpr-font-mono-num flex items-center gap-2 text-[11px]">
+                  <span className="rounded border border-[var(--tpr-border)] bg-[var(--tpr-surface)] px-1.5 py-0.5">
+                    ↑ ↓ 选择
+                  </span>
+                  <span className="rounded border border-[var(--tpr-border)] bg-[var(--tpr-surface)] px-1.5 py-0.5">
+                    Enter 填入
+                  </span>
+                  <span className="rounded border border-[var(--tpr-border)] bg-[var(--tpr-surface)] px-1.5 py-0.5">
+                    Esc 收起
+                  </span>
+                </div>
+              </div>
+              <div className="max-h-[300px] overflow-y-auto">
+                {suggestion.items.map((item, index) => (
+                  <button
+                    key={`${item.category}:${item.name}`}
+                    type="button"
+                    role="option"
+                    aria-selected={index === activeIndex}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => applySuggestion(item)}
+                    className={`tpr-suggest-item ${index === activeIndex ? 'is-highlighted' : ''}`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <span
+                        className={`tpr-tag-chip ${
+                          item.category === 'character'
+                            ? 'tpr-tag-chip--character'
+                            : 'tpr-tag-chip--plot'
+                        }`}
+                      >
+                        #{item.name}
+                      </span>
+                    </span>
+                    <span className="text-[12px] text-[var(--tpr-muted)]">{item.hint}</span>
+                  </button>
+                ))}
+              </div>
             </div>
           ) : null}
         </div>
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          {FILTERS.map((item) => (
-            <Button
-              key={item.value}
-              size="sm"
-              variant={search.filter === item.value ? 'primary' : 'secondary'}
-              aria-pressed={search.filter === item.value}
-              onClick={() => search.setFilter(item.value)}
-            >
-              {item.label}
-            </Button>
-          ))}
-        </div>
-        <div className="mt-3 border-t border-border pt-3">
-          <SearchTagFilter
-            tags={snapshot?.tags ?? []}
-            selected={search.tags}
-            onToggle={(name) => changeTags(toggleSelectedTag(search.tags, name))}
-            onClear={() => changeTags([])}
-          />
-        </div>
-        {blocklist.tags.length > 0 ? (
-          <label className="mt-3 flex cursor-pointer items-center gap-2 border-t border-border pt-3 text-xs text-muted-foreground">
-            <input
-              type="checkbox"
-              checked={applyBlocklist}
-              onChange={(event) => setApplyBlocklist(event.target.checked)}
-              className="h-3.5 w-3.5 accent-[var(--accent)]"
-            />
-            搜索结果排除已拉黑的标签（{blocklist.tags.length}）
-            <Link to="/settings" className="ml-auto text-accent hover:opacity-80">
-              管理屏蔽 →
-            </Link>
-          </label>
-        ) : null}
-      </Panel>
 
+        {/* Category Filter Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <fieldset className="tpr-seg-group flex-wrap border-0" aria-label="按检索范围筛选">
+            {FILTERS.map((item) => (
+              <button
+                key={item.value}
+                type="button"
+                aria-pressed={search.filter === item.value}
+                onClick={() => search.setFilter(item.value)}
+                className={`tpr-seg-btn ${search.filter === item.value ? 'is-active' : ''}`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </fieldset>
+
+          {blocklist.tags.length > 0 ? (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                aria-pressed={applyBlocklist}
+                onClick={() => setApplyBlocklist((v) => !v)}
+                className={`tpr-filter-toggle min-h-[32px] text-[12px] ${applyBlocklist ? 'is-active' : ''}`}
+              >
+                <span className="tpr-filter-toggle-dot" aria-hidden="true" />
+                <span>排除屏蔽标签（{blocklist.tags.length}）</span>
+              </button>
+              <Link
+                to="/settings"
+                className="text-[12px] text-[var(--tpr-accent-text)] hover:underline"
+              >
+                管理屏蔽
+              </Link>
+            </div>
+          ) : null}
+        </div>
+
+        {/* Multi-Tag AND Filter */}
+        <SearchTagFilter
+          tags={snapshot?.tags ?? []}
+          selected={search.tags}
+          onToggle={(name) => changeTags(toggleSelectedTag(search.tags, name))}
+          onClear={() => changeTags([])}
+        />
+      </section>
+
+      {/* Person Intent Banner */}
       {personBanner ? (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-sky-500/30 bg-sky-500/10 px-4 py-2.5 text-sm">
-          <span className="font-medium text-sky-700 dark:text-sky-300">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-[var(--tpr-tag-creator-border)] bg-[var(--tpr-tag-creator-bg)] px-4 py-2.5 text-[13.5px]">
+          <span className="font-semibold text-[var(--tpr-tag-creator-fg)]">
             人物检索：{personBanner.personName}（{personBanner.role === 'author' ? '作者' : '译者'}
             ）
           </span>
-          <span className="text-xs text-muted-foreground">
+          <span className="text-[12.5px] text-[var(--tpr-muted)]">
             只看带有该{personBanner.role === 'author' ? '作者' : '译者'}标识的作品；同名标签请用 #
             或「角色 / 情节」筛选。
           </span>
         </div>
       ) : null}
 
-      {search.status === 'done' && search.total > 0 ? (
-        <p ref={countRef} className="text-sm text-muted-foreground">
-          共 {search.total} 条结果 · {search.tookMs} ms · 索引 {search.indexSize}
-        </p>
-      ) : null}
-
+      {/* No Database State */}
       {libraryStatus !== 'ready' ? (
-        <EmptyState
-          title="还没有可搜索的数据库"
-          description="先去首页导入一个 .tpr。"
-          action={
-            <Link to="/">
-              <Button size="sm">回到首页</Button>
-            </Link>
-          }
-        />
+        <div className="tpr-paper-card flex flex-col items-center gap-3 p-10 text-center">
+          <h2 className="tpr-font-display m-0 text-[18px] font-bold text-[var(--tpr-fg)]">
+            还没有可搜索的数据库
+          </h2>
+          <p className="m-0 text-[13.5px] text-[var(--tpr-muted)]">
+            先去首页导入一个 .tpr 数据库包后再进行全文检索。
+          </p>
+          <Link to="/" className="tpr-btn-primary mt-1 min-h-[36px] px-4 text-[13px]">
+            回到首页
+          </Link>
+        </div>
       ) : null}
 
+      {/* Search Error */}
       {search.error ? (
-        <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-600 dark:text-red-300">
+        <p className="m-0 rounded-xl border border-[var(--tpr-danger-border)] bg-[var(--tpr-danger-soft)] px-4 py-3 text-[13.5px] text-[var(--tpr-danger-fg)]">
           {search.error}
         </p>
       ) : null}
 
-      {search.status === 'idle' && search.tags.length === 0 && libraryStatus === 'ready' ? (
-        <EmptyState
-          icon="🔎"
-          title="输入关键词或选择标签开始搜索"
-          description="试试 #已完结、#连载中，或同时选择多个标签。"
-        />
+      {/* ==================== 状态一：初始发现态 ==================== */}
+      {isDiscovery ? (
+        <section aria-label="初始搜索发现" className="flex flex-col gap-5">
+          {discoveryTags.chars.length > 0 || discoveryTags.plots.length > 0 ? (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div className="tpr-paper-card flex flex-col gap-3 p-5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <svg
+                      className="h-[15px] w-[15px] text-[var(--tpr-tag-char-fg)]"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.85"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <circle cx="12" cy="8" r="4" />
+                      <path d="M5 20a7 7 0 0 1 14 0" />
+                    </svg>
+                    <h2 className="tpr-font-display m-0 text-[17px] font-bold text-[var(--tpr-fg)]">
+                      常用角色标签
+                    </h2>
+                  </div>
+                  <span className="text-[11.5px] text-[var(--tpr-muted)]">点击加入交集筛选</span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {discoveryTags.chars.map((tag) => (
+                    <button
+                      key={tag.id}
+                      type="button"
+                      onClick={() => changeTags(toggleSelectedTag(search.tags, tag.name))}
+                      className="tpr-tag-chip tpr-tag-chip--character"
+                    >
+                      <svg
+                        className="h-[11px] w-[11px] shrink-0"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <circle cx="12" cy="8" r="4" />
+                        <path d="M5 20a7 7 0 0 1 14 0" />
+                      </svg>
+                      <span>{tag.name}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="tpr-paper-card flex flex-col gap-3 p-5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <svg
+                      className="h-[15px] w-[15px] text-[var(--tpr-muted)]"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.85"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <line x1="4" y1="9" x2="20" y2="9" />
+                      <line x1="4" y1="15" x2="20" y2="15" />
+                      <line x1="10" y1="3" x2="8" y2="21" />
+                      <line x1="16" y1="3" x2="14" y2="21" />
+                    </svg>
+                    <h2 className="tpr-font-display m-0 text-[17px] font-bold text-[var(--tpr-fg)]">
+                      常用剧情标签
+                    </h2>
+                  </div>
+                  <span className="text-[11.5px] text-[var(--tpr-muted)]">支持多标签叠加</span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {discoveryTags.plots.map((tag) => (
+                    <button
+                      key={tag.id}
+                      type="button"
+                      onClick={() => changeTags(toggleSelectedTag(search.tags, tag.name))}
+                      className="tpr-tag-chip tpr-tag-chip--plot"
+                    >
+                      <span className="tpr-tag-hash">#</span>
+                      <span>{tag.name}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--tpr-border-soft)] bg-[var(--tpr-surface-warm)] px-5 py-3.5 text-[12.5px] text-[var(--tpr-fg-2)]">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+              <span className="inline-flex items-center gap-1.5">
+                <kbd className="tpr-font-mono-num rounded border border-[var(--tpr-border)] bg-[var(--tpr-surface)] px-1.5 py-0.5 text-[11px] text-[var(--tpr-accent-text)]">
+                  #
+                </kbd>
+                <span>
+                  输入 <strong className="font-semibold text-[var(--tpr-fg)]">#已完结</strong>、
+                  <strong className="font-semibold text-[var(--tpr-fg)]">#连载中</strong>{' '}
+                  或角色名自动联想
+                </span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-1.5 w-1.5 rounded-full bg-[var(--tpr-accent)]" />
+                <span>已选多个标签默认按「同时包含」交集缩小范围</span>
+              </span>
+            </div>
+          </div>
+        </section>
       ) : null}
 
+      {/* ==================== 状态二：结果区与控制条 ==================== */}
       {(search.status === 'running' || (search.status === 'idle' && search.tags.length > 0)) &&
       search.items.length === 0 ? (
-        <p className="text-sm text-muted-foreground">搜索中…</p>
+        <div className="tpr-paper-card p-8 text-center text-[13.5px] text-[var(--tpr-muted)]">
+          正在检索全文索引…
+        </div>
       ) : null}
 
+      {search.status === 'done' && search.total > 0 ? (
+        <section aria-label="搜索结果区" className="flex flex-col gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--tpr-border)] pb-3">
+            <div className="flex flex-wrap items-baseline gap-2.5">
+              <span
+                ref={countRef}
+                className="tpr-font-mono-num text-[14.5px] font-semibold text-[var(--tpr-fg)]"
+              >
+                找到 {search.total} 条结果
+              </span>
+              <span className="tpr-font-mono-num text-[12px] text-[var(--tpr-muted)]">
+                {search.tookMs} ms · 索引 {search.indexSize}
+              </span>
+            </div>
+
+            <fieldset className="tpr-seg-group border-0" aria-label="切换结果视图">
+              <button
+                type="button"
+                aria-pressed={viewMode === 'list'}
+                onClick={() => setViewMode('list')}
+                className={`tpr-seg-btn flex items-center gap-1.5 ${viewMode === 'list' ? 'is-active' : ''}`}
+              >
+                <svg
+                  className="h-3.5 w-3.5"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.85"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <line x1="8" y1="6" x2="21" y2="6" />
+                  <line x1="8" y1="12" x2="21" y2="12" />
+                  <line x1="8" y1="18" x2="21" y2="18" />
+                  <circle cx="4" cy="6" r="1" />
+                  <circle cx="4" cy="12" r="1" />
+                  <circle cx="4" cy="18" r="1" />
+                </svg>
+                <span>列表</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={viewMode === 'grid'}
+                onClick={() => setViewMode('grid')}
+                className={`tpr-seg-btn flex items-center gap-1.5 ${viewMode === 'grid' ? 'is-active' : ''}`}
+              >
+                <svg
+                  className="h-3.5 w-3.5"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.85"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <rect x="3" y="3" width="7.5" height="7.5" rx="1.5" />
+                  <rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5" />
+                  <rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5" />
+                  <rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5" />
+                </svg>
+                <span>网格</span>
+              </button>
+            </fieldset>
+          </div>
+
+          <SearchResults
+            items={search.items}
+            snapshot={snapshot}
+            viewMode={viewMode}
+            onPersonSelect={selectPerson}
+          />
+        </section>
+      ) : null}
+
+      {/* ==================== 状态三：无匹配空状态 ==================== */}
       {search.status === 'done' && search.total === 0 ? (
-        missingPerson ? (
-          <EmptyState
-            icon="🍃"
-            titleRef={emptyTitleRef}
-            title="没有找到这位作者/译者"
-            description={`「${search.query.trim()}」不是库里的${
-              search.filter === 'author' ? '作者' : '译者'
-            }名字。可以改用完整名字，或切到「全部」按内容搜索。`}
-          />
-        ) : (
-          <EmptyState
-            icon="🍃"
-            titleRef={emptyTitleRef}
-            title="没有找到匹配项"
-            description="换个关键词、减少标签，或切换筛选条件。"
-          />
-        )
-      ) : null}
-
-      {search.items.length > 0 ? (
-        <SearchResults items={search.items} snapshot={snapshot} onPersonSelect={selectPerson} />
+        <div className="tpr-paper-card flex flex-col items-center gap-4 px-6 py-12 text-center">
+          <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-[var(--tpr-border)] bg-[var(--tpr-surface-warm)] text-[var(--tpr-muted)]">
+            <svg
+              className="h-5 w-5"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.65"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="11" cy="11" r="7.5" />
+              <path d="M20 20l-3.8-3.8" />
+              <line x1="8.5" y1="11" x2="13.5" y2="11" />
+            </svg>
+          </div>
+          <div className="flex max-w-[460px] flex-col gap-1.5">
+            <h2
+              ref={emptyTitleRef}
+              className="tpr-font-display m-0 text-[20px] font-bold text-[var(--tpr-fg)]"
+            >
+              {missingPerson ? '没有找到这位作者/译者' : '未找到同时满足全部条件的作品'}
+            </h2>
+            <p className="m-0 text-[13.5px] leading-relaxed text-[var(--tpr-muted)]">
+              {missingPerson
+                ? `「${search.query.trim()}」不是库里的${search.filter === 'author' ? '作者' : '译者'}名字。可以改用完整名字，或切到「全部」按内容搜索。`
+                : '当前筛选条件按「同时包含（交集）」匹配，条件组合过严时可能返回 0 项结果。您可以减少标签，或重置后重新检索。'}
+            </p>
+          </div>
+          <div className="mt-1 flex flex-wrap items-center justify-center gap-2.5">
+            {search.tags.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => changeTags([])}
+                className="tpr-btn-secondary-accent min-h-[36px] px-4 text-[13px]"
+              >
+                清除已选标签
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={resetSearch}
+              className="tpr-btn-primary min-h-[36px] px-4 text-[13px]"
+            >
+              重置搜索
+            </button>
+          </div>
+        </div>
       ) : null}
     </div>
   );

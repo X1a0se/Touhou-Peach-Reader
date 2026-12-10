@@ -20,6 +20,7 @@ export function HighlightedText({ parts, className }: HighlightedTextProps) {
             {part.text}
           </mark>
         ) : (
+          // biome-ignore lint/suspicious/noArrayIndexKey: 片段顺序即文本顺序，且没有稳定 id
           <span key={index}>{part.text}</span>
         ),
       )}

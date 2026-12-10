@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { authorIdFor, normalizeName, tagIdFor } from '../src/ids.js';
 import { getJsonSchemas } from '../src/json-schema.js';
-import { normalizeName, authorIdFor, tagIdFor } from '../src/ids.js';
 import { parseRawDatabase } from '../src/raw.js';
 import { makeDatabase } from '../src/testing/index.js';
 

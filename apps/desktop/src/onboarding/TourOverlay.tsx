@@ -15,7 +15,7 @@ export interface TourOverlayProps {
   onContinueAdvanced(): void;
 }
 
-const CARD_WIDTH = 360;
+const CARD_WIDTH = 410;
 
 interface TourSnapshot {
   tour: Extract<TourState, { open: true }>;
@@ -55,9 +55,7 @@ export function TourOverlay({
   useEffect(() => {
     if (!open) return;
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const background = Array.from(
-      document.querySelectorAll<HTMLElement>('main, aside, header'),
-    );
+    const background = Array.from(document.querySelectorAll<HTMLElement>('main, aside, header'));
     for (const element of background) element.setAttribute('inert', '');
     primaryRef.current?.focus();
 
@@ -98,17 +96,19 @@ export function TourOverlay({
     return () => {
       document.removeEventListener('keydown', onKeyDown);
       for (const element of background) element.removeAttribute('inert');
-      if (previous && previous.isConnected) previous.focus();
+      if (previous?.isConnected) previous.focus();
     };
   }, [open, onClose, onNext, onPrev]);
 
   // 退出动画期间用最后一帧快照继续渲染
-  const view: TourSnapshot | null = tour.open && step ? { tour, step, total, placement } : presence.mounted ? snapshot : null;
+  const view: TourSnapshot | null =
+    tour.open && step ? { tour, step, total, placement } : presence.mounted ? snapshot : null;
   if (view === null) return null;
 
   const current = view;
   const last = current.tour.index + 1 >= current.total;
   const basicLast = current.tour.chapter === 'basic' && last;
+  const chapterLabel = current.tour.chapter === 'basic' ? '基础' : '进阶功能';
   const state = presence.state;
 
   return (
@@ -117,7 +117,7 @@ export function TourOverlay({
       data-state={state}
       style={current.placement.highlight ? { background: 'transparent' } : undefined}
     >
-      {current.placement.highlight && (
+      {current.placement.highlight ? (
         <div
           aria-hidden
           className="tpr-tour-spotlight"
@@ -127,77 +127,94 @@ export function TourOverlay({
             height: current.placement.highlight.height,
           }}
         />
-      )}
+      ) : null}
       <div
         ref={cardRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         data-state={state}
-        className="tpr-tour-card fixed z-[62] flex flex-col gap-3 rounded-[calc(var(--radius)+0.25rem)] border border-border bg-surface p-5 shadow-[var(--shadow-card)]"
+        className="tpr-tour-card fixed z-[62] flex flex-col px-[22px] py-5"
         style={{
           top: current.placement.card.top,
           left: current.placement.card.left,
           width: CARD_WIDTH,
-          maxWidth: 'calc(100vw - 24px)',
+          maxWidth: 'calc(100vw - 32px)',
         }}
         onAnimationEnd={(event) => {
           // 只认卡片自身的动画，子元素（按钮按压等）冒泡上来的不算
           if (event.target === event.currentTarget) presence.onAnimationEnd();
         }}
       >
-        <p className="text-xs text-muted-foreground">
-          {current.tour.index + 1} / {current.total}
-        </p>
-        <h2 id={titleId} className="tpr-heading text-lg font-semibold tracking-tight">
-          {current.step.title}
-        </h2>
-        <p className="text-sm leading-relaxed text-muted-foreground">{current.step.body}</p>
-        {current.step.link && (
-          <a
-            className="text-sm text-primary underline-offset-4 hover:underline"
-            href={`#${current.step.link.to}`}
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--tpr-border-soft)] pb-3">
+          <span className="tpr-font-mono-num text-[12px] font-semibold text-[var(--tpr-accent-text)]">
+            {chapterLabel} · {current.tour.index + 1} / {current.total}
+          </span>
+          <span className="tpr-font-mono-num text-[11.5px] text-[var(--tpr-muted)]">
+            ← / → 翻步 · Esc 关闭
+          </span>
+        </div>
+
+        <div className="py-4">
+          <h2
+            id={titleId}
+            className="tpr-font-display m-0 text-[19px] font-bold leading-snug text-[var(--tpr-fg)]"
           >
-            {current.step.link.label} →
-          </a>
-        )}
-        <div className="mt-1 flex flex-wrap items-center gap-2">
+            {current.step.title}
+          </h2>
+          <p className="mt-2 mb-0 text-[13.5px] leading-relaxed text-[var(--tpr-fg-2)]">
+            {current.step.body}
+          </p>
+          {current.step.link ? (
+            <div className="mt-3">
+              <a
+                className="inline-flex items-center gap-1 text-[13px] font-semibold text-[var(--tpr-accent-text)] underline-offset-4 hover:underline"
+                href={`#${current.step.link.to}`}
+              >
+                {current.step.link.label} →
+              </a>
+            </div>
+          ) : null}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--tpr-border-soft)] pt-3">
           <button
             type="button"
-            className="tpr-pressable rounded-[var(--radius)] px-2 py-1 text-sm text-muted-foreground hover:bg-muted"
+            className="tpr-btn-ghost min-h-[32px] px-2.5 text-[12.5px]"
             onClick={onClose}
           >
             跳过
           </button>
-          <div className="ml-auto flex items-center gap-2">
-            {current.tour.index > 0 && (
+
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {current.tour.index > 0 ? (
               <button
                 type="button"
-                className="tpr-pressable rounded-[var(--radius)] border border-border px-3 py-1.5 text-sm hover:bg-muted"
+                className="tpr-btn-ghost min-h-[32px] px-3 text-[12.5px]"
                 onClick={onPrev}
               >
                 上一步
               </button>
-            )}
+            ) : null}
+            {basicLast ? (
+              <button
+                type="button"
+                className="tpr-btn-secondary-accent min-h-[32px] px-3 text-[12.5px]"
+                onClick={onContinueAdvanced}
+              >
+                继续了解进阶功能
+              </button>
+            ) : null}
             <button
               ref={primaryRef}
               type="button"
-              className="tpr-pressable rounded-[var(--radius)] bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground"
+              className="tpr-btn-primary min-h-[32px] px-3.5 text-[12.5px]"
               onClick={onNext}
             >
               {last ? '开始使用' : '下一步'}
             </button>
           </div>
         </div>
-        {basicLast && (
-          <button
-            type="button"
-            className="tpr-pressable self-start rounded-[var(--radius)] border border-border px-3 py-1.5 text-sm hover:bg-muted"
-            onClick={onContinueAdvanced}
-          >
-            继续了解进阶功能
-          </button>
-        )}
       </div>
     </div>
   );

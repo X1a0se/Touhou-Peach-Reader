@@ -36,6 +36,7 @@ export function ReadingProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(() => setVersion((value) => value + 1), []);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: databaseId 变化时需重新加载阅读状态
   useEffect(() => {
     let cancelled = false;
     setReady(false);
@@ -60,6 +61,7 @@ export function ReadingProvider({ children }: { children: ReactNode }) {
   }, [services, databaseId, refresh]);
 
   // 切换数据库/离开应用时把防抖中的进度落盘
+  // biome-ignore lint/correctness/useExhaustiveDependencies: databaseId 切换时需落盘防抖中的阅读进度
   useEffect(() => {
     return () => {
       void services.reading.flush();
@@ -116,6 +118,7 @@ export function ReadingProvider({ children }: { children: ReactNode }) {
     await services.reading.flush();
   }, [services]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: version 用于在阅读记录变更后重算
   const history = useMemo(() => services.reading.history(snapshot), [services, snapshot, version]);
 
   const value: ReadingContextValue = {

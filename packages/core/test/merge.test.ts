@@ -11,7 +11,7 @@ import {
 } from '@tpr/schema/testing';
 import { describe, expect, it } from 'vitest';
 import { createLibrary, type Library } from '../src/db/library.js';
-import { toSnapshot, type DBSnapshot } from '../src/db/snapshot.js';
+import { type DBSnapshot, toSnapshot } from '../src/db/snapshot.js';
 import { databasePathOf } from '../src/db/sql/store.js';
 import { ioFor } from '../src/db/workspace.js';
 import { serializeDatabase, writeDatabaseDir } from '../src/db/write.js';
@@ -19,10 +19,10 @@ import { createEditor } from '../src/editor/index.js';
 import {
   applyConflicts,
   deepEqualIgnoringUpdatedAt,
-  mergeDatabases,
   type MergeSide,
+  mergeDatabases,
 } from '../src/merge/merge.js';
-import { createMergeService, type MergePreview } from '../src/merge/service.js';
+import { createMergeService } from '../src/merge/service.js';
 
 type MemoryPlatform = ReturnType<typeof createMemoryPlatform>;
 
@@ -58,7 +58,12 @@ function side(
   };
 }
 
-function withArticleTitle(raw: RawDatabase, articleId: string, title: string, updatedAt: string): RawDatabase {
+function withArticleTitle(
+  raw: RawDatabase,
+  articleId: string,
+  title: string,
+  updatedAt: string,
+): RawDatabase {
   const next = clone(raw);
   const article = next.articles.find((item) => item.id === articleId);
   if (!article) throw new Error(`缺少文章 ${articleId}`);
@@ -69,14 +74,23 @@ function withArticleTitle(raw: RawDatabase, articleId: string, title: string, up
 
 /** 默认正文：每篇不一样，便于用正文区分来源。 */
 function defaultTexts(raw: RawDatabase, prefix = ''): Map<string, string> {
-  return new Map(raw.articles.map((article) => [article.id, `${prefix}# ${article.title}\n\n正文 ${article.id}\n`]));
+  return new Map(
+    raw.articles.map((article) => [
+      article.id,
+      `${prefix}# ${article.title}\n\n正文 ${article.id}\n`,
+    ]),
+  );
 }
 
 async function seedZip(
   platform: MemoryPlatform,
   dir: string,
   raw: RawDatabase,
-  opts: { omitImageIds?: ReadonlySet<string>; texts?: Map<string, string>; imageBytes?: Map<string, Uint8Array> } = {},
+  opts: {
+    omitImageIds?: ReadonlySet<string>;
+    texts?: Map<string, string>;
+    imageBytes?: Map<string, Uint8Array>;
+  } = {},
 ): Promise<string> {
   const io = ioFor(platform);
   const texts = opts.texts ?? defaultTexts(raw);
@@ -85,7 +99,10 @@ async function seedZip(
     if (opts.omitImageIds?.has(image.id)) continue;
     const path = platform.paths.join(dir, image.file);
     await platform.fs.mkdir(platform.paths.dirname(path));
-    await platform.fs.writeBytes(path, opts.imageBytes?.get(image.id) ?? new Uint8Array([1, 2, 3, 4]));
+    await platform.fs.writeBytes(
+      path,
+      opts.imageBytes?.get(image.id) ?? new Uint8Array([1, 2, 3, 4]),
+    );
   }
   const zipPath = platform.paths.join(platform.paths.dataDir, `${dir.replaceAll('/', '_')}.tpr`);
   await platform.fs.mkdir(platform.paths.dirname(zipPath));
@@ -107,7 +124,9 @@ async function setupMerge(
 }> {
   const platform = createMemoryPlatform({ dataDir: '/app' });
   const library = createLibrary(platform);
-  await library.importBytes(await platform.fs.readBytes(await seedZip(platform, '/seed-base', baseRaw)));
+  await library.importBytes(
+    await platform.fs.readBytes(await seedZip(platform, '/seed-base', baseRaw)),
+  );
 
   const incomingRaw = buildIncoming(clone(baseRaw));
   const incomingPlatform = createMemoryPlatform({ dataDir: '/inc' });
@@ -162,7 +181,9 @@ describe('merge: 多库合并（Goal 10）', () => {
     expect(resolved.report.conflicts).toHaveLength(0);
     expect(resolved.appliedConflicts).toBe(1);
     expect(resolved.appliedIds).toEqual([`articles:${articleId}`]);
-    expect(resolved.merged.articles.find((item) => item.id === articleId)?.title).toBe('另一版标题');
+    expect(resolved.merged.articles.find((item) => item.id === articleId)?.title).toBe(
+      '另一版标题',
+    );
     expect(resolved.sources.articleContent.has(articleId)).toBe(true);
     expect(await sha256Hex(new TextEncoder().encode(incomingTexts.get(articleId) ?? ''))).toBe(
       await sha256Hex(new TextEncoder().encode(incomingTexts.get(articleId) ?? '')),
@@ -254,7 +275,12 @@ describe('merge: 多库合并（Goal 10）', () => {
     await library.importBytes(await basePlatform.fs.readBytes(baseZip));
 
     const articleId = baseRaw.articles[0]?.id ?? '';
-    const incomingRaw = withArticleTitle(baseRaw, articleId, '合并进来的标题', '2031-05-05T00:00:00.000Z');
+    const incomingRaw = withArticleTitle(
+      baseRaw,
+      articleId,
+      '合并进来的标题',
+      '2031-05-05T00:00:00.000Z',
+    );
     const extra = makeArticle({ title: '合并新增短篇' });
     incomingRaw.articles.push(extra);
 
@@ -302,7 +328,10 @@ describe('merge: 多库合并（Goal 10）', () => {
     const loaded = library.current();
     if (!loaded) throw new Error('导入后未加载数据库');
     await basePlatform.sql.batch(databasePathOf(basePlatform, loaded.dir), [
-      { sql: 'UPDATE images SET data = NULL, byte_size = NULL WHERE id = ?', params: [baseImage.id] },
+      {
+        sql: 'UPDATE images SET data = NULL, byte_size = NULL WHERE id = ?',
+        params: [baseImage.id],
+      },
     ]);
 
     const present = makeImage({ kind: 'illustration' });
@@ -311,12 +340,9 @@ describe('merge: 多库合并（Goal 10）', () => {
     incomingRaw.images = [present, missing];
 
     const incomingPlatform = createMemoryPlatform({ dataDir: '/inc' });
-    const incomingZip = await seedZip(
-      incomingPlatform,
-      '/inc/data',
-      incomingRaw,
-      { omitImageIds: new Set([missing.id]) },
-    );
+    const incomingZip = await seedZip(incomingPlatform, '/inc/data', incomingRaw, {
+      omitImageIds: new Set([missing.id]),
+    });
     const staged = basePlatform.paths.join(basePlatform.paths.dataDir, 'incoming-null.tpr');
     await basePlatform.fs.mkdir(basePlatform.paths.dirname(staged));
     await basePlatform.fs.writeBytes(staged, await incomingPlatform.fs.readBytes(incomingZip));
@@ -345,7 +371,10 @@ describe('merge: 多库合并（Goal 10）', () => {
 
     await merge.apply(preview, {});
     const dbPath = databasePathOf(basePlatform, loaded.dir);
-    const nullRows = await basePlatform.sql.query(dbPath, 'SELECT id FROM images WHERE data IS NULL');
+    const nullRows = await basePlatform.sql.query(
+      dbPath,
+      'SELECT id FROM images WHERE data IS NULL',
+    );
     expect(nullRows.map((row) => row.id)).toEqual([baseImage.id]);
     expect(
       await basePlatform.sql.query(dbPath, 'SELECT id FROM images WHERE id = ?', [missing.id]),
@@ -372,8 +401,6 @@ describe('merge: 多库合并（Goal 10）', () => {
     expect(codes).toContain('W_DANGLING_AUTHOR');
   });
 });
-
-export type { DBSnapshot, MergePreview };
 
 describe('merge: 任务 1–5 的回归（裁决落地、系列、精选/鸣谢、事务与过期预览）', () => {
   it('merge-service-take-incoming-entity-conflicts: 裁决后整条替换实体并重算统计与悬空提示', async () => {
@@ -494,7 +521,9 @@ describe('merge: 任务 1–5 的回归（裁决落地、系列、精选/鸣谢�
     const articlesWithSeries = resolved.merged.series.flatMap((item) =>
       item.articleIds.map((id) => resolved.merged.maps.articles.get(id)?.seriesId),
     );
-    expect(articlesWithSeries.every((value) => value === undefined || value === series.id)).toBe(true);
+    expect(articlesWithSeries.every((value) => value === undefined || value === series.id)).toBe(
+      true,
+    );
   });
 
   it('merge-featured-and-credits: 精选推荐语并集、鸣谢 note 补齐/冲突且键稳定', async () => {
@@ -530,7 +559,9 @@ describe('merge: 任务 1–5 的回归（裁决落地、系列、精选/鸣谢�
     const conflicting = clone(baseRaw);
     conflicting.credits = [makeCredits({ name: '校对君', role: '校对', note: '本地说明' })];
     const conflictResult = await mergeDatabases(side(conflicting), side(incomingRaw));
-    const creditConflict = conflictResult.report.conflicts.find((item) => item.collection === 'credits');
+    const creditConflict = conflictResult.report.conflicts.find(
+      (item) => item.collection === 'credits',
+    );
     expect(creditConflict?.conflictId).toBe(`credits:${JSON.stringify(['校对君', '校对', null])}`);
     expect(conflictResult.merged.credits).toHaveLength(1);
     const resolved = applyConflicts(conflictResult.draft, {
@@ -552,7 +583,12 @@ describe('merge: 任务 1–5 的回归（裁决落地、系列、精选/鸣谢�
   it('merge-body-cache: 预热正文与字数缓存后仍能读到合并后的正文', async () => {
     const baseRaw = makeDatabase();
     const articleId = baseRaw.articles[0]?.id ?? '';
-    const incomingRaw = withArticleTitle(baseRaw, articleId, '更新过的标题', '2031-03-03T00:00:00.000Z');
+    const incomingRaw = withArticleTitle(
+      baseRaw,
+      articleId,
+      '更新过的标题',
+      '2031-03-03T00:00:00.000Z',
+    );
     const setup = await setupMerge(baseRaw, () => incomingRaw);
 
     // 预热：正文 LRU 与字数缓存里都是旧值
@@ -592,7 +628,9 @@ describe('merge: 任务 1–5 的回归（裁决落地、系列、精选/鸣谢�
     const dir = setup.library.current()?.dir ?? '';
     const dbPath = databasePathOf(setup.platform, dir);
     expect(
-      await setup.platform.sql.query(dbPath, 'SELECT id FROM tags WHERE id = ?', ['t_0000000000cd']),
+      await setup.platform.sql.query(dbPath, 'SELECT id FROM tags WHERE id = ?', [
+        't_0000000000cd',
+      ]),
     ).toEqual([]);
 
     // 预览仍然可重试
@@ -634,12 +672,24 @@ describe('merge: 任务 1–5 的回归（裁决落地、系列、精选/鸣谢�
 
   it('merge-editor-tag-updated-at: 删除标签只在绑定真的变化时刷新文章时间戳', async () => {
     const tag = makeTag({ id: 't_000000000100', category: 'character', name: '要删的标签' });
-    const bound = makeArticle({ id: 'a_0000000000000100', title: '绑定文章', characterTagIds: [tag.id] });
+    const bound = makeArticle({
+      id: 'a_0000000000000100',
+      title: '绑定文章',
+      characterTagIds: [tag.id],
+    });
     const free = makeArticle({ id: 'a_0000000000000101', title: '未绑定文章' });
-    const raw = makeDatabase({ tags: [tag], articles: [bound, free], series: [], featured: [], credits: [] });
+    const raw = makeDatabase({
+      tags: [tag],
+      articles: [bound, free],
+      series: [],
+      featured: [],
+      credits: [],
+    });
     const platform = createMemoryPlatform({ dataDir: '/app' });
     const library = createLibrary(platform);
-    await library.importBytes(await platform.fs.readBytes(await seedZip(platform, '/seed-edit', raw)));
+    await library.importBytes(
+      await platform.fs.readBytes(await seedZip(platform, '/seed-edit', raw)),
+    );
     const editor = createEditor(platform, library);
 
     await editor.deleteTag(tag.id);
@@ -792,7 +842,8 @@ describe('merge: 任务 1–5 的回归（裁决落地、系列、精选/鸣谢�
 
     const baseRaw = makeDatabase();
     const incomingRaw = clone(baseRaw);
-    const reverse = <T extends object>(value: T): T => Object.fromEntries(Object.entries(value).reverse()) as T;
+    const reverse = <T extends object>(value: T): T =>
+      Object.fromEntries(Object.entries(value).reverse()) as T;
     incomingRaw.tags = incomingRaw.tags.map((tag) => reverse(tag));
     incomingRaw.authors = incomingRaw.authors.map((author) => reverse(author));
     incomingRaw.images = incomingRaw.images.map((image) => reverse(image));

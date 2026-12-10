@@ -117,7 +117,10 @@ export interface DatabaseOptions {
 /**
  * 一个自洽的小库：1 作者 + 1 角色标签 + 1 系列（2 篇）+ 1 短篇 + 1 封面 + 1 精选 + 1 鸣谢。
  */
-export function makeDatabase(over: Partial<RawDatabase> = {}, opts: DatabaseOptions = {}): RawDatabase {
+export function makeDatabase(
+  over: Partial<RawDatabase> = {},
+  opts: DatabaseOptions = {},
+): RawDatabase {
   const author = makeAuthor({ canonicalName: '雾雨魔理沙' });
   const character = makeTag({ category: 'character', name: '雾雨魔理沙' });
   const plot = makeTag({ category: 'plot', name: '红魔馆' });
@@ -165,7 +168,11 @@ export function makeDatabase(over: Partial<RawDatabase> = {}, opts: DatabaseOpti
     articles: [entry1, entry2, short],
     series: [{ ...series, articleIds: [entry1.id, entry2.id] }],
     featured: [
-      { targetType: 'series', targetId: series.id, recommendations: [{ author: '推荐人甲', text: '分镜很好。' }, { text: '没有署名的推荐。' }] },
+      {
+        targetType: 'series',
+        targetId: series.id,
+        recommendations: [{ author: '推荐人甲', text: '分镜很好。' }, { text: '没有署名的推荐。' }],
+      },
     ],
     credits: [makeCredits()],
   };

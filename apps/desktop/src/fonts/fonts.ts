@@ -4,7 +4,7 @@
  * 这里只做桌面端的事情：校验文件、读写字体字节、注册 FontFace。
  * core 不认识 DOM，也不保存字体二进制。
  */
-import type { Platform } from '@tpr/platform';
+
 import {
   MAX_READING_FONTS,
   type ReadingFontAsset,
@@ -12,6 +12,7 @@ import {
   type ReadingFontFormat,
   type ReadingTypographySettings,
 } from '@tpr/core';
+import type { Platform } from '@tpr/platform';
 
 export const FONT_DIR = 'fonts';
 export const FONT_ACCEPT = '.ttf,.otf,.woff,.woff2';
@@ -63,7 +64,9 @@ export function fontSignatureMatches(bytes: Uint8Array, format: ReadingFontForma
   if (format === 'otf') return tag === 'OTTO';
   if (format === 'woff') return tag === 'wOFF';
   if (format === 'woff2') return tag === 'wOF2';
-  return (b0 === 0x00 && b1 === 0x01 && b2 === 0x00 && b3 === 0x00) || tag === 'true' || tag === 'typ1';
+  return (
+    (b0 === 0x00 && b1 === 0x01 && b2 === 0x00 && b3 === 0x00) || tag === 'true' || tag === 'typ1'
+  );
 }
 
 export function fontFilePath(platform: Platform, asset: ReadingFontAsset): string {
@@ -74,7 +77,10 @@ function newFontId(): string {
   return `font_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-export async function importFontAsset(platform: Platform, file: FontFileLike): Promise<ReadingFontAsset> {
+export async function importFontAsset(
+  platform: Platform,
+  file: FontFileLike,
+): Promise<ReadingFontAsset> {
   const invalid = validateFontFile(file);
   if (invalid !== null) throw new Error(invalid);
   const format = fontFormatForName(file.name);
@@ -91,7 +97,10 @@ export async function importFontAsset(platform: Platform, file: FontFileLike): P
   await platform.fs.mkdir(dir);
   await platform.fs.writeBytes(platform.paths.join(dir, fileName), bytes);
 
-  const base = file.name.replace(/\.[^.]+$/, '').replace(/\s+/g, ' ').trim();
+  const base = file.name
+    .replace(/\.[^.]+$/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
   return {
     id,
     name: (base || '本地字体').slice(0, 80),
@@ -106,7 +115,10 @@ export async function removeFontAsset(platform: Platform, asset: ReadingFontAsse
 }
 
 /** 把设置里的字体注册为 FontFace；删除的字体同时从 document.fonts 移除。 */
-export async function syncFontFaces(platform: Platform, assets: readonly ReadingFontAsset[]): Promise<void> {
+export async function syncFontFaces(
+  platform: Platform,
+  assets: readonly ReadingFontAsset[],
+): Promise<void> {
   const desired = new Set(assets.map((asset) => `${FONT_FAMILY_PREFIX} ${asset.id}`));
   for (const [family, face] of registered) {
     if (desired.has(family)) continue;
@@ -119,7 +131,10 @@ export async function syncFontFaces(platform: Platform, assets: readonly Reading
     if (registered.has(family)) continue;
     try {
       const bytes = await platform.fs.readBytes(fontFilePath(platform, asset));
-      const data = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+      const data = bytes.buffer.slice(
+        bytes.byteOffset,
+        bytes.byteOffset + bytes.byteLength,
+      ) as ArrayBuffer;
       const face = new FontFace(family, data);
       await face.load();
       document.fonts.add(face);

@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
 import { createMemoryPlatform } from '@tpr/platform/memory';
+import { describe, expect, it } from 'vitest';
 import { createServices } from '../src/create.js';
 import { APP_NAME, getVersion } from '../src/version.js';
 

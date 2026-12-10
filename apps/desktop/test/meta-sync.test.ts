@@ -1,15 +1,15 @@
-import { toSnapshot, type DBSnapshot } from '@tpr/core';
+import { type DBSnapshot, toSnapshot } from '@tpr/core';
 import { makeDatabase, makeImage, makeSeries } from '@tpr/schema/testing';
 import { describe, expect, it } from 'vitest';
 import {
   computeMetaSyncCandidates,
   groupMetaSyncCandidates,
+  type MetaSyncBefore,
   mergeAutoFillFields,
   metaSyncKey,
   triggeredMetaSyncFields,
   valuesOfArticle,
   valuesOfSeries,
-  type MetaSyncBefore,
 } from '../src/editor/meta-sync.js';
 
 const EMPTY_VALUES = { authorIds: [], translatorIds: [], coverImageId: '', sourceUrl: '' };

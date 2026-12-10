@@ -11,7 +11,9 @@ export const ID_DETERMINISTIC = /^[pt]_[0-9a-f]{12}$/;
 /** 随机 ID：文章 / 系列 / 图片（nanoid 16 位） */
 export const ID_RANDOM = /^[asi]_[A-Za-z0-9]{16}$/;
 
-const iso = z.string().regex(ISO_DATE, '必须是 ISO 8601 毫秒精度 UTC 时间，如 2026-01-02T03:04:05.000Z');
+const iso = z
+  .string()
+  .regex(ISO_DATE, '必须是 ISO 8601 毫秒精度 UTC 时间，如 2026-01-02T03:04:05.000Z');
 /**
  * URL 只做长度约束；协议是否为 http(s) 交给语义校验（W_URL_SCHEME）提示。
  * 理由：第三方包里的 ftp://、缺协议链接不应让整包导入直接失败。

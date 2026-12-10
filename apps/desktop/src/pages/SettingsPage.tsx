@@ -1,25 +1,22 @@
-import {
-  DEFAULT_DATABASE_SOURCE,
-  MAX_READING_FONTS,
-  READING_FONT_FAMILIES,
-  REPOSITORY_URL,
-} from '@tpr/core';
 import type {
   AppUpdateCheck,
-  PaletteId,
   ReadingFontAsset,
+  ReadingFontFamily,
   ReadingTypographySettings,
   SettingsPatch,
   ThemeMode,
   UpdateCheck,
-  WallpaperSettings,
 } from '@tpr/core';
-import { Button, PageHeader, Panel, SectionHeading } from '@tpr/ui';
+import {
+  DEFAULT_DATABASE_SOURCE,
+  DEFAULT_READING_TYPOGRAPHY,
+  MAX_READING_FONTS,
+  READING_FONT_FAMILIES,
+  REPOSITORY_URL,
+} from '@tpr/core';
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router';
 import { useBlocklist } from '../blocklist/BlocklistProvider.js';
-import { prefersReducedMotion } from '../motion/viewTransition.js';
-import { StylePicker } from '../components/StylePicker.js';
-import { useOnboarding } from '../onboarding/OnboardingProvider.js';
 import { useServices } from '../context.js';
 import {
   FONT_ACCEPT,
@@ -29,203 +26,54 @@ import {
   validateFontFile,
 } from '../fonts/fonts.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
-import { getAppRuntimeInfo, hasTauriInvoke, type AppRuntimeInfo } from '../platform/app-info.js';
-import { pickWallpaperFile } from '../platform/files.js';
-import { resolveDark, useSettingsContext } from '../settings/SettingsProvider.js';
+import { prefersReducedMotion } from '../motion/viewTransition.js';
+import { useOnboarding } from '../onboarding/OnboardingProvider.js';
+import { type AppRuntimeInfo, getAppRuntimeInfo, hasTauriInvoke } from '../platform/app-info.js';
+import { useSettingsContext } from '../settings/SettingsProvider.js';
 
-const describe = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+const describe = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
 
-const THEMES: { value: ThemeMode; label: string }[] = [
+const THEMES: readonly { value: ThemeMode; label: string }[] = [
   { value: 'system', label: '跟随系统' },
   { value: 'light', label: '浅色' },
   { value: 'dark', label: '深色' },
 ];
 
-const PALETTES: { id: PaletteId; label: string; hint: string; swatch: string }[] = [
-  {
-    id: 'peach',
-    label: '桃夭',
-    hint: '桃色主调',
-    swatch: 'linear-gradient(135deg, oklch(0.9 0.07 20), oklch(0.72 0.14 8))',
-  },
-  {
-    id: 'bamboo',
-    label: '竹青',
-    hint: '青绿主调',
-    swatch: 'linear-gradient(135deg, oklch(0.9 0.06 150), oklch(0.64 0.1 158))',
-  },
-  {
-    id: 'moon',
-    label: '月白',
-    hint: '月蓝主调',
-    swatch: 'linear-gradient(135deg, oklch(0.92 0.04 250), oklch(0.66 0.08 245))',
-  },
-  {
-    id: 'scarlet',
-    label: '绯红',
-    hint: '朱红主调',
-    swatch: 'linear-gradient(135deg, oklch(0.9 0.08 40), oklch(0.62 0.19 28))',
-  },
-  {
-    id: 'ink',
-    label: '墨染',
-    hint: '水墨灰阶',
-    swatch: 'linear-gradient(135deg, oklch(0.92 0.004 260), oklch(0.42 0.02 265))',
-  },
-];
+const THEME_LABELS: Record<ThemeMode, string> = {
+  system: '跟随系统',
+  light: '浅色',
+  dark: '深色',
+};
 
-const SECTIONS: { id: string; label: string }[] = [
+const FONT_DISPLAY_LABELS: Record<ReadingFontFamily, string> = {
+  system: '系统默认',
+  serif: '宋体 / 衬线',
+  sans: '黑体 / 无衬线',
+  kai: '楷体',
+};
+
+const SECTIONS: readonly { id: string; label: string }[] = [
   { id: 'appearance', label: '外观' },
   { id: 'typography', label: '阅读排版' },
-  { id: 'wallpaper', label: '壁纸' },
   { id: 'blocklist', label: '屏蔽标签' },
   { id: 'source', label: '数据库源' },
   { id: 'app-update', label: '程序更新' },
   { id: 'about', label: '关于' },
 ];
 
-const inputClass =
-  'rounded-lg border border-border bg-background/70 px-3 py-2 font-mono text-sm outline-none transition-colors focus:border-accent focus:ring-2 focus:ring-[var(--ring)]';
-
-interface WallpaperSlotProps {
-  slot: 'home' | 'article';
-  label: string;
-  hint: string;
+interface ConfirmState {
+  title: string;
+  body: string;
+  note?: string;
+  confirmLabel: string;
+  danger?: boolean;
+  onConfirm: () => void | Promise<void>;
 }
 
-function WallpaperSlot({ slot, label, hint }: WallpaperSlotProps) {
-  const services = useServices();
-  const { settings, ready, save } = useSettingsContext();
-  const wallpaper = settings.wallpapers[slot];
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [opacity, setOpacity] = useState(wallpaper.opacity);
-  const [blur, setBlur] = useState(wallpaper.blur);
-
-  useEffect(() => {
-    setOpacity(wallpaper.opacity);
-    setBlur(wallpaper.blur);
-  }, [wallpaper.opacity, wallpaper.blur]);
-
-  const url = wallpaper.file === '' ? '' : services.platform.wallpapers.toUrl(wallpaper.file);
-
-  const commit = async (patch: Partial<WallpaperSettings>): Promise<void> => {
-    setError(null);
-    try {
-      await save({ wallpapers: { [slot]: patch } });
-    } catch (cause) {
-      setError(describe(cause));
-    }
-  };
-
-  const choose = async (): Promise<void> => {
-    setError(null);
-    const picked = await pickWallpaperFile();
-    if (picked === null) return;
-    setBusy(true);
-    try {
-      const { fileName } = await services.platform.wallpapers.importFile(picked);
-      if (wallpaper.file !== '' && wallpaper.file !== fileName) {
-        await services.platform.wallpapers.remove(wallpaper.file);
-      }
-      await commit({ file: fileName });
-    } catch (cause) {
-      setError(describe(cause));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const clear = async (): Promise<void> => {
-    setBusy(true);
-    try {
-      await services.platform.wallpapers.remove(wallpaper.file);
-      await commit({ file: '' });
-    } catch (cause) {
-      setError(describe(cause));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="grid gap-3 rounded-xl border border-border bg-surface/50 p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <p className="text-sm font-medium">
-            {label}
-            <span className="ml-2 rounded-full bg-muted px-2 py-0.5 text-[0.68rem] font-normal text-muted-foreground">
-              {wallpaper.file === '' ? '未设置' : wallpaper.file}
-            </span>
-          </p>
-          <p className="mt-0.5 text-xs text-muted-foreground">{hint}</p>
-        </div>
-        <div className="flex gap-2">
-          <Button size="sm" disabled={!ready || busy} onClick={() => void choose()}>
-            {busy ? '处理中…' : wallpaper.file === '' ? '选择图片' : '更换图片'}
-          </Button>
-          {wallpaper.file !== '' && (
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void clear()}>
-              移除
-            </Button>
-          )}
-        </div>
-      </div>
-
-      {url !== '' ? (
-        <div
-          className="h-28 w-full rounded-lg border border-border bg-cover bg-center"
-          style={{ backgroundImage: `url("${url}")` }}
-          data-testid={`wallpaper-preview-${slot}`}
-        />
-      ) : (
-        <p className="rounded-lg border border-dashed border-border px-3 py-6 text-center text-xs text-muted-foreground">
-          PNG / JPEG / WebP，最大 20 MB。图片会复制进应用数据目录。
-        </p>
-      )}
-
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="grid gap-1 text-xs text-muted-foreground">
-          <span>
-            不透明度 <span className="font-mono text-foreground">{Math.round(opacity * 100)}%</span>
-          </span>
-          <input
-            aria-label={`${label}：不透明度`}
-            type="range"
-            min={10}
-            max={100}
-            step={5}
-            value={Math.round(opacity * 100)}
-            disabled={wallpaper.file === ''}
-            onChange={(event) => setOpacity(Number(event.target.value) / 100)}
-            onPointerUp={() => void commit({ opacity })}
-            onKeyUp={() => void commit({ opacity })}
-            className="accent-[var(--accent)]"
-          />
-        </label>
-        <label className="grid gap-1 text-xs text-muted-foreground">
-          <span>
-            模糊 <span className="font-mono text-foreground">{blur}px</span>
-          </span>
-          <input
-            aria-label={`${label}：模糊`}
-            type="range"
-            min={0}
-            max={20}
-            step={1}
-            value={blur}
-            disabled={wallpaper.file === ''}
-            onChange={(event) => setBlur(Number(event.target.value))}
-            onPointerUp={() => void commit({ blur })}
-            onKeyUp={() => void commit({ blur })}
-            className="accent-[var(--accent)]"
-          />
-        </label>
-      </div>
-
-      {error !== null && <p className="text-xs text-red-500">{error}</p>}
-    </div>
-  );
+interface UndoToastState {
+  message: string;
+  onUndo?: () => void;
 }
 
 export function SettingsPage() {
@@ -235,12 +83,67 @@ export function SettingsPage() {
   const blocklist = useBlocklist();
   const { start: startTour } = useOnboarding();
 
+  const [activeSection, setActiveSection] = useState<string>('appearance');
+  const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
+  const [undoToast, setUndoToast] = useState<UndoToastState | null>(null);
+  const undoTimerRef = useRef<number | null>(null);
+
+  const showUndoToast = (message: string, onUndo?: () => void): void => {
+    if (undoTimerRef.current !== null) {
+      window.clearTimeout(undoTimerRef.current);
+    }
+    setUndoToast(onUndo ? { message, onUndo } : { message });
+    undoTimerRef.current = window.setTimeout(() => {
+      setUndoToast(null);
+      undoTimerRef.current = null;
+    }, 4800);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (undoTimerRef.current !== null) {
+        window.clearTimeout(undoTimerRef.current);
+      }
+    };
+  }, []);
+
   const scrollToSection = (id: string): void => {
+    setActiveSection(id);
     document.getElementById(`settings-${id}`)?.scrollIntoView({
       behavior: prefersReducedMotion(settings.reduceMotion) ? 'auto' : 'smooth',
       block: 'start',
     });
   };
+
+  useEffect(() => {
+    const workspace = document.querySelector<HTMLElement>('.tpr-app-workspace');
+    if (!workspace) return;
+    const onScroll = (): void => {
+      const wsTop = workspace.getBoundingClientRect().top;
+      let current = SECTIONS[0]?.id ?? 'appearance';
+      for (const section of SECTIONS) {
+        const el = document.getElementById(`settings-${section.id}`);
+        if (el && el.getBoundingClientRect().top - wsTop <= 140) {
+          current = section.id;
+        }
+      }
+      setActiveSection(current);
+    };
+    workspace.addEventListener('scroll', onScroll, { passive: true });
+    return () => workspace.removeEventListener('scroll', onScroll);
+  }, []);
+
+  useEffect(() => {
+    if (!confirmState) return;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setConfirmState(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [confirmState]);
 
   const snapshot = library.snapshot;
   const currentVersion = snapshot?.manifest.version ?? null;
@@ -266,6 +169,7 @@ export function SettingsPage() {
   const [nameError, setNameError] = useState<string | null>(null);
   const [nameNotice, setNameNotice] = useState<string | null>(null);
   const appVersion = runtime?.version ?? services.app.getVersion();
+
   const availableTags = useMemo(() => {
     const keyword = tagQuery.trim().toLowerCase();
     const blocked = new Set(blocklist.ids);
@@ -279,6 +183,14 @@ export function SettingsPage() {
       )
       .slice(0, 60);
   }, [snapshot?.tags, blocklist.ids, tagQuery]);
+
+  const activeFontLabel = useMemo(() => {
+    if (readingDraft.customFontId !== null) {
+      const found = settings.fonts.find((font) => font.id === readingDraft.customFontId);
+      if (found) return `${found.name}（本地）`;
+    }
+    return FONT_DISPLAY_LABELS[readingDraft.fontFamily] ?? readingDraft.fontFamily;
+  }, [readingDraft.customFontId, readingDraft.fontFamily, settings.fonts]);
 
   useEffect(() => {
     let alive = true;
@@ -295,7 +207,7 @@ export function SettingsPage() {
   useEffect(() => {
     if (!ready) return;
     setSource(settings.defaultSource);
-  }, [ready]);
+  }, [ready, settings.defaultSource]);
 
   useEffect(() => {
     setDatabaseName(snapshot?.manifest.name ?? '');
@@ -311,6 +223,7 @@ export function SettingsPage() {
     settings.reading.fontSize,
     settings.reading.lineHeight,
     settings.reading.paragraphSpacing,
+    settings.reading,
   ]);
 
   const persist = async (patch: SettingsPatch): Promise<void> => {
@@ -367,15 +280,6 @@ export function SettingsPage() {
     }
   };
 
-  const openExternal = async (url: string): Promise<void> => {
-    setRepoError(null);
-    try {
-      await services.platform.opener.openExternal(url);
-    } catch (cause) {
-      setRepoError(describe(cause));
-    }
-  };
-
   const openAppLink = async (url: string): Promise<void> => {
     setAppError(null);
     try {
@@ -393,6 +297,24 @@ export function SettingsPage() {
     const next = { ...readingDraft, fontFamily, customFontId: null };
     setReadingDraft(next);
     void persist({ reading: next });
+  };
+
+  const requestResetTypography = (): void => {
+    const prev = { ...readingDraft };
+    setConfirmState({
+      title: '确认恢复默认书房排版？',
+      body: `将把阅读器字体、字号、行高与段距重置为默认推荐值（${FONT_DISPLAY_LABELS[DEFAULT_READING_TYPOGRAPHY.fontFamily]} · ${DEFAULT_READING_TYPOGRAPHY.fontSize}px · 行高 ${DEFAULT_READING_TYPOGRAPHY.lineHeight.toFixed(2)} · 段距 ${DEFAULT_READING_TYPOGRAPHY.paragraphSpacing.toFixed(1)}em）。`,
+      confirmLabel: '恢复默认排版',
+      onConfirm: async () => {
+        const next = { ...DEFAULT_READING_TYPOGRAPHY };
+        setReadingDraft(next);
+        await persist({ reading: next });
+        showUndoToast('已恢复默认书房排版', () => {
+          setReadingDraft(prev);
+          void persist({ reading: prev });
+        });
+      },
+    });
   };
 
   const importLocalFont = async (file: File): Promise<void> => {
@@ -419,30 +341,39 @@ export function SettingsPage() {
     }
   };
 
-  const useLocalFont = (asset: ReadingFontAsset): void => {
+  const applyLocalFont = (asset: ReadingFontAsset): void => {
     const next = { ...readingDraft, customFontId: asset.id };
     setReadingDraft(next);
     void persist({ reading: next });
   };
 
-  const deleteLocalFont = async (asset: ReadingFontAsset): Promise<void> => {
-    if (!window.confirm(`删除本地字体「${asset.name}」？`)) return;
-    setFontError(null);
-    setFontBusy(true);
-    try {
-      await removeFontAsset(services.platform, asset);
-      const nextReading =
-        readingDraft.customFontId === asset.id ? { ...readingDraft, customFontId: null } : readingDraft;
-      await persist({
-        fonts: settings.fonts.filter((font) => font.id !== asset.id),
-        reading: nextReading,
-      });
-      setReadingDraft(nextReading);
-    } catch (cause) {
-      setFontError(describe(cause));
-    } finally {
-      setFontBusy(false);
-    }
+  const requestDeleteLocalFont = (asset: ReadingFontAsset): void => {
+    setConfirmState({
+      title: `删除本地字体「${asset.name}」？`,
+      body: '将从本机应用数据目录移除该字体文件；若当前正在使用该字体，会自动切回预设字体。',
+      confirmLabel: '删除字体',
+      danger: true,
+      onConfirm: async () => {
+        setFontError(null);
+        setFontBusy(true);
+        try {
+          await removeFontAsset(services.platform, asset);
+          const nextReading =
+            readingDraft.customFontId === asset.id
+              ? { ...readingDraft, customFontId: null }
+              : readingDraft;
+          await persist({
+            fonts: settings.fonts.filter((font) => font.id !== asset.id),
+            reading: nextReading,
+          });
+          setReadingDraft(nextReading);
+        } catch (cause) {
+          setFontError(describe(cause));
+        } finally {
+          setFontBusy(false);
+        }
+      },
+    });
   };
 
   const redownload = async (): Promise<void> => {
@@ -458,7 +389,9 @@ export function SettingsPage() {
         onProgress: (received, total) => {
           const mb = (received / 1024 / 1024).toFixed(1);
           setStatus(
-            total ? `正在下载 ${mb} / ${(total / 1024 / 1024).toFixed(1)} MB…` : `正在下载 ${mb} MB…`,
+            total
+              ? `正在下载 ${mb} / ${(total / 1024 / 1024).toFixed(1)} MB…`
+              : `正在下载 ${mb} MB…`,
           );
         },
       });
@@ -493,561 +426,980 @@ export function SettingsPage() {
   };
 
   return (
-    <div className="flex flex-col gap-6">
-      <PageHeader
-        title="设置"
-        description="只影响这台设备的外观与阅读偏好，不进数据库、不随导出带走。"
-      />
-      <nav aria-label="设置分区" className="flex flex-wrap gap-1.5">
-        {SECTIONS.map((section) => (
-          <button
-            key={section.id}
-            type="button"
-            onClick={() => scrollToSection(section.id)}
-            className="tpr-pressable rounded-full border border-border bg-surface/60 px-3 py-1 text-xs text-muted-foreground transition-colors hover:bg-surface-strong hover:text-foreground"
-          >
-            {section.label}
-          </button>
-        ))}
+    <div className="mx-auto w-full max-w-[1040px]">
+      {/* Page Header */}
+      <header className="mb-4">
+        <h1 className="tpr-font-display m-0 text-[26px] font-bold leading-tight text-[var(--tpr-fg)]">
+          设置
+        </h1>
+        <p className="mt-1.5 mb-0 text-[14px] text-[var(--tpr-muted)]">
+          只影响这台设备的外观与阅读偏好，不进数据库、不随导出带走。
+        </p>
+      </header>
+
+      {/* Sticky Section Anchor Navigation Bar */}
+      <nav className="tpr-anchor-nav" aria-label="设置分区快捷导航">
+        <div className="flex items-center gap-1.5 overflow-x-auto">
+          {SECTIONS.map((section) => (
+            <button
+              key={section.id}
+              type="button"
+              onClick={() => scrollToSection(section.id)}
+              className={`tpr-anchor-pill${activeSection === section.id ? ' is-active' : ''}`}
+            >
+              {section.label}
+            </button>
+          ))}
+        </div>
       </nav>
 
-      {error !== null && <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-600 dark:text-red-300">{error}</p>}
-      {status !== null && <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-700 dark:text-emerald-300">{status}</p>}
-
-      <Panel id="settings-appearance" className="grid scroll-mt-24 gap-4">
-        <SectionHeading
-          title="外观"
-          description="界面风格、配色与明暗互相独立；明暗可与系统同步。"
-        />
-        <div className="grid gap-2">
-          <span className="text-sm font-medium">界面风格</span>
-          <StylePicker
-            value={settings.uiStyle}
-            palette={settings.palette}
-            dark={resolveDark(settings.theme)}
-            onChange={(uiStyle) => void persist({ uiStyle })}
-          />
+      {/* Global Error / Status Banners */}
+      {error !== null ? (
+        <div className="tpr-status-banner tpr-status-banner--danger mb-5" role="alert">
+          <span>{error}</span>
+          <button
+            type="button"
+            className="tpr-btn-icon-only h-7 w-7 shrink-0"
+            aria-label="关闭错误提示"
+            onClick={() => setError(null)}
+          >
+            ×
+          </button>
         </div>
-        <label className="flex items-start gap-2 text-sm">
-          <input
-            type="checkbox"
-            className="mt-1 shrink-0 accent-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
-            checked={settings.reduceMotion}
-            disabled={!ready}
-            onChange={(event) => void persist({ reduceMotion: event.target.checked })}
-          />
-          <span>
-            减少动效
-            <span className="mt-0.5 block text-xs text-muted-foreground">
-              关闭页面切换、列表淡入等动画；系统已开启「减少动态效果」时会自动生效。
-            </span>
-          </span>
-        </label>
-        <div className="grid gap-2">
-          <span className="text-sm font-medium">配色</span>
-          <div className="flex flex-wrap gap-2" role="group" aria-label="配色">
-            {PALETTES.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                aria-label={`配色：${item.label}`}
-                aria-pressed={settings.palette === item.id}
-                disabled={!ready}
-                onClick={() => void persist({ palette: item.id })}
-                className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm transition-colors ${
-                  settings.palette === item.id
-                    ? 'border-accent bg-accent-soft text-foreground'
-                    : 'border-border bg-surface/60 text-muted-foreground hover:bg-surface-strong'
-                }`}
+      ) : null}
+
+      {status !== null ? (
+        <div className="tpr-status-banner tpr-status-banner--success mb-5" role="status">
+          <span>{status}</span>
+          <button
+            type="button"
+            className="tpr-btn-icon-only h-7 w-7 shrink-0"
+            aria-label="关闭状态提示"
+            onClick={() => setStatus(null)}
+          >
+            ×
+          </button>
+        </div>
+      ) : null}
+
+      <div className="flex flex-col gap-6">
+        {/* ==================== 1. 外观 (#settings-appearance) ==================== */}
+        <section
+          id="settings-appearance"
+          className="tpr-paper-card scroll-mt-16 p-6"
+          aria-labelledby="heading-appearance"
+        >
+          <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--tpr-border-soft)] pb-4">
+            <div>
+              <h2
+                id="heading-appearance"
+                className="tpr-font-display m-0 text-[19px] font-bold text-[var(--tpr-fg)]"
               >
-                <span
-                  aria-hidden
-                  className="h-5 w-5 rounded-full border border-black/10 shadow-inner"
-                  style={{ backgroundImage: item.swatch }}
-                />
-                <span className="font-medium text-foreground">{item.label}</span>
-                <span className="text-xs text-muted-foreground">{item.hint}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="grid gap-2">
-          <span className="text-sm font-medium">明暗</span>
-          <div className="flex gap-2" role="group" aria-label="主题">
-            {THEMES.map((item) => (
-              <Button
-                key={item.value}
-                size="sm"
-                variant={settings.theme === item.value ? 'primary' : 'secondary'}
-                aria-pressed={settings.theme === item.value}
-                disabled={!ready}
-                onClick={() => void persist({ theme: item.value })}
-              >
-                {item.label}
-              </Button>
-            ))}
-          </div>
-        </div>
-      </Panel>
-
-      <Panel id="settings-typography" className="grid scroll-mt-24 gap-5">
-        <SectionHeading
-          title="阅读排版"
-          description="只作用于文章正文；足迹与系列进度不受影响。滑动后松手即保存。"
-        />
-        <div className="grid gap-2">
-          <span className="text-sm font-medium">字体</span>
-          <div className="flex flex-wrap gap-2" role="group" aria-label="正文字体">
-            {READING_FONT_FAMILIES.map((item) => (
-              <Button
-                key={item.value}
-                size="sm"
-                variant={readingDraft.customFontId === null && readingDraft.fontFamily === item.value ? 'primary' : 'secondary'}
-                aria-pressed={readingDraft.customFontId === null && readingDraft.fontFamily === item.value}
-                disabled={!ready}
-                onClick={() => chooseReadingFont(item.value)}
-              >
-                {item.label}
-              </Button>
-            ))}
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={!ready || fontBusy || settings.fonts.length >= MAX_READING_FONTS}
-              onClick={() => fontInputRef.current?.click()}
-            >
-              {fontBusy ? '处理中…' : '导入本地字体'}
-            </Button>
-            <span className="text-xs text-muted-foreground">
-              支持 TTF / OTF / WOFF / WOFF2，单个不超过 20 MB；已导入 {settings.fonts.length}/{MAX_READING_FONTS}
-            </span>
-            <input
-              ref={fontInputRef}
-              type="file"
-              accept={FONT_ACCEPT}
-              className="hidden"
-              onChange={(event) => {
-                const file = event.target.files?.[0];
-                event.target.value = '';
-                if (file) void importLocalFont(file);
-              }}
-            />
-          </div>
-          {fontError !== null ? <p className="text-xs text-red-500">{fontError}</p> : null}
-          {settings.fonts.length > 0 ? (
-            <ul className="flex flex-col gap-1.5">
-              {settings.fonts.map((asset) => {
-                const active = readingDraft.customFontId === asset.id;
-                return (
-                  <li
-                    key={asset.id}
-                    className={`flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 ${
-                      active ? 'border-accent bg-accent-soft' : 'border-border'
-                    }`}
-                  >
-                    <span className="min-w-0 truncate text-sm">{asset.name}</span>
-                    <span className="text-[0.65rem] text-muted-foreground">
-                      {asset.format.toUpperCase()} · {asset.importedAt.slice(0, 10)}
-                    </span>
-                    <span className="ml-auto flex items-center gap-1.5">
-                      <Button
-                        size="sm"
-                        variant={active ? 'primary' : 'secondary'}
-                        disabled={!ready || fontBusy}
-                        onClick={() => useLocalFont(asset)}
-                      >
-                        {active ? '使用中' : '使用'}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={!ready || fontBusy}
-                        onClick={() => void deleteLocalFont(asset)}
-                      >
-                        删除
-                      </Button>
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
-          ) : null}
-        </div>
-
-        <div className="grid gap-4 lg:grid-cols-[18rem_1fr]">
-          <div className="grid content-start gap-4">
-            <label className="grid gap-1 text-sm">
-              <span className="flex items-center justify-between">
-                <span className="font-medium">字号</span>
-                <span className="font-mono text-xs text-muted-foreground">{readingDraft.fontSize}px</span>
-              </span>
-              <input
-                type="range"
-                min={14}
-                max={24}
-                step={1}
-                value={readingDraft.fontSize}
-                disabled={!ready}
-                aria-label="正文字号"
-                className="w-full accent-[var(--accent)]"
-                onChange={(event) =>
-                  setReadingDraft((prev) => ({ ...prev, fontSize: Number(event.target.value) }))
-                }
-                onPointerUp={commitReadingDraft}
-                onKeyUp={commitReadingDraft}
-              />
-            </label>
-
-            <label className="grid gap-1 text-sm">
-              <span className="flex items-center justify-between">
-                <span className="font-medium">行间距</span>
-                <span className="font-mono text-xs text-muted-foreground">
-                  {readingDraft.lineHeight.toFixed(2)}
-                </span>
-              </span>
-              <input
-                type="range"
-                min={1.4}
-                max={2.2}
-                step={0.05}
-                value={readingDraft.lineHeight}
-                disabled={!ready}
-                aria-label="正文行间距"
-                className="w-full accent-[var(--accent)]"
-                onChange={(event) =>
-                  setReadingDraft((prev) => ({ ...prev, lineHeight: Number(event.target.value) }))
-                }
-                onPointerUp={commitReadingDraft}
-                onKeyUp={commitReadingDraft}
-              />
-            </label>
-
-            <label className="grid gap-1 text-sm">
-              <span className="flex items-center justify-between">
-                <span className="font-medium">段间距</span>
-                <span className="font-mono text-xs text-muted-foreground">
-                  {readingDraft.paragraphSpacing.toFixed(1)}em
-                </span>
-              </span>
-              <input
-                type="range"
-                min={0}
-                max={2}
-                step={0.1}
-                value={readingDraft.paragraphSpacing}
-                disabled={!ready}
-                aria-label="正文段间距"
-                className="w-full accent-[var(--accent)]"
-                onChange={(event) =>
-                  setReadingDraft((prev) => ({ ...prev, paragraphSpacing: Number(event.target.value) }))
-                }
-                onPointerUp={commitReadingDraft}
-                onKeyUp={commitReadingDraft}
-              />
-            </label>
-          </div>
-
-          <div className="rounded-xl border border-border bg-surface/60 p-4">
-            <div className="mb-2 text-xs text-muted-foreground">预览</div>
-            <div
-              className="reading max-h-64 overflow-y-auto"
-              style={
-                {
-                  '--reading-font-family': fontStack(readingDraft),
-                  '--reading-font-size': `${readingDraft.fontSize}px`,
-                  '--reading-line-height': String(readingDraft.lineHeight),
-                  '--reading-paragraph-gap': `${readingDraft.paragraphSpacing}em`,
-                } as CSSProperties
-              }
-            >
-              <h2>幻想乡的午后</h2>
-              <p>
-                博丽神社的台阶被春日的阳光晒得发暖。灵梦把扫帚靠在柱子上，端起还冒着热气的茶。
+                外观
+              </h2>
+              <p className="mt-1 mb-0 text-[13px] text-[var(--tpr-muted)]">
+                切换浅色与深色模式及动效偏好，所有界面均为纯色纸感表面。
               </p>
-              <p>「今天的香客，大概又只有风吧。」她小声嘟囔，却并不真的在意。</p>
-              <blockquote>段落之间留出呼吸的余地，读起来才不累。</blockquote>
-              <ul>
-                <li>字号随滑杆变化</li>
-                <li>行距与段距各自独立</li>
-              </ul>
+            </div>
+            <span className="tpr-font-mono-num rounded bg-[var(--tpr-surface-warm)] px-2.5 py-1 text-[12px] text-[var(--tpr-fg-2)]">
+              {THEME_LABELS[settings.theme]}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-5 pt-5 md:grid-cols-2">
+            <div>
+              <div className="mb-2 text-[13.5px] font-semibold text-[var(--tpr-fg)]">明暗</div>
+              <fieldset className="tpr-seg-group m-0" aria-label="明暗模式">
+                {THEMES.map((item) => {
+                  const active = settings.theme === item.value;
+                  return (
+                    <button
+                      key={item.value}
+                      type="button"
+                      aria-pressed={active}
+                      disabled={!ready}
+                      onClick={() => void persist({ theme: item.value })}
+                      className={`tpr-seg-btn${active ? ' is-active' : ''}`}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </fieldset>
+              <p className="mt-1.5 mb-0 text-[12px] text-[var(--tpr-muted)]">
+                浅色与深色模式独立校准正文对比度，长时间阅读不刺眼。
+              </p>
+            </div>
+
+            <div className="flex items-start pt-1 md:pt-6">
+              <label className="flex cursor-pointer select-none items-start gap-2.5">
+                <input
+                  type="checkbox"
+                  className="tpr-checkbox mt-0.5"
+                  checked={settings.reduceMotion}
+                  disabled={!ready}
+                  onChange={(event) => void persist({ reduceMotion: event.target.checked })}
+                />
+                <span className="grid gap-0.5">
+                  <span className="text-[13.5px] font-semibold text-[var(--tpr-fg)]">减少动效</span>
+                  <span className="text-[12.5px] text-[var(--tpr-muted)]">
+                    关闭页面切换、列表淡入等动画；系统已开启「减少动态效果」时会自动生效。
+                  </span>
+                </span>
+              </label>
             </div>
           </div>
-        </div>
-      </Panel>
+        </section>
 
-      <Panel className="grid gap-4">
-        <SectionHeading title="编辑器" description="控制编辑器与文章详情页之间的快捷入口。" />
-        <label className="flex items-start gap-2 text-sm">
-          <input
-            type="checkbox"
-            className="mt-1 shrink-0 accent-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
-            checked={settings.showArticleEditorLink}
-            disabled={!ready}
-            onChange={(event) => void persist({ showArticleEditorLink: event.target.checked })}
-          />
-          <span>
-            在文章详情页显示「编辑」入口
-            <span className="mt-0.5 block text-xs text-muted-foreground">
-              默认关闭；开启后可直接从文章页跳到编辑器中的对应文章。
-            </span>
-          </span>
-        </label>
-      </Panel>
-
-      <Panel id="settings-wallpaper" className="grid scroll-mt-24 gap-4">
-        <SectionHeading
-          title="壁纸"
-          description="主界面与文章页各用一张；图片会复制进应用数据目录，不随数据库导出。"
-        />
-        <div className="grid gap-4 lg:grid-cols-2">
-          <WallpaperSlot slot="home" label="主界面壁纸" hint="显示在所有列表页背景" />
-          <WallpaperSlot slot="article" label="文章页壁纸" hint="仅文章详情页背景" />
-        </div>
-      </Panel>
-
-      <Panel id="settings-blocklist" className="grid scroll-mt-24 gap-4">
-        <SectionHeading
-          title="屏蔽标签"
-          description="被屏蔽标签的文章、系列与标签本身会从搜索结果中排除；可在搜索页临时关闭。"
-        />
-        {blocklist.tags.length === 0 ? (
-          <p className="text-sm text-muted-foreground">还没有屏蔽任何标签。</p>
-        ) : (
-          <div className="flex flex-wrap gap-2">
-            {blocklist.tags.map((tag) => (
-              <span
-                key={tag.id}
-                className="inline-flex items-center gap-2 rounded-full border border-border bg-surface/60 px-3 py-1 text-sm"
+        {/* ==================== 2. 阅读排版 (#settings-typography) ==================== */}
+        <section
+          id="settings-typography"
+          className="tpr-paper-card scroll-mt-16 p-6"
+          aria-labelledby="heading-typography"
+        >
+          <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--tpr-border-soft)] pb-4">
+            <div>
+              <h2
+                id="heading-typography"
+                className="tpr-font-display m-0 text-[19px] font-bold text-[var(--tpr-fg)]"
               >
-                <span className={tag.stale ? 'text-muted-foreground line-through' : ''}>#{tag.name}</span>
-                {tag.stale ? <span className="text-[0.65rem] text-muted-foreground">已失效</span> : null}
-                <button
-                  type="button"
-                  aria-label={`取消屏蔽 ${tag.name}`}
-                  className="text-muted-foreground transition-colors hover:text-red-500"
-                  onClick={() => void blocklist.remove(tag.id)}
+                阅读排版
+              </h2>
+              <p className="mt-1 mb-0 text-[13px] text-[var(--tpr-muted)]">
+                只作用于文章正文，右侧预览框实时同步效果；滑动后松手即保存。
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={!ready}
+              onClick={requestResetTypography}
+              className="tpr-btn-ghost min-h-[30px] px-2.5 text-[12px]"
+            >
+              恢复默认排版
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-6 pt-5 lg:grid-cols-12">
+            {/* Left Controls Column */}
+            <div className="flex flex-col gap-5 lg:col-span-6">
+              {/* 2.1 内置字体 (4选1) */}
+              <div>
+                <div className="mb-2 text-[13.5px] font-semibold text-[var(--tpr-fg)]">
+                  内置字体
+                </div>
+                <fieldset
+                  className="m-0 grid grid-cols-2 gap-2 border-0 p-0"
+                  aria-label="内置阅读字体"
                 >
-                  ×
-                </button>
+                  {READING_FONT_FAMILIES.map((item) => {
+                    const active =
+                      readingDraft.customFontId === null && readingDraft.fontFamily === item.value;
+                    return (
+                      <button
+                        key={item.value}
+                        type="button"
+                        aria-pressed={active}
+                        disabled={!ready}
+                        onClick={() => chooseReadingFont(item.value)}
+                        className={`tpr-btn-ghost h-auto justify-between px-3 py-2${active ? ' is-active' : ''}`}
+                      >
+                        <span
+                          style={
+                            item.value === 'serif'
+                              ? { fontFamily: 'var(--tpr-font-display)' }
+                              : item.value === 'kai'
+                                ? { fontFamily: 'var(--tpr-font-kai)' }
+                                : undefined
+                          }
+                        >
+                          {FONT_DISPLAY_LABELS[item.value]}
+                        </span>
+                        <span className="tpr-font-mono-num text-[11px] text-[var(--tpr-muted)]">
+                          {item.value}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </fieldset>
+              </div>
+
+              {/* 2.2 自定义本地字体管理 */}
+              <div className="tpr-paper-well p-3.5">
+                <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[13px] font-semibold text-[var(--tpr-fg)]">
+                      自定义本地字体
+                    </div>
+                    <div className="text-[12px] text-[var(--tpr-muted)]">
+                      支持 <span className="tpr-font-mono-num">.ttf / .otf / .woff / .woff2</span>
+                      ，单个最大 <span className="tpr-font-mono-num">20 MB</span> · 已导入{' '}
+                      <span className="tpr-font-mono-num">
+                        {settings.fonts.length}/{MAX_READING_FONTS}
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!ready || fontBusy || settings.fonts.length >= MAX_READING_FONTS}
+                    onClick={() => fontInputRef.current?.click()}
+                    className="tpr-btn-secondary-accent min-h-[30px] px-3 text-[12.5px]"
+                  >
+                    <svg
+                      className="h-3.5 w-3.5 shrink-0"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M12 5v14M5 12h14" />
+                    </svg>
+                    <span>{fontBusy ? '处理中…' : '导入本地字体'}</span>
+                  </button>
+                  <input
+                    ref={fontInputRef}
+                    type="file"
+                    accept={FONT_ACCEPT}
+                    className="hidden"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      event.target.value = '';
+                      if (file) void importLocalFont(file);
+                    }}
+                  />
+                </div>
+
+                {fontError !== null ? (
+                  <p className="mb-2 text-[12.5px] text-[var(--tpr-danger)]">{fontError}</p>
+                ) : null}
+
+                {settings.fonts.length === 0 ? (
+                  <div className="py-1 text-[12.5px] text-[var(--tpr-muted)]">
+                    尚未导入自定义本地字体。
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-2">
+                    {settings.fonts.map((asset) => {
+                      const active = readingDraft.customFontId === asset.id;
+                      return (
+                        <div
+                          key={asset.id}
+                          className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 ${
+                            active
+                              ? 'border-[var(--tpr-accent-border)] bg-[var(--tpr-accent-soft)]'
+                              : 'border-[var(--tpr-border-soft)] bg-[var(--tpr-surface)]'
+                          }`}
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span className="tpr-truncate text-[13px] font-medium text-[var(--tpr-fg)]">
+                              {asset.name}
+                            </span>
+                            <span className="tpr-font-mono-num shrink-0 rounded border border-[var(--tpr-border-soft)] bg-[var(--tpr-surface-warm)] px-1.5 py-0.5 text-[11px] text-[var(--tpr-fg-2)]">
+                              {asset.format.toUpperCase()}
+                            </span>
+                            <span className="tpr-font-mono-num shrink-0 text-[11.5px] text-[var(--tpr-muted)]">
+                              {asset.importedAt.slice(0, 10)}
+                            </span>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={!ready || fontBusy}
+                              onClick={() => applyLocalFont(asset)}
+                              className={
+                                active
+                                  ? 'tpr-btn-primary min-h-[28px] px-2.5 text-[12px]'
+                                  : 'tpr-btn-ghost min-h-[28px] px-2.5 text-[12px]'
+                              }
+                            >
+                              {active ? '使用中' : '使用'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!ready || fontBusy}
+                              onClick={() => requestDeleteLocalFont(asset)}
+                              className="tpr-btn-danger-ghost min-h-[28px] px-2 text-[12px]"
+                            >
+                              删除
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* 2.3 三组范围滑块 */}
+              <div className="flex flex-col gap-4 pt-1">
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <label
+                      htmlFor="rangeFontSize"
+                      className="text-[13.5px] font-semibold text-[var(--tpr-fg)]"
+                    >
+                      正文字号
+                    </label>
+                    <span className="tpr-font-mono-num text-[13px] font-semibold text-[var(--tpr-accent-text)]">
+                      {readingDraft.fontSize}px
+                    </span>
+                  </div>
+                  <input
+                    id="rangeFontSize"
+                    type="range"
+                    min={14}
+                    max={24}
+                    step={1}
+                    value={readingDraft.fontSize}
+                    disabled={!ready}
+                    aria-label="正文字号"
+                    className="tpr-range"
+                    onChange={(event) =>
+                      setReadingDraft((prev) => ({ ...prev, fontSize: Number(event.target.value) }))
+                    }
+                    onPointerUp={commitReadingDraft}
+                    onKeyUp={commitReadingDraft}
+                  />
+                  <div className="tpr-font-mono-num mt-1 flex justify-between text-[11px] text-[var(--tpr-muted)]">
+                    <span>14px</span>
+                    <span>18px</span>
+                    <span>24px</span>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <label
+                      htmlFor="rangeLineHeight"
+                      className="text-[13.5px] font-semibold text-[var(--tpr-fg)]"
+                    >
+                      行间距
+                    </label>
+                    <span className="tpr-font-mono-num text-[13px] font-semibold text-[var(--tpr-accent-text)]">
+                      {readingDraft.lineHeight.toFixed(2)}
+                    </span>
+                  </div>
+                  <input
+                    id="rangeLineHeight"
+                    type="range"
+                    min={1.4}
+                    max={2.2}
+                    step={0.05}
+                    value={readingDraft.lineHeight}
+                    disabled={!ready}
+                    aria-label="正文行间距"
+                    className="tpr-range"
+                    onChange={(event) =>
+                      setReadingDraft((prev) => ({
+                        ...prev,
+                        lineHeight: Number(event.target.value),
+                      }))
+                    }
+                    onPointerUp={commitReadingDraft}
+                    onKeyUp={commitReadingDraft}
+                  />
+                  <div className="tpr-font-mono-num mt-1 flex justify-between text-[11px] text-[var(--tpr-muted)]">
+                    <span>1.40</span>
+                    <span>1.80</span>
+                    <span>2.20</span>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <label
+                      htmlFor="rangeParaSpace"
+                      className="text-[13.5px] font-semibold text-[var(--tpr-fg)]"
+                    >
+                      段间距
+                    </label>
+                    <span className="tpr-font-mono-num text-[13px] font-semibold text-[var(--tpr-accent-text)]">
+                      {readingDraft.paragraphSpacing.toFixed(1)}em
+                    </span>
+                  </div>
+                  <input
+                    id="rangeParaSpace"
+                    type="range"
+                    min={0}
+                    max={2}
+                    step={0.1}
+                    value={readingDraft.paragraphSpacing}
+                    disabled={!ready}
+                    aria-label="正文段间距"
+                    className="tpr-range"
+                    onChange={(event) =>
+                      setReadingDraft((prev) => ({
+                        ...prev,
+                        paragraphSpacing: Number(event.target.value),
+                      }))
+                    }
+                    onPointerUp={commitReadingDraft}
+                    onKeyUp={commitReadingDraft}
+                  />
+                  <div className="tpr-font-mono-num mt-1 flex justify-between text-[11px] text-[var(--tpr-muted)]">
+                    <span>0.0em</span>
+                    <span>1.0em</span>
+                    <span>2.0em</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Right Live Typography Preview Column */}
+            <div className="flex flex-col lg:col-span-6">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <span className="text-[13px] font-semibold text-[var(--tpr-fg)]">实时排版预览</span>
+                <span className="tpr-font-mono-num tpr-truncate text-[12px] text-[var(--tpr-muted)]">
+                  当前字体：{activeFontLabel}
+                </span>
+              </div>
+              <article
+                className="tpr-typo-preview-box flex-1"
+                aria-label="阅读排版实时预览"
+                style={
+                  {
+                    '--reading-font-family': fontStack(readingDraft),
+                    '--reading-font-size': `${readingDraft.fontSize}px`,
+                    '--reading-line-height': String(readingDraft.lineHeight),
+                    '--reading-paragraph-gap': `${readingDraft.paragraphSpacing}em`,
+                  } as CSSProperties
+                }
+              >
+                <h4>幻想乡的午后</h4>
+                <p>
+                  博丽神社的台阶被春日的阳光晒得发暖。灵梦把扫帚靠在柱子上，端起还冒着热气的茶，雾气在微凉的空气里慢慢散开。
+                </p>
+                <p>
+                  「今天的香客，大概又只有风吧。」她小声嘟囔，却并不真的在意，任由日影沿着木板一寸寸移向西边。
+                </p>
+                <blockquote>段落之间留出呼吸的余地，读起来才不累。</blockquote>
+                <ul>
+                  <li>字号随滑杆实时变化</li>
+                  <li>行距与段距各自独立调节</li>
+                </ul>
+              </article>
+            </div>
+          </div>
+        </section>
+
+        {/* ==================== 3. 编辑器入口（独立轻量面板） ==================== */}
+        <section className="tpr-paper-card px-6 py-5" aria-labelledby="heading-editor-entry">
+          <div className="flex items-start justify-between gap-4">
+            <label className="flex flex-1 cursor-pointer select-none items-start gap-3">
+              <input
+                type="checkbox"
+                className="tpr-checkbox mt-0.5"
+                checked={settings.showArticleEditorLink}
+                disabled={!ready}
+                onChange={(event) => void persist({ showArticleEditorLink: event.target.checked })}
+              />
+              <span className="grid gap-0.5">
+                <span
+                  id="heading-editor-entry"
+                  className="text-[15px] font-semibold text-[var(--tpr-fg)]"
+                >
+                  在文章详情页显示「编辑」入口
+                </span>
+                <span className="text-[13px] text-[var(--tpr-muted)]">
+                  默认关闭。开启后，可直接从文章详情页跳转至编辑器中的对应文章条目。
+                </span>
               </span>
-            ))}
-            <Button
-              size="sm"
-              variant="ghost"
-              className="text-muted-foreground"
-              onClick={() => {
-                if (window.confirm('确定清空屏蔽列表？')) void blocklist.clear();
-              }}
+            </label>
+            <span
+              className={`tpr-font-mono-num shrink-0 rounded px-2 py-0.5 text-[12px] ${
+                settings.showArticleEditorLink
+                  ? 'bg-[var(--tpr-accent-soft)] text-[var(--tpr-accent-text)]'
+                  : 'bg-[var(--tpr-surface-warm)] text-[var(--tpr-muted)]'
+              }`}
+            >
+              {settings.showArticleEditorLink ? '已开启' : '已关闭'}
+            </span>
+          </div>
+        </section>
+
+        {/* ==================== 4. 屏蔽标签 (#settings-blocklist) ==================== */}
+        <section
+          id="settings-blocklist"
+          className="tpr-paper-card scroll-mt-16 p-6"
+          aria-labelledby="heading-blocklist"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--tpr-border-soft)] pb-4">
+            <div>
+              <h2
+                id="heading-blocklist"
+                className="tpr-font-display m-0 text-[19px] font-bold text-[var(--tpr-fg)]"
+              >
+                屏蔽标签
+              </h2>
+              <p className="mt-1 mb-0 text-[13px] text-[var(--tpr-muted)]">
+                被屏蔽标签的文章、系列与标签本身会从搜索结果与列表中排除；可在搜索页临时关闭。
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={blocklist.tags.length === 0}
+              onClick={() =>
+                setConfirmState({
+                  title: '确认清空屏蔽列表？',
+                  body: `将取消全部 ${blocklist.tags.length} 个已屏蔽标签，相关作品会重新在列表与搜索结果中显示。`,
+                  confirmLabel: '全部取消',
+                  danger: true,
+                  onConfirm: () => blocklist.clear(),
+                })
+              }
+              className="tpr-btn-danger-ghost"
             >
               全部取消
-            </Button>
+            </button>
           </div>
-        )}
 
-        <div className="grid gap-2 border-t border-border pt-3">
-          <span className="text-sm font-medium">添加屏蔽标签</span>
-          <input
-            aria-label="搜索要屏蔽的标签"
-            className={inputClass}
-            value={tagQuery}
-            onChange={(event) => setTagQuery(event.target.value)}
-            placeholder="输入标签名称或别名…"
-            disabled={!snapshot}
-          />
-          <div className="flex max-h-44 flex-wrap gap-2 overflow-y-auto">
-            {availableTags.map((tag) => (
-              <button
-                key={tag.id}
-                type="button"
-                onClick={() => void blocklist.toggle({ id: tag.id, name: tag.name })}
-                className="rounded-full border border-border px-3 py-1 text-xs text-muted-foreground transition-colors hover:border-red-400 hover:text-red-500"
-              >
-                + {tag.name}
-              </button>
-            ))}
-            {snapshot && availableTags.length === 0 ? (
-              <span className="text-xs text-muted-foreground">没有匹配的可添加标签。</span>
-            ) : null}
-            {!snapshot ? (
-              <span className="text-xs text-muted-foreground">先导入数据库，才能选择标签。</span>
-            ) : null}
-          </div>
-        </div>
-      </Panel>
-
-      <Panel id="settings-source" className="grid scroll-mt-24 gap-4">
-        <SectionHeading
-          title="数据库源"
-          description="「检查更新 / 重新下载」与导入页共用这个地址；内置默认指向本项目的 GitHub 最新 Release。"
-        />
-        <label className="grid gap-1 text-sm">
-          <span className="font-medium">默认数据库源</span>
-          <input
-            aria-label="默认数据库源"
-            className={inputClass}
-            value={source}
-            onChange={(event) => setSource(event.target.value)}
-            placeholder={DEFAULT_DATABASE_SOURCE}
-            disabled={!ready}
-          />
-          <span className="text-xs text-muted-foreground">
-            `/import` 会预填这个地址；支持 `owner/repo`、仓库地址、release 地址与资产直链。
-          </span>
-        </label>
-
-        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          <span className="break-all font-mono">{DEFAULT_DATABASE_SOURCE}</span>
-          <Button size="sm" variant="ghost" disabled={!ready} onClick={() => setSource(DEFAULT_DATABASE_SOURCE)}>
-            恢复内置默认
-          </Button>
-        </div>
-
-        <div className="flex flex-wrap gap-2">
-          <Button variant="primary" onClick={() => void persist({ defaultSource: source })}>
-            保存
-          </Button>
-          <Button disabled={checking} onClick={() => void checkUpdate()}>
-            {checking ? '检查中…' : '检查更新'}
-          </Button>
-          <Button disabled={library.busy} onClick={() => void redownload()}>
-            {library.busy ? '导入中…' : '重新下载并导入'}
-          </Button>
-        </div>
-
-        {update !== null && (
-          <div className="rounded-lg border border-border bg-muted/40 px-4 py-3 text-sm">
-            <p>
-              源：<span className="font-mono">{update.owner}/{update.repo}</span>
-              {update.assetName ? `（${update.assetName}）` : '（没有 .tpr 资产）'}
-            </p>
-            <p className="mt-1">
-              当前版本：<span className="font-mono">{update.current ?? '未导入数据库'}</span> · 最新版本：
-              <span className="font-mono">{update.latest}</span>
-            </p>
-            <p className="mt-1 font-medium">
-              {update.upToDate ? '已是最新版本。' : '有新版本可用，可点「重新下载并导入」。'}
-            </p>
-          </div>
-        )}
-
-        <div className="grid gap-3 rounded-lg border border-border bg-surface/50 p-4">
-          <p className="text-sm font-medium">自动更新</p>
-          <label className="flex items-start gap-2 text-sm">
-            <input
-              type="checkbox"
-              className="mt-1 shrink-0 accent-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
-              checked={settings.autoCheckDatabaseUpdate}
-              disabled={!ready}
-              onChange={(event) =>
-                void persist({ autoCheckDatabaseUpdate: event.target.checked })
-              }
-            />
-            <span>
-              启动时自动检查数据库更新
-              <span className="mt-0.5 block text-xs text-muted-foreground">
-                只检查并提示，不会覆盖当前数据库；检查失败会静默忽略。
-              </span>
-            </span>
-          </label>
-          <label className="flex items-start gap-2 text-sm">
-            <input
-              type="checkbox"
-              className="mt-1 shrink-0 accent-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
-              checked={settings.autoImportDatabaseUpdate}
-              disabled={!ready || !settings.autoCheckDatabaseUpdate}
-              onChange={(event) =>
-                void persist({ autoImportDatabaseUpdate: event.target.checked })
-              }
-            />
-            <span>
-              发现更新后自动下载并导入
-              <span className="mt-0.5 block text-xs text-muted-foreground">
-                会用新数据库覆盖当前库的内容；默认关闭，建议先备份再开启。
-              </span>
-            </span>
-          </label>
-        </div>
-      </Panel>
-
-      <Panel className="grid gap-3">
-        <SectionHeading title="项目仓库" description="源码、发布记录与问题反馈都在 GitHub 上。" />
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="primary" onClick={() => void openRepository()}>
-            喜欢就给个star⭐吧
-          </Button>
-          <span className="break-all font-mono text-xs text-muted-foreground">{REPOSITORY_URL}</span>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          遇到问题或想要新功能，欢迎到仓库提 Issue；如果它帮到了你，点一下 Star 就是最大的支持。
-        </p>
-        {repoError !== null && <p className="text-xs text-red-500">{repoError}</p>}
-      </Panel>
-
-      <Panel id="settings-app-update" className="grid scroll-mt-24 gap-3">
-        <SectionHeading
-          title="程序更新"
-          description="从 GitHub Release 的程序资产名中解析最新版本，并与当前 exe 版本比较。"
-        />
-        <div className="flex flex-wrap items-center gap-3 text-sm">
-          <span>
-            当前程序版本：<span className="font-mono">{appVersion}</span>
-          </span>
-          <Button disabled={appChecking} onClick={() => void checkAppUpdate()}>
-            {appChecking ? '检查中…' : '检查程序更新'}
-          </Button>
-        </div>
-        {appError !== null ? (
-          <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-600 dark:text-red-300">
-            {appError}
-          </p>
-        ) : null}
-        {appUpdate !== null ? (
-          <div className="rounded-lg border border-border bg-muted/40 px-4 py-3 text-sm">
-            <p className="font-medium">
-              {appUpdate.upToDate
-                ? `已是最新版本（${appUpdate.latest}）`
-                : `发现新版本 ${appUpdate.latest}`}
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              当前版本 {appUpdate.current ?? '未知'}
-              {appUpdate.publishedAt ? ` · 发布于 ${appUpdate.publishedAt.slice(0, 10)}` : ''}
-            </p>
-            {appUpdate.upToDate ? null : (
-              <div className="mt-3 flex flex-wrap gap-2">
-                <Button size="sm" variant="primary" onClick={() => void openAppLink(appUpdate.releaseUrl)}>
-                  打开发布页
-                </Button>
-                {appUpdate.setup ? (
-                  <Button size="sm" onClick={() => void openAppLink(appUpdate.setup?.url ?? appUpdate.releaseUrl)}>
-                    下载安装版
-                  </Button>
-                ) : null}
-                {appUpdate.portable ? (
-                  <Button size="sm" onClick={() => void openAppLink(appUpdate.portable?.url ?? appUpdate.releaseUrl)}>
-                    下载免安装版
-                  </Button>
-                ) : null}
+          <div className="flex flex-col gap-5 pt-5">
+            {/* 已屏蔽列表 */}
+            <div>
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-[13px] font-semibold text-[var(--tpr-fg)]">
+                  已屏蔽标签{' '}
+                  <span className="tpr-font-mono-num font-normal text-[var(--tpr-muted)]">
+                    ({blocklist.tags.length})
+                  </span>
+                </span>
               </div>
-            )}
-          </div>
-        ) : null}
-      </Panel>
+              {blocklist.tags.length === 0 ? (
+                <div className="tpr-paper-well px-4 py-3 text-[13px] text-[var(--tpr-muted)]">
+                  当前没有屏蔽任何标签。在下方搜索或点击候选标签即可添加屏蔽。
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {blocklist.tags.map((tag) => (
+                    <span key={tag.id} className={`tpr-block-pill${tag.stale ? ' is-stale' : ''}`}>
+                      <span className={tag.stale ? 'line-through' : ''}>#{tag.name}</span>
+                      {tag.stale ? (
+                        <span className="rounded border border-[var(--tpr-stale-border)] bg-[var(--tpr-surface)] px-1.5 text-[10.5px] text-[var(--tpr-stale-fg)]">
+                          已失效
+                        </span>
+                      ) : null}
+                      <button
+                        type="button"
+                        aria-label={`取消屏蔽 ${tag.name}`}
+                        className="tpr-block-pill-remove"
+                        onClick={() => void blocklist.remove(tag.id)}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
 
-      <Panel id="settings-about" className="grid scroll-mt-24 gap-3">
-        <SectionHeading
-          title="关于"
-          description="确认当前跑的是安装版还是免安装版；版本号来自 exe 自身，不是仓库里的 package.json。"
-        />
-        <dl className="grid gap-2 text-sm">
-          <div className="flex flex-wrap gap-2">
-            <dt className="w-20 shrink-0 text-muted-foreground">版本</dt>
-            <dd className="font-mono">{runtime?.version ?? '—'}</dd>
+            {/* 添加屏蔽标签 */}
+            <div className="border-t border-[var(--tpr-border-soft)] pt-3">
+              <label
+                htmlFor="blockTagSearchInput"
+                className="mb-2 block text-[13px] font-semibold text-[var(--tpr-fg)]"
+              >
+                添加屏蔽标签
+              </label>
+              <div className="relative max-w-[420px]">
+                <svg
+                  className="pointer-events-none absolute top-1/2 left-3 h-[15px] w-[15px] -translate-y-1/2 text-[var(--tpr-muted)]"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="11" cy="11" r="7.5" />
+                  <path d="M20 20l-3.8-3.8" />
+                </svg>
+                <input
+                  id="blockTagSearchInput"
+                  aria-label="搜索要屏蔽的标签"
+                  type="text"
+                  className="tpr-paper-input pl-9"
+                  value={tagQuery}
+                  onChange={(event) => setTagQuery(event.target.value)}
+                  placeholder="输入标签名称或别名…"
+                  disabled={!snapshot}
+                  autoComplete="off"
+                />
+              </div>
+              <div className="mt-3">
+                {snapshot ? (
+                  <>
+                    <div className="mb-2 text-[12px] text-[var(--tpr-muted)]">
+                      点击候选标签直接加入屏蔽列表：
+                    </div>
+                    {availableTags.length === 0 ? (
+                      <div className="py-1 text-[12.5px] text-[var(--tpr-muted)]">
+                        没有匹配的未屏蔽候选标签。
+                      </div>
+                    ) : (
+                      <div className="flex max-h-44 flex-wrap gap-2 overflow-y-auto">
+                        {availableTags.map((tag) => (
+                          <button
+                            key={tag.id}
+                            type="button"
+                            onClick={() => void blocklist.toggle({ id: tag.id, name: tag.name })}
+                            className="tpr-candidate-pill"
+                          >
+                            <span className="text-[var(--tpr-muted)]">+</span>
+                            <span>#{tag.name}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="py-1 text-[12.5px] text-[var(--tpr-muted)]">
+                    先导入数据库，才能选择标签。
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <dt className="w-20 shrink-0 text-muted-foreground">运行方式</dt>
+        </section>
+
+        {/* ==================== 5. 数据库源 (#settings-source) ==================== */}
+        <section
+          id="settings-source"
+          className="tpr-paper-card scroll-mt-16 p-6"
+          aria-labelledby="heading-source"
+        >
+          <div className="border-b border-[var(--tpr-border-soft)] pb-4">
+            <h2
+              id="heading-source"
+              className="tpr-font-display m-0 text-[19px] font-bold text-[var(--tpr-fg)]"
+            >
+              数据库源
+            </h2>
+            <p className="mt-1 mb-0 text-[13px] text-[var(--tpr-muted)]">
+              配置默认同步仓库或发布资产地址，支持{' '}
+              <span className="tpr-font-mono-num">owner/repo</span>、GitHub 仓库地址、Release
+              页面地址与资产直链。
+            </p>
+          </div>
+
+          <div className="flex flex-col gap-5 pt-5">
+            <div>
+              <label
+                htmlFor="dbSourceInput"
+                className="mb-2 block text-[13.5px] font-semibold text-[var(--tpr-fg)]"
+              >
+                默认数据库源
+              </label>
+              <input
+                id="dbSourceInput"
+                aria-label="默认数据库源"
+                type="text"
+                className="tpr-paper-input tpr-font-mono-num text-[13px]"
+                value={source}
+                onChange={(event) => setSource(event.target.value)}
+                placeholder={DEFAULT_DATABASE_SOURCE}
+                disabled={!ready}
+              />
+              <div className="mt-1.5 text-[12.5px] text-[var(--tpr-muted)]">
+                内置默认源：
+                <span className="tpr-font-mono-num break-all">{DEFAULT_DATABASE_SOURCE}</span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={!ready}
+                onClick={() => setSource(DEFAULT_DATABASE_SOURCE)}
+                className="tpr-btn-ghost min-h-[36px]"
+              >
+                恢复内置默认
+              </button>
+              <button
+                type="button"
+                disabled={!ready}
+                onClick={() => void persist({ defaultSource: source })}
+                className="tpr-btn-primary min-h-[36px] px-4 text-[13.5px]"
+              >
+                保存
+              </button>
+              <button
+                type="button"
+                disabled={checking}
+                onClick={() => void checkUpdate()}
+                className="tpr-btn-secondary-accent min-h-[36px] px-3.5 text-[13.5px]"
+              >
+                {checking ? '检查中…' : '检查更新'}
+              </button>
+              <button
+                type="button"
+                disabled={library.busy}
+                onClick={() => void redownload()}
+                className="tpr-btn-ghost min-h-[36px]"
+              >
+                {library.busy ? '导入中…' : '重新下载并导入'}
+              </button>
+            </div>
+
+            {update !== null ? (
+              <div
+                className={`rounded-lg border px-4 py-3 text-[13.5px] ${
+                  update.upToDate
+                    ? 'border-[var(--tpr-success-border)] bg-[var(--tpr-success-soft)] text-[var(--tpr-fg)]'
+                    : 'border-[var(--tpr-accent-border)] bg-[var(--tpr-accent-soft)] text-[var(--tpr-fg)]'
+                }`}
+              >
+                <p className="m-0">
+                  源：
+                  <span className="tpr-font-mono-num">
+                    {update.owner}/{update.repo}
+                  </span>
+                  {update.assetName ? `（${update.assetName}）` : '（没有 .tpr 资产）'}
+                </p>
+                <p className="mt-1 mb-0 text-[13px] text-[var(--tpr-fg-2)]">
+                  当前版本：
+                  <span className="tpr-font-mono-num">{update.current ?? '未导入数据库'}</span> ·
+                  最新版本：<span className="tpr-font-mono-num">{update.latest}</span>
+                </p>
+                <p className="mt-1.5 mb-0 font-semibold">
+                  {update.upToDate ? '已是最新版本。' : '有新版本可用，可点「重新下载并导入」。'}
+                </p>
+              </div>
+            ) : null}
+
+            {/* 自动更新子区 */}
+            <div className="tpr-paper-well flex flex-col gap-3 p-4">
+              <div className="text-[13px] font-semibold text-[var(--tpr-fg)]">自动更新</div>
+              <label className="flex cursor-pointer select-none items-start gap-2.5">
+                <input
+                  type="checkbox"
+                  className="tpr-checkbox mt-0.5"
+                  checked={settings.autoCheckDatabaseUpdate}
+                  disabled={!ready}
+                  onChange={(event) =>
+                    void persist({ autoCheckDatabaseUpdate: event.target.checked })
+                  }
+                />
+                <span className="grid gap-0.5">
+                  <span className="text-[13.5px] font-medium text-[var(--tpr-fg)]">
+                    启动时自动检查数据库更新
+                  </span>
+                  <span className="text-[12.5px] text-[var(--tpr-muted)]">
+                    只检查远端版本并在界面提示，不会静默覆盖当前本地库；检查失败会静默忽略。
+                  </span>
+                </span>
+              </label>
+
+              <label
+                className={`flex select-none items-start gap-2.5 pl-6 ${
+                  !ready || !settings.autoCheckDatabaseUpdate
+                    ? 'cursor-not-allowed opacity-55'
+                    : 'cursor-pointer'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  className="tpr-checkbox mt-0.5"
+                  checked={settings.autoImportDatabaseUpdate}
+                  disabled={!ready || !settings.autoCheckDatabaseUpdate}
+                  onChange={(event) =>
+                    void persist({ autoImportDatabaseUpdate: event.target.checked })
+                  }
+                />
+                <span className="grid gap-0.5">
+                  <span className="text-[13.5px] font-medium text-[var(--tpr-fg)]">
+                    发现更新后自动下载并导入
+                  </span>
+                  <span className="text-[12.5px] text-[var(--tpr-muted)]">
+                    需先勾选「启动时自动检查数据库更新」方可启用；会用新数据库覆盖当前库内容，建议先备份。
+                  </span>
+                </span>
+              </label>
+            </div>
+          </div>
+        </section>
+
+        {/* ==================== 6. 项目仓库（独立轻量面板） ==================== */}
+        <section className="tpr-paper-card px-6 py-5" aria-labelledby="heading-repo">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="min-w-0">
+              <h2
+                id="heading-repo"
+                className="tpr-font-display m-0 text-[17px] font-bold text-[var(--tpr-fg)]"
+              >
+                项目仓库
+              </h2>
+              <div className="tpr-font-mono-num tpr-truncate mt-1 text-[13px] text-[var(--tpr-muted)]">
+                {REPOSITORY_URL}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void openRepository()}
+              className="tpr-btn-secondary-accent min-h-[36px] px-3.5 text-[13.5px]"
+            >
+              <span>喜欢就给个star⭐吧</span>
+              <svg
+                className="h-3.5 w-3.5 shrink-0"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+                <polyline points="15 3 21 3 21 9" />
+                <line x1="10" y1="14" x2="21" y2="3" />
+              </svg>
+            </button>
+          </div>
+          {repoError !== null ? (
+            <p className="mt-2 mb-0 text-[12.5px] text-[var(--tpr-danger)]">{repoError}</p>
+          ) : null}
+        </section>
+
+        {/* ==================== 7. 程序更新 (#settings-app-update) ==================== */}
+        <section
+          id="settings-app-update"
+          className="tpr-paper-card scroll-mt-16 p-6"
+          aria-labelledby="heading-app-update"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--tpr-border-soft)] pb-4">
+            <div>
+              <h2
+                id="heading-app-update"
+                className="tpr-font-display m-0 text-[19px] font-bold text-[var(--tpr-fg)]"
+              >
+                程序更新
+              </h2>
+              <p className="mt-1 mb-0 text-[13px] text-[var(--tpr-muted)]">
+                当前版本：
+                <span className="tpr-font-mono-num font-semibold text-[var(--tpr-fg)]">
+                  v{appVersion}
+                </span>
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={appChecking}
+              onClick={() => void checkAppUpdate()}
+              className="tpr-btn-ghost"
+            >
+              <svg
+                className="h-[15px] w-[15px] shrink-0"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <polyline points="23 4 23 10 17 10" />
+                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+              </svg>
+              <span>{appChecking ? '检查中…' : '检查程序更新'}</span>
+            </button>
+          </div>
+
+          {appError !== null ? (
+            <div className="tpr-status-banner tpr-status-banner--danger mt-4">{appError}</div>
+          ) : null}
+
+          {appUpdate !== null ? (
+            appUpdate.upToDate ? (
+              <div className="mt-4 rounded-lg border border-[var(--tpr-success-border)] bg-[var(--tpr-success-soft)] p-4 text-[13.5px] text-[var(--tpr-fg)]">
+                <div className="font-semibold">已是最新版本（{appUpdate.latest}）</div>
+                <p className="mt-1 mb-0 text-[12.5px] text-[var(--tpr-fg-2)]">
+                  当前版本 {appUpdate.current ?? '未知'}
+                  {appUpdate.publishedAt ? ` · 发布于 ${appUpdate.publishedAt.slice(0, 10)}` : ''}
+                </p>
+              </div>
+            ) : (
+              <div className="mt-4 rounded-lg border border-[var(--tpr-accent-border)] bg-[var(--tpr-accent-soft)] p-4">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className="inline-block h-2 w-2 rounded-full bg-[var(--tpr-accent)]"
+                      aria-hidden="true"
+                    />
+                    <span className="text-[14px] font-semibold text-[var(--tpr-fg)]">
+                      检测到新版本{' '}
+                      <span className="tpr-font-mono-num text-[var(--tpr-accent-text)]">
+                        {appUpdate.latest}
+                      </span>
+                    </span>
+                  </div>
+                  {appUpdate.publishedAt ? (
+                    <span className="tpr-font-mono-num text-[12px] text-[var(--tpr-muted)]">
+                      发布于 {appUpdate.publishedAt.slice(0, 10)}
+                    </span>
+                  ) : null}
+                </div>
+                <p className="mt-0 mb-3.5 text-[13px] text-[var(--tpr-fg-2)]">
+                  当前版本 {appUpdate.current ?? '未知'}，可前往发布页或直接下载新版安装包。
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void openAppLink(appUpdate.releaseUrl)}
+                    className="tpr-btn-ghost min-h-[34px]"
+                  >
+                    打开发布页
+                  </button>
+                  {appUpdate.setup ? (
+                    <button
+                      type="button"
+                      onClick={() => void openAppLink(appUpdate.setup?.url ?? appUpdate.releaseUrl)}
+                      className="tpr-btn-primary min-h-[34px] px-3.5 text-[13px]"
+                    >
+                      下载安装版
+                    </button>
+                  ) : null}
+                  {appUpdate.portable ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void openAppLink(appUpdate.portable?.url ?? appUpdate.releaseUrl)
+                      }
+                      className="tpr-btn-secondary-accent min-h-[34px] px-3.5 text-[13px]"
+                    >
+                      下载免安装版
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            )
+          ) : null}
+        </section>
+
+        {/* ==================== 8. 关于 (#settings-about) ==================== */}
+        <section
+          id="settings-about"
+          className="tpr-paper-card scroll-mt-16 p-6"
+          aria-labelledby="heading-about"
+        >
+          <div className="pb-4">
+            <h2
+              id="heading-about"
+              className="tpr-font-display m-0 text-[19px] font-bold text-[var(--tpr-fg)]"
+            >
+              关于
+            </h2>
+            <p className="mt-1 mb-0 text-[13px] text-[var(--tpr-muted)]">
+              当前桌面客户端的运行环境与本地目录信息；版本号来自程序自身。
+            </p>
+          </div>
+
+          <dl className="tpr-info-dl">
+            <dt>版本</dt>
+            <dd className="tpr-font-mono-num">{runtime?.version ?? appVersion ?? '—'}</dd>
+
+            <dt>运行方式</dt>
             <dd>
               {runtime
                 ? runtime.mode === 'installed'
@@ -1059,114 +1411,269 @@ export function SettingsPage() {
                     ? '读取失败（详情见控制台）'
                     : '浏览器预览（无 Tauri）'}
             </dd>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <dt className="w-20 shrink-0 text-muted-foreground">平台类型</dt>
-            <dd>{hasTauriInvoke() ? '桌面端（Tauri）' : '浏览器预览'}</dd>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <dt className="w-20 shrink-0 text-muted-foreground">程序路径</dt>
-            <dd className="break-all font-mono text-xs">{runtime?.exePath ?? '—'}</dd>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <dt className="w-20 shrink-0 text-muted-foreground">数据目录</dt>
-            <dd className="break-all font-mono text-xs">{runtime?.dataDir ?? services.platform.paths.dataDir}</dd>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <dt className="w-20 shrink-0 text-muted-foreground">安装版</dt>
-            <dd className="break-all font-mono text-xs">
+
+            <dt>平台类型</dt>
+            <dd>{hasTauriInvoke() ? '桌面端 Tauri' : '浏览器预览'}</dd>
+
+            <dt>程序路径</dt>
+            <dd className="tpr-font-mono-num text-[12.5px]">{runtime?.exePath ?? '—'}</dd>
+
+            <dt>数据目录</dt>
+            <dd className="tpr-font-mono-num text-[12.5px]">
+              {runtime?.dataDir ?? services.platform.paths.dataDir}
+            </dd>
+
+            <dt>安装版状态</dt>
+            <dd className="text-[13px]">
               {runtime?.install
                 ? `${runtime.install.version || '未知版本'} · ${runtime.install.location}`
                 : '未安装（当前为免安装版，或本机没有注册表记录）'}
             </dd>
-          </div>
-        </dl>
-        {runtime?.install && runtime.install.version && runtime.install.version !== runtime.version ? (
-          <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
-            安装版仍是 {runtime.install.version}，与当前 {runtime.version} 不一致。双击仓库根目录的
-            「发布更新.cmd」可一次性重建并覆盖两版。
-          </p>
-        ) : null}
-        <p className="text-xs text-muted-foreground">
-          升级：双击仓库根目录「发布更新.cmd」，或执行 `corepack pnpm release` —— 会重建、覆盖安装版、刷新
-          `dist/portable/` 免安装目录，并核对两版版本号。
-        </p>
-        <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
-          <Button size="sm" onClick={() => startTour('basic')}>
-            重新查看新手教程
-          </Button>
-          <span className="text-xs text-muted-foreground">两章九步，随时可以重看。</span>
-        </div>
-      </Panel>
+          </dl>
 
-      <Panel className="grid gap-3">
-        <SectionHeading
-          title="当前数据库"
-          description="名称只影响界面显示与导出文件名；databaseId、目录结构与文章数据都不变。"
-        />
-        {snapshot ? (
-          <form
-            className="grid gap-3"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void renameDatabase();
-            }}
+          {runtime?.install?.version && runtime.install.version !== runtime.version ? (
+            <div className="tpr-status-banner tpr-status-banner--warn mt-4 text-[12.5px]">
+              安装版仍是 {runtime.install.version}，与当前 {runtime.version}{' '}
+              不一致。双击仓库根目录的 「发布更新.cmd」可一次性重建并覆盖两版。
+            </div>
+          ) : null}
+
+          <p className="mt-3 mb-0 text-[12px] text-[var(--tpr-muted)]">
+            升级：双击仓库根目录「发布更新.cmd」，或执行{' '}
+            <span className="tpr-font-mono-num">corepack pnpm release</span> ——
+            会重建、覆盖安装版、刷新 <span className="tpr-font-mono-num">dist/portable/</span>{' '}
+            免安装目录，并核对两版版本号。
+          </p>
+
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--tpr-border-soft)] pt-4">
+            <div>
+              <div className="text-[14px] font-semibold text-[var(--tpr-fg)]">新手教程与引导</div>
+              <p className="mt-0.5 mb-0 text-[12.5px] text-[var(--tpr-muted)]">
+                两章九步，随时可以重看。
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => startTour('basic')}
+              className="tpr-btn-secondary-accent min-h-[36px] px-3.5 text-[13.5px]"
+            >
+              <svg
+                className="h-[15px] w-[15px] shrink-0"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" />
+                <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
+              </svg>
+              <span>重新查看新手教程</span>
+            </button>
+          </div>
+        </section>
+
+        {/* ==================== 9. 当前数据库（独立面板） ==================== */}
+        <section
+          id="settings-current-db"
+          className="tpr-paper-card p-6"
+          aria-labelledby="heading-current-db"
+        >
+          <div className="border-b border-[var(--tpr-border-soft)] pb-4">
+            <h2
+              id="heading-current-db"
+              className="tpr-font-display m-0 text-[19px] font-bold text-[var(--tpr-fg)]"
+            >
+              当前数据库
+            </h2>
+            <p className="mt-1 mb-0 text-[13px] text-[var(--tpr-muted)]">
+              查看当前已加载书库的标识信息并自定义显示名称；databaseId 与文章数据不变。
+            </p>
+          </div>
+
+          {snapshot ? (
+            <form
+              className="flex flex-col gap-5 pt-5"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void renameDatabase();
+              }}
+            >
+              <div>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <label
+                    htmlFor="dbNameInput"
+                    className="text-[13.5px] font-semibold text-[var(--tpr-fg)]"
+                  >
+                    数据库名称
+                  </label>
+                  <span className="tpr-font-mono-num text-[12px] text-[var(--tpr-muted)]">
+                    {databaseName.length} / 200
+                  </span>
+                </div>
+                <div className="flex flex-col gap-2.5 sm:flex-row">
+                  <input
+                    id="dbNameInput"
+                    aria-label="数据库名称"
+                    type="text"
+                    maxLength={200}
+                    className="tpr-paper-input flex-1"
+                    value={databaseName}
+                    placeholder="给这个库起个名字"
+                    disabled={renaming}
+                    onChange={(event) => {
+                      setDatabaseName(event.target.value);
+                      setNameError(null);
+                      setNameNotice(null);
+                    }}
+                  />
+                  <button
+                    type="submit"
+                    disabled={
+                      renaming ||
+                      databaseName.trim() === '' ||
+                      databaseName.trim() === snapshot.manifest.name
+                    }
+                    className="tpr-btn-primary min-h-[38px] shrink-0 px-4 text-[13.5px]"
+                  >
+                    {renaming ? '保存中…' : '保存名称'}
+                  </button>
+                </div>
+                <p className="mt-1.5 mb-0 text-[12.5px] text-[var(--tpr-muted)]">
+                  1–200 个字符；保存后首页「当前数据库」、设置页与导出文件名立即更新。
+                </p>
+                {nameError !== null ? (
+                  <p className="mt-2 mb-0 text-[12.5px] text-[var(--tpr-danger)]">{nameError}</p>
+                ) : null}
+                {nameNotice !== null ? (
+                  <p className="mt-2 mb-0 text-[12.5px] text-[var(--tpr-success)]">{nameNotice}</p>
+                ) : null}
+              </div>
+
+              <dl className="tpr-info-dl">
+                <dt>databaseId</dt>
+                <dd className="tpr-font-mono-num text-[13px]">{snapshot.manifest.databaseId}</dd>
+
+                <dt>schema 版本</dt>
+                <dd className="tpr-font-mono-num text-[13px]">{snapshot.manifest.schemaVersion}</dd>
+
+                <dt>包版本</dt>
+                <dd className="tpr-font-mono-num text-[13px]">{currentVersion ?? '—'}</dd>
+              </dl>
+            </form>
+          ) : (
+            <div className="pt-5">
+              <div className="tpr-paper-well flex flex-wrap items-center justify-between gap-4 p-5">
+                <div>
+                  <div className="text-[14px] font-semibold text-[var(--tpr-fg)]">
+                    当前尚未打开任何本地数据库
+                  </div>
+                  <p className="mt-1 mb-0 text-[13px] text-[var(--tpr-muted)]">
+                    请先前往「导入数据库」导入 .tpr 书库包，或从配置的数据库源下载默认书库。
+                  </p>
+                </div>
+                <Link to="/import" className="tpr-btn-primary min-h-[36px] px-4 text-[13.5px]">
+                  前往导入数据库
+                </Link>
+              </div>
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* Solid Paper Confirmation Dialog (NO glassmorphism) */}
+      {confirmState ? (
+        <div className="tpr-dialog-backdrop" role="presentation">
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label="关闭确认弹窗"
+            className="fixed inset-0 cursor-default border-0 bg-transparent p-0"
+            onClick={() => setConfirmState(null)}
+          />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="settingsConfirmTitle"
+            className="tpr-paper-dialog relative z-10 max-w-[440px]"
           >
-            <label className="grid gap-1 text-sm">
-              <span className="font-medium">数据库名称</span>
-              <input
-                aria-label="数据库名称"
-                className={inputClass}
-                value={databaseName}
-                maxLength={200}
-                placeholder="给这个库起个名字"
-                disabled={renaming}
-                onChange={(event) => {
-                  setDatabaseName(event.target.value);
-                  setNameError(null);
-                  setNameNotice(null);
+            <div className="flex items-center justify-between border-b border-[var(--tpr-border-soft)] px-5 py-4">
+              <h2
+                id="settingsConfirmTitle"
+                className="tpr-font-display m-0 text-[17px] font-bold text-[var(--tpr-fg)]"
+              >
+                {confirmState.title}
+              </h2>
+              <button
+                type="button"
+                aria-label="关闭确认弹窗"
+                onClick={() => setConfirmState(null)}
+                className="tpr-btn-icon-only h-8 w-8"
+              >
+                ×
+              </button>
+            </div>
+            <div className="px-5 py-4 text-[13.5px] leading-relaxed text-[var(--tpr-fg-2)]">
+              <p className="m-0">{confirmState.body}</p>
+              {confirmState.note ? (
+                <div className="tpr-paper-well mt-3 px-3 py-2 text-[12.5px] text-[var(--tpr-muted)]">
+                  {confirmState.note}
+                </div>
+              ) : null}
+            </div>
+            <div className="flex items-center justify-end gap-2 border-t border-[var(--tpr-border-soft)] px-5 py-3.5">
+              <button
+                type="button"
+                onClick={() => setConfirmState(null)}
+                className="tpr-btn-ghost min-h-[34px]"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const action = confirmState.onConfirm;
+                  setConfirmState(null);
+                  void action();
                 }}
-              />
-              <span className="text-xs text-muted-foreground">
-                1–200 个字符；保存后首页「当前数据库」、设置页与导出文件名立即更新。
-              </span>
-            </label>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="submit"
-                variant="primary"
-                disabled={
-                  renaming ||
-                  databaseName.trim() === '' ||
-                  databaseName.trim() === snapshot.manifest.name
+                className={
+                  confirmState.danger
+                    ? 'tpr-btn-danger min-h-[34px]'
+                    : 'tpr-btn-primary min-h-[34px] px-4 text-[13px]'
                 }
               >
-                {renaming ? '保存中…' : '保存名称'}
-              </Button>
+                {confirmState.confirmLabel}
+              </button>
             </div>
-            <dl className="grid gap-1 border-t border-border pt-3 text-xs text-muted-foreground">
-              <div className="flex gap-2">
-                <dt className="w-24 shrink-0">databaseId</dt>
-                <dd className="break-all font-mono">{snapshot.manifest.databaseId}</dd>
-              </div>
-              <div className="flex gap-2">
-                <dt className="w-24 shrink-0">schema 版本</dt>
-                <dd className="font-mono">{snapshot.manifest.schemaVersion}</dd>
-              </div>
-              <div className="flex gap-2">
-                <dt className="w-24 shrink-0">包版本</dt>
-                <dd className="font-mono">{currentVersion ?? '—'}</dd>
-              </div>
-            </dl>
-            {nameError !== null && <p className="text-xs text-red-500">{nameError}</p>}
-            {nameNotice !== null && (
-              <p className="text-xs text-emerald-600 dark:text-emerald-300">{nameNotice}</p>
-            )}
-          </form>
-        ) : (
-          <p className="text-sm text-muted-foreground">尚未打开数据库。</p>
-        )}
-      </Panel>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Undoable Paper Toast */}
+      {undoToast ? (
+        <div className="tpr-undo-toast" role="status" aria-live="polite">
+          <span>{undoToast.message}</span>
+          {undoToast.onUndo ? (
+            <button
+              type="button"
+              className="tpr-undo-toast-btn"
+              onClick={() => {
+                const fn = undoToast.onUndo;
+                setUndoToast(null);
+                if (undoTimerRef.current !== null) {
+                  window.clearTimeout(undoTimerRef.current);
+                  undoTimerRef.current = null;
+                }
+                fn?.();
+              }}
+            >
+              撤销
+            </button>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }

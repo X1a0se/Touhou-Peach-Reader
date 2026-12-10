@@ -45,13 +45,16 @@ function sameValueAs(
 ): boolean {
   switch (field) {
     case 'cover':
-      return written.coverImageId !== undefined &&
-        text(values.coverImageId) === text(written.coverImageId);
+      return (
+        written.coverImageId !== undefined &&
+        text(values.coverImageId) === text(written.coverImageId)
+      );
     case 'author':
       return written.authorIds !== undefined && sameIds(values.authorIds, written.authorIds);
     case 'translator':
-      return written.translatorIds !== undefined &&
-        sameIds(values.translatorIds, written.translatorIds);
+      return (
+        written.translatorIds !== undefined && sameIds(values.translatorIds, written.translatorIds)
+      );
     case 'sourceUrl':
       return written.sourceUrl !== undefined && text(values.sourceUrl) === text(written.sourceUrl);
   }

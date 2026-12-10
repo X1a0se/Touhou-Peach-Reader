@@ -1,4 +1,4 @@
-import { PlatformError, type Platform, type SqlStatement } from '@tpr/platform';
+import { type Platform, PlatformError, type SqlStatement } from '@tpr/platform';
 import { rowInt, rowText } from './codec.js';
 import { SQL_SCHEMA_VERSION } from './schema.js';
 
@@ -13,7 +13,11 @@ const SERIES_ILLUSTRATIONS_DDL = `CREATE TABLE IF NOT EXISTS series_illustration
   PRIMARY KEY (series_id, position)
 )`;
 
-async function columnNames(platform: Platform, dbPath: string, table: string): Promise<Set<string>> {
+async function columnNames(
+  platform: Platform,
+  dbPath: string,
+  table: string,
+): Promise<Set<string>> {
   const rows = await platform.sql.query(dbPath, `SELECT name FROM pragma_table_info('${table}')`);
   return new Set(rows.map((row) => rowText(row, 'name')));
 }

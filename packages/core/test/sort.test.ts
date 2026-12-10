@@ -26,7 +26,11 @@ describe('sort: 按修改时间倒序', () => {
       { id: 'with-time', updatedAt: '2024-01-01T00:00:00.000Z' },
       { id: 'no-2' },
     ];
-    expect(sortByUpdatedAtDesc(items).map((item) => item.id)).toEqual(['with-time', 'no-1', 'no-2']);
+    expect(sortByUpdatedAtDesc(items).map((item) => item.id)).toEqual([
+      'with-time',
+      'no-1',
+      'no-2',
+    ]);
   });
 
   it('sort-stable: 时间相同的条目保持原相对顺序', () => {

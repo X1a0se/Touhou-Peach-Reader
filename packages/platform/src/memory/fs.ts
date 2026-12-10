@@ -1,5 +1,5 @@
 import { PlatformError } from '../errors.js';
-import { normalizePath, joinPath } from '../paths.js';
+import { joinPath, normalizePath } from '../paths.js';
 import type { DirEntry, FileStat, IFileSystem } from '../types.js';
 
 /**
@@ -57,7 +57,12 @@ export class InMemoryFileSystem implements IFileSystem {
     const key = this.key(path);
     const entry = this.files.get(key);
     if (entry) {
-      return { size: entry.bytes.byteLength, mtimeMs: entry.mtimeMs, isFile: true, isDirectory: false };
+      return {
+        size: entry.bytes.byteLength,
+        mtimeMs: entry.mtimeMs,
+        isFile: true,
+        isDirectory: false,
+      };
     }
     if (this.childKeys(key).length > 0) {
       return { size: 0, mtimeMs: 0, isFile: false, isDirectory: true };
@@ -105,7 +110,8 @@ export class InMemoryFileSystem implements IFileSystem {
     }
     const children = this.childKeys(fromKey);
     if (children.length === 0) throw new PlatformError('ENOENT', `路径不存在：${from}`);
-    if (this.childKeys(toKey).length > 0) throw new PlatformError('ENOTEMPTY', `目标目录非空：${to}`);
+    if (this.childKeys(toKey).length > 0)
+      throw new PlatformError('ENOTEMPTY', `目标目录非空：${to}`);
     for (const child of children) {
       const moved = this.files.get(child);
       if (!moved) continue;

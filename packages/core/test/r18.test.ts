@@ -1,16 +1,10 @@
 import { createMemoryPlatform } from '@tpr/platform/memory';
-import {
-  makeArticle,
-  makeDatabase,
-  makeFeatured,
-  makeSeries,
-  makeTag,
-} from '@tpr/schema/testing';
+import { makeArticle, makeDatabase, makeFeatured, makeSeries, makeTag } from '@tpr/schema/testing';
 import { describe, expect, it } from 'vitest';
-import { createFavorites } from '../src/favorites.js';
 import { getFeaturedCards } from '../src/db/featured.js';
 import { toSnapshot } from '../src/db/snapshot.js';
 import { hasR18PlotTag } from '../src/db/view.js';
+import { createFavorites } from '../src/favorites.js';
 
 const join = (...parts: string[]): string => parts.join('/');
 const opts = { dir: 'ws/db_0001', join };
@@ -62,7 +56,11 @@ describe('精选/收藏的 R18 标记', () => {
     expect(seriesCards.find((card) => card.targetId === series.id)?.r18).toBe(true);
 
     const missing = getFeaturedCards(
-      toSnapshot(makeDatabase({ featured: [makeFeatured({ targetType: 'article', targetId: 'a_ffffffffffffffff' })] })),
+      toSnapshot(
+        makeDatabase({
+          featured: [makeFeatured({ targetType: 'article', targetId: 'a_ffffffffffffffff' })],
+        }),
+      ),
       opts,
       'short',
     );

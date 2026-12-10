@@ -113,8 +113,12 @@ describe('标签跳转搜索的意图与确认（Task 3）', () => {
     expect(readTagIntent(null)).toBeNull();
     expect(readTagIntent({})).toBeNull();
     expect(readTagIntent({ search: null })).toBeNull();
-    expect(readTagIntent({ search: { source: 'author', tagId: 't', tagName: '标签', query: '标签' } })).toBeNull();
-    expect(readTagIntent({ search: { source: 'tag', tagId: 't', tagName: '  ', query: '标签' } })).toBeNull();
+    expect(
+      readTagIntent({ search: { source: 'author', tagId: 't', tagName: '标签', query: '标签' } }),
+    ).toBeNull();
+    expect(
+      readTagIntent({ search: { source: 'tag', tagId: 't', tagName: '  ', query: '标签' } }),
+    ).toBeNull();
     expect(readTagIntent({ search: { source: 'tag', tagId: 't', tagName: '标签' } })).toBeNull();
   });
 

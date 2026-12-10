@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { createQueryMatcher, filterByQuery, joinSearchParts, matchesQuery } from '../src/editor/filter.js';
+import {
+  createQueryMatcher,
+  filterByQuery,
+  joinSearchParts,
+  matchesQuery,
+} from '../src/editor/filter.js';
 
 describe('editor filter helpers', () => {
   it('joins only non-empty parts', () => {

@@ -5,7 +5,12 @@ import { mergeDuplicateTags } from '../src/db/tag-merge.js';
 describe('mergeDuplicateTags', () => {
   it('合并同类别、归一化同名的标签，并入别名并改写引用', () => {
     const a = makeTag({ id: 't_000000000001', category: 'plot', name: 'R18', aliases: ['18+'] });
-    const b = makeTag({ id: 't_000000000002', category: 'plot', name: 'ｒ１８', aliases: ['成人', '18+'] });
+    const b = makeTag({
+      id: 't_000000000002',
+      category: 'plot',
+      name: 'ｒ１８',
+      aliases: ['成人', '18+'],
+    });
     const character = makeTag({ id: 't_000000000003', category: 'character', name: 'R18' });
     const normal = makeTag({ id: 't_000000000004', category: 'general', name: '日常' });
     const article = makeArticle({

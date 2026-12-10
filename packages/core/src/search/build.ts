@@ -5,9 +5,10 @@
  * - 文章正文按需从 ContentStore 读，读完只留 token，不留原文
  * - 每 `chunk` 篇让出一次事件循环，避免长任务冻结 UI
  */
-import type { DBSnapshot, IdMaps } from '../db/snapshot.js';
+
 import type { ContentStore } from '../db/content-store.js';
-import { type SearchDoc, type SearchEngine, createSearchEngine } from './engine.js';
+import type { DBSnapshot, IdMaps } from '../db/snapshot.js';
+import { createSearchEngine, type SearchDoc, type SearchEngine } from './engine.js';
 import { normalizeTagName } from './parse-query.js';
 import { tokenizeZh } from './tokenize.js';
 
@@ -118,7 +119,9 @@ export async function buildSearchIndex(
       missingContent += 1;
     }
 
-    const tags = [...article.characterTagIds, ...article.plotTagIds].map(tagNameById).filter(Boolean);
+    const tags = [...article.characterTagIds, ...article.plotTagIds]
+      .map(tagNameById)
+      .filter(Boolean);
     const virtual: string[] = [article.type === 'short' ? 'v:short' : 'v:series-entry'];
 
     docs.push({
@@ -155,7 +158,11 @@ export async function buildSearchIndex(
 }
 
 /** 从快照里按 rid 找回实体，供结果页展示（design §11.7） */
-export function resolveHit(snapshot: DBSnapshot, kind: string, id: string): ArticleLike | undefined {
+export function resolveHit(
+  snapshot: DBSnapshot,
+  kind: string,
+  id: string,
+): ArticleLike | undefined {
   const maps: IdMaps = snapshot.maps;
   if (kind === 'article') return maps.articles.get(id);
   if (kind === 'series') return maps.series.get(id);

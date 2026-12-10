@@ -1,9 +1,9 @@
 import type { Platform } from '@tpr/platform';
 import type { Counts, Issue, RawDatabase } from '@tpr/schema';
+import { type ProgressOptions, type ProgressPhase, ProgressRun } from '../progress.js';
 import type { ContentStore } from './content-store.js';
 import { MANIFEST_LAST } from './layout.js';
 import { computeCounts } from './normalize.js';
-import { type ProgressOptions, type ProgressPhase, ProgressRun } from '../progress.js';
 import { readImageBlobToFile } from './sql/store.js';
 import { DB_LAYOUT, removeTree } from './workspace.js';
 import { serializeDatabase } from './write.js';

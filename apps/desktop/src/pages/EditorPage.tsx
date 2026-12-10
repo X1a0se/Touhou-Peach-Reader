@@ -20,7 +20,15 @@ import type {
 } from '@tpr/schema';
 import { isR18Tag, normalizeName } from '@tpr/schema';
 import { R18Badge } from '@tpr/ui';
-import { type Dispatch, type SetStateAction, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type Dispatch,
+  type SetStateAction,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { ArticleOrderPicker } from '../components/ArticleOrderPicker.js';
 import { AuthorPicker } from '../components/AuthorPicker.js';
@@ -550,10 +558,7 @@ function EditorPageBody() {
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-2">
-            <Link
-              to="/export"
-              className="tpr-btn-secondary-accent min-h-[36px] no-underline"
-            >
+            <Link to="/export" className="tpr-btn-secondary-accent min-h-[36px] no-underline">
               <svg
                 className="h-4 w-4 shrink-0"
                 viewBox="0 0 24 24"
@@ -2312,12 +2317,15 @@ function AuthorsPanel({
     reduced,
   );
 
-  const authorToPayload = (author: (typeof snapshot.authors)[number]): AuthorDraftPayload => ({
-    canonicalName: author.canonicalName,
-    aliases: author.aliases.join('，'),
-    notes: author.notes ?? '',
-    sourceUrl: author.sourceUrl ?? '',
-  });
+  const authorToPayload = useCallback(
+    (author: (typeof snapshot.authors)[number]): AuthorDraftPayload => ({
+      canonicalName: author.canonicalName,
+      aliases: author.aliases.join('，'),
+      notes: author.notes ?? '',
+      sourceUrl: author.sourceUrl ?? '',
+    }),
+    [],
+  );
 
   const startNew = () => {
     box.start();
@@ -2385,7 +2393,7 @@ function AuthorsPanel({
     return author
       ? authorToPayload(author)
       : { canonicalName: '', aliases: '', notes: '', sourceUrl: '' };
-  }, [editing?.id, snapshot.authors]);
+  }, [editing?.id, snapshot.authors, authorToPayload]);
 
   const closeForm = () => {
     setEditing(null);
@@ -2598,11 +2606,14 @@ function TagsPanel({
       : snapshot.tags.filter((tag) => filter === 'all' || tag.category === filter),
   );
 
-  const tagToPayload = (tag: Tag): TagDraftPayload => ({
-    category: tag.category,
-    name: tag.name,
-    aliases: tag.aliases?.join('，') ?? '',
-  });
+  const tagToPayload = useCallback(
+    (tag: Tag): TagDraftPayload => ({
+      category: tag.category,
+      name: tag.name,
+      aliases: tag.aliases?.join('，') ?? '',
+    }),
+    [],
+  );
 
   const startNew = () => {
     box.start();
@@ -2663,7 +2674,7 @@ function TagsPanel({
     if (!editing?.id) return { category: 'character', name: '', aliases: '' };
     const tag = snapshot.tags.find((item) => item.id === editing.id);
     return tag ? tagToPayload(tag) : { category: 'character', name: '', aliases: '' };
-  }, [editing?.id, snapshot.tags]);
+  }, [editing?.id, snapshot.tags, tagToPayload]);
 
   useFocusJump(focus, openExisting);
 

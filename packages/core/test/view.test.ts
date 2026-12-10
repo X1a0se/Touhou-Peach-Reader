@@ -1,7 +1,19 @@
-import { makeArticle, makeAuthor, makeDatabase, makeImage, makeSeries, makeTag } from '@tpr/schema/testing';
+import {
+  makeArticle,
+  makeAuthor,
+  makeDatabase,
+  makeImage,
+  makeSeries,
+  makeTag,
+} from '@tpr/schema/testing';
 import { describe, expect, it } from 'vitest';
 import { toSnapshot } from '../src/db/snapshot.js';
-import { articleSeriesPosition, getArticleNeighbors, getArticleView, getSeriesView } from '../src/db/view.js';
+import {
+  articleSeriesPosition,
+  getArticleNeighbors,
+  getArticleView,
+  getSeriesView,
+} from '../src/db/view.js';
 
 // 不用 node:path：core 的 tsconfig 不带 node 类型，测试里保持纯字符串拼接
 const join = (...parts: string[]): string => parts.join('/');
@@ -69,12 +81,21 @@ describe('getArticleView', () => {
     if (!view) return;
 
     expect(view.article.title).toBe('系列第二篇');
-    expect(view.authors).toEqual([{ id: author.id, name: '雾雨魔理沙', aliases: ['魔理沙', 'Marisa'] }]);
+    expect(view.authors).toEqual([
+      { id: author.id, name: '雾雨魔理沙', aliases: ['魔理沙', 'Marisa'] },
+    ]);
     expect(view.translators.map((p) => p.name)).toEqual(['译者甲']);
-    expect(view.characterTags).toEqual([{ id: characterTag.id, name: '博丽灵梦', category: 'character' }]);
+    expect(view.characterTags).toEqual([
+      { id: characterTag.id, name: '博丽灵梦', category: 'character' },
+    ]);
     expect(view.plotTags).toEqual([{ id: plotTag.id, name: '日常', category: 'plot' }]);
     // articleIds = [second, missing, first] → second 是第 1 篇
-    expect(view.series).toEqual({ id: 's_0000000000000001', title: '星之系列', status: 'ongoing', index: 1 });
+    expect(view.series).toEqual({
+      id: 's_0000000000000001',
+      title: '星之系列',
+      status: 'ongoing',
+      index: 1,
+    });
     expect(view.cover).toEqual({
       id: cover.id,
       file: 'images/cover/c.webp',
@@ -144,10 +165,7 @@ describe('articleSeriesPosition', () => {
       seriesId: 's_0000000000000001',
     });
     const snapshot2 = toSnapshot(
-      makeDatabase(
-        { articles: [...db.articles, orphan], series: db.series },
-        { withFiles: true },
-      ),
+      makeDatabase({ articles: [...db.articles, orphan], series: db.series }, { withFiles: true }),
     );
     expect(articleSeriesPosition(snapshot2, orphan.id)).toBeNull();
   });

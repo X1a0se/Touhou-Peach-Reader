@@ -90,6 +90,7 @@ export function useLibrary(services: Services): LibraryState {
 
   // 进度浮层还没退场时先不弹回执：两者都钉在右下角，等覆盖层清掉再展示，也不等固定时长。
   const progressActive = progress !== null;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: receipts 更新且无进度浮层时需立即提升展示
   useEffect(() => {
     if (progressActive) return;
     setReceipts((prev) => promoteReceipt(prev, false));

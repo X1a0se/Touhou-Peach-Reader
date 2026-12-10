@@ -82,8 +82,17 @@ export interface TagAckInput {
  * 手工改关键词、切筛选、勾选屏蔽标签或离页后，身份不再匹配，意图自然作废。
  */
 export function resolveTagAck(input: TagAckInput): TagAck | null {
-  const { intent, navigationType, locationKey, path, previousPath, consumedKey, status, request, total } =
-    input;
+  const {
+    intent,
+    navigationType,
+    locationKey,
+    path,
+    previousPath,
+    consumedKey,
+    status,
+    request,
+    total,
+  } = input;
   if (intent === null) return null;
   if (navigationType !== 'PUSH') return null;
   if (locationKey.length === 0) return null;

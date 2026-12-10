@@ -1,7 +1,27 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.5.15/schema.json",
+  "vcs": {
+    "enabled": true,
+    "clientKind": "git",
+    "useIgnoreFile": true
+  },
   "files": {
-    "includes": ["**/*.ts", "**/*.tsx", "**/*.json", "**/*.css", "!**/dist", "!**/target", "!**/node_modules"]
+    "includes": [
+      "**/*.ts",
+      "**/*.tsx",
+      "**/*.json",
+      "**/*.css",
+      "!**/dist",
+      "!**/target",
+      "!**/node_modules",
+      "!!**/.agents",
+      "!!**/.tmp"
+    ]
+  },
+  "css": {
+    "parser": {
+      "tailwindDirectives": true
+    }
   },
   "formatter": {
     "enabled": true,

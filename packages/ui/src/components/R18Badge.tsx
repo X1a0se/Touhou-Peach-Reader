@@ -8,6 +8,7 @@ export interface R18BadgeProps {
 export function R18Badge({ className }: R18BadgeProps) {
   return (
     <span
+      role="img"
       aria-label="含 R18 情节"
       title="含 R18 情节"
       className={cn(

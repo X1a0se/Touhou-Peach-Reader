@@ -6,8 +6,8 @@ import {
   type ValidateResult,
   validateDatabase,
 } from '@tpr/schema';
-import { articleMd } from './layout.js';
 import { type ProgressOptions, type ProgressPhase, ProgressRun } from '../progress.js';
+import { articleMd } from './layout.js';
 import { computeCounts, normalizeDatabase } from './normalize.js';
 import { readDatabaseDir } from './read.js';
 import { type DBSnapshot, toSnapshot } from './snapshot.js';

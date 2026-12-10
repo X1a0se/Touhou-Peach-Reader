@@ -53,7 +53,7 @@ export const TUTORIAL: Readonly<Record<TutorialChapter, readonly TutorialStep[]>
       id: 'settings',
       anchor: 'nav-settings',
       title: '调成你喜欢的样子',
-      body: '「设置」里可以切换三种界面风格，换配色、字体、字号和壁纸，也能屏蔽不想看的标签。想再看这份教程，点侧边栏的「新手教程」。',
+      body: '「设置」里可以自由切换明暗模式、字体、字号、行距与段距，也能屏蔽不想看的标签。想再看这份教程，点侧边栏的「新手教程」。',
       link: { to: '/settings', label: '去设置' },
     },
   ],

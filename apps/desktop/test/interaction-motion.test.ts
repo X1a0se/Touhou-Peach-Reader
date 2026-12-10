@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   canonicalPath,
   chapterIntent,
-  resolveEntryMotion,
   type EntryMotionInput,
+  resolveEntryMotion,
 } from '../src/motion/interaction.js';
 
 function input(overrides: Partial<EntryMotionInput> = {}): EntryMotionInput {
@@ -54,7 +54,9 @@ describe('resolveEntryMotion', () => {
   it('重复激活同一目的地不重播', () => {
     expect(resolveEntryMotion(input({ previousPath: '/article/a_one' }))).toBeNull();
     expect(
-      resolveEntryMotion(input({ path: '/article/a_one?from=card', previousPath: '/article/a_one?from=card' })),
+      resolveEntryMotion(
+        input({ path: '/article/a_one?from=card', previousPath: '/article/a_one?from=card' }),
+      ),
     ).toBeNull();
   });
 
@@ -74,13 +76,9 @@ describe('resolveEntryMotion', () => {
   });
 
   it('章节意图只对匹配的目标文章生效', () => {
-    const next = resolveEntryMotion(
-      input({ state: chapterIntent('chapter-next', 'a_one') }),
-    );
+    const next = resolveEntryMotion(input({ state: chapterIntent('chapter-next', 'a_one') }));
     expect(next?.variant).toBe('chapter-next');
-    const prev = resolveEntryMotion(
-      input({ state: chapterIntent('chapter-prev', 'a_one') }),
-    );
+    const prev = resolveEntryMotion(input({ state: chapterIntent('chapter-prev', 'a_one') }));
     expect(prev?.variant).toBe('chapter-prev');
   });
 
@@ -104,7 +102,13 @@ describe('resolveEntryMotion', () => {
   });
 
   it('畸形状态不抛错也不改方向', () => {
-    for (const state of ['chapter-next', 42, {}, { motion: null }, { motion: { kind: 'chapter-next' } }]) {
+    for (const state of [
+      'chapter-next',
+      42,
+      {},
+      { motion: null },
+      { motion: { kind: 'chapter-next' } },
+    ]) {
       const motion = resolveEntryMotion(input({ state }));
       expect(motion?.variant).toBe('rise');
     }

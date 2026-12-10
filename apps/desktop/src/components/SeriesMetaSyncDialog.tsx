@@ -1,7 +1,7 @@
 import type { SeriesMetaSyncItem } from '@tpr/core';
 import { SERIES_AUTO_FILL_FIELDS, type SeriesAutoFillField } from '@tpr/schema';
 import { Button } from '@tpr/ui';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { META_SYNC_FIELD_LABEL, type MetaSyncGroup, metaSyncKey } from '../editor/meta-sync.js';
 import { isMotionReduced } from '../motion/viewTransition.js';
 
@@ -246,7 +246,7 @@ export function SeriesMetaSyncDialog({
   const closing = useRef(false);
 
   /** 先播完退出动画再执行动作；减少动效时立即执行。 */
-  const leave = (action: () => void): void => {
+  const leave = useCallback((action: () => void): void => {
     if (closing.current) return;
     if (isMotionReduced()) {
       action();
@@ -255,7 +255,7 @@ export function SeriesMetaSyncDialog({
     closing.current = true;
     setExiting(true);
     window.setTimeout(action, 130);
-  };
+  }, []);
 
   useEffect(() => {
     panelRef.current?.focus();
@@ -267,7 +267,7 @@ export function SeriesMetaSyncDialog({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onCancel]);
+  }, [onCancel, leave]);
 
   const toggle = (keys: readonly string[], checked: boolean): void => {
     setSelected((prev) => {

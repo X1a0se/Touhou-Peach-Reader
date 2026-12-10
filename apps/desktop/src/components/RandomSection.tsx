@@ -1,9 +1,9 @@
 import {
   type DBSnapshot,
-  type TenPullResult,
   hasR18PlotTag,
   randomOne,
   resolveTags,
+  type TenPullResult,
   tenPull,
 } from '@tpr/core';
 import { Button, EmptyState, Panel, R18Badge, SectionHeading } from '@tpr/ui';
@@ -104,7 +104,10 @@ export function RandomSection({ snapshot }: { snapshot: DBSnapshot }) {
                     </span>
                   </Link>
                   <TagLinks
-                    tags={resolveTags(snapshot, [...article.characterTagIds, ...article.plotTagIds])}
+                    tags={resolveTags(snapshot, [
+                      ...article.characterTagIds,
+                      ...article.plotTagIds,
+                    ])}
                     limit={2}
                   />
                 </div>

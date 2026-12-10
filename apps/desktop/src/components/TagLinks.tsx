@@ -1,5 +1,5 @@
 import type { TagRef } from '@tpr/core';
-import { TagChip, cn } from '@tpr/ui';
+import { cn, TagChip } from '@tpr/ui';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { tagSearchState } from '../search/tagIntent.js';

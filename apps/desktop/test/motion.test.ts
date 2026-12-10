@@ -46,14 +46,14 @@ describe('动效样式契约', () => {
   });
 
   it('两套减少动效覆盖都关掉位移类动效，且补齐弹窗遮罩', () => {
-    const reducedBlocks = css.split('[data-motion=\'reduced\']').length - 1;
+    const reducedBlocks = (css.match(/\[data-motion=['"]reduced['"]\]/g) ?? []).length;
     expect(reducedBlocks).toBeGreaterThan(1);
     const mediaStart = css.indexOf('@media (prefers-reduced-motion: reduce)');
     expect(mediaStart).toBeGreaterThan(-1);
     const mediaTail = css.slice(mediaStart);
     expect(mediaTail).toContain('.tpr-dialog-mask');
     expect(mediaTail).toContain('.tpr-stagger > :nth-child(-n + 6)');
-    expect(css).toContain('[data-motion=\'reduced\'] .tpr-dialog-mask');
+    expect(css).toMatch(/\[data-motion=['"]reduced['"]\]\s+\.tpr-dialog-mask/);
   });
 
   it('所有时长都在局部反馈的 160ms 预算内', () => {

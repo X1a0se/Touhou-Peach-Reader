@@ -16,7 +16,8 @@ const VARIANTS: Record<ButtonVariant, string> = {
   secondary:
     'border border-border bg-surface text-foreground hover:bg-surface-strong disabled:opacity-50',
   ghost: 'border border-transparent text-muted-foreground hover:bg-muted hover:text-foreground',
-  danger: 'border border-red-500/30 bg-red-500/10 text-red-600 hover:bg-red-500/20 dark:text-red-300',
+  danger:
+    'border border-red-500/30 bg-red-500/10 text-red-600 hover:bg-red-500/20 dark:text-red-300',
 };
 
 const SIZES: Record<ButtonSize, string> = {
@@ -25,7 +26,13 @@ const SIZES: Record<ButtonSize, string> = {
 };
 
 /** 统一按钮：替代各页面里散落的 buttonClass/primaryClass 字符串（Goal 14） */
-export function Button({ variant = 'secondary', size = 'md', className, type, ...rest }: ButtonProps) {
+export function Button({
+  variant = 'secondary',
+  size = 'md',
+  className,
+  type,
+  ...rest
+}: ButtonProps) {
   return (
     <button
       type={type ?? 'button'}

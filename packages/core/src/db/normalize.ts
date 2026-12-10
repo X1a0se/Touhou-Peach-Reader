@@ -25,7 +25,12 @@ export function normalizeDatabase(raw: RawDatabase): NormalizedDatabase {
 }
 
 /** `counts` 永远由实体数量推导，不接受手写（design §7.6 B7）。 */
-export function computeCounts(db: Pick<RawDatabase, 'authors' | 'tags' | 'articles' | 'series' | 'images' | 'featured' | 'credits'>): Record<string, number> {
+export function computeCounts(
+  db: Pick<
+    RawDatabase,
+    'authors' | 'tags' | 'articles' | 'series' | 'images' | 'featured' | 'credits'
+  >,
+): Record<string, number> {
   return {
     authors: db.authors.length,
     tags: db.tags.length,

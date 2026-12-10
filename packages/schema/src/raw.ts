@@ -1,21 +1,21 @@
 import { z } from 'zod';
 import {
-  articleFileSchema,
-  authorSchema,
-  creditsEntrySchema,
-  featuredEntrySchema,
-  imageAssetSchema,
-  manifestSchema,
-  seriesSchema,
-  tagSchema,
   type ArticleFile,
   type Author,
+  articleFileSchema,
+  authorSchema,
   type CreditsEntry,
+  creditsEntrySchema,
   type FeaturedEntry,
+  featuredEntrySchema,
   type ImageAsset,
+  imageAssetSchema,
   type Manifest,
+  manifestSchema,
   type Series,
+  seriesSchema,
   type Tag,
+  tagSchema,
 } from './entities.js';
 
 /**

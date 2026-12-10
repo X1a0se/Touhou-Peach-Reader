@@ -87,7 +87,10 @@ export class GitHubError extends Error {
 
 export interface GitHubService {
   resolve(input: string): Promise<ResolvedRelease>;
-  download(input: string, opts?: { onProgress?: (received: number, total: number | undefined) => void }): Promise<DownloadedDatabase>;
+  download(
+    input: string,
+    opts?: { onProgress?: (received: number, total: number | undefined) => void },
+  ): Promise<DownloadedDatabase>;
   checkUpdate(
     input: string,
     currentVersion: string | null,
@@ -263,7 +266,10 @@ export function createGitHubService(
       );
     }
     if (bytes.byteLength > maxBytes) {
-      throw new GitHubError('E_TOO_LARGE', `下载到的包超过 ${(maxBytes / 1024 / 1024).toFixed(0)} MB 上限`);
+      throw new GitHubError(
+        'E_TOO_LARGE',
+        `下载到的包超过 ${(maxBytes / 1024 / 1024).toFixed(0)} MB 上限`,
+      );
     }
     return { bytes, fileName: asset.name, tag: release.tag, release };
   }
@@ -355,9 +361,8 @@ export function createGitHubService(
       throw new GitHubError('E_NO_ASSET', '发布页里没有找到程序安装包资产');
     }
 
-    const current = currentVersion === null || currentVersion.trim().length === 0
-      ? null
-      : currentVersion.trim();
+    const current =
+      currentVersion === null || currentVersion.trim().length === 0 ? null : currentVersion.trim();
     return {
       owner: ref.owner,
       repo: ref.repo,

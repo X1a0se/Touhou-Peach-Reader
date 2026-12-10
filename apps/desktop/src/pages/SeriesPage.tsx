@@ -1,12 +1,12 @@
 import { getSeriesView, hasR18PlotTag, resolveTags } from '@tpr/core';
-import { Button, EmptyState, Panel, R18Badge, SectionHeading, TagChip, cn } from '@tpr/ui';
+import { Button, cn, EmptyState, Panel, R18Badge, SectionHeading, TagChip } from '@tpr/ui';
 import { Link, useParams } from 'react-router';
 import { FavoriteButton } from '../components/FavoriteButton.js';
 import { TagLinks } from '../components/TagLinks.js';
 import { WordCount } from '../components/WordCount.js';
 import { useServices } from '../context.js';
-import { useLibraryContext } from '../library/LibraryProvider.js';
 import { imageSource } from '../lib/images.js';
+import { useLibraryContext } from '../library/LibraryProvider.js';
 import { useEntryMotion, useLocalEnter } from '../motion/useLocalEnter.js';
 import { useReading } from '../reading/ReadingProvider.js';
 import { personSearchState } from '../search/personIntent.js';
@@ -66,8 +66,11 @@ export function SeriesPage() {
   const lastRead = readingSeries(series.id);
   // 文章可能被移动/删除，显示时以当前目录为准，避免「上次读到」指向不存在的篇目。
   const lastReadIndex =
-    lastRead === null ? null : view.articles.findIndex((article) => article.id === lastRead.articleId) + 1;
-  const lastReadArticle = lastReadIndex !== null && lastReadIndex > 0 ? view.articles[lastReadIndex - 1] : null;
+    lastRead === null
+      ? null
+      : view.articles.findIndex((article) => article.id === lastRead.articleId) + 1;
+  const lastReadArticle =
+    lastReadIndex !== null && lastReadIndex > 0 ? view.articles[lastReadIndex - 1] : null;
   const toUrl = (image: { id: string; file: string }) =>
     loaded ? imageSource(services.platform, loaded.dir, image) : '';
 
@@ -189,7 +192,8 @@ export function SeriesPage() {
                     <button
                       type="button"
                       onClick={() => {
-                        if (view.sourceUrl) void services.platform.opener.openExternal(view.sourceUrl);
+                        if (view.sourceUrl)
+                          void services.platform.opener.openExternal(view.sourceUrl);
                       }}
                       className="break-all text-left text-sm text-accent underline underline-offset-2 hover:opacity-80"
                     >
@@ -218,7 +222,10 @@ export function SeriesPage() {
       </Panel>
 
       <Panel>
-        <SectionHeading title="目录" description={`共 ${view.articles.length} 篇，按系列顺序排列`} />
+        <SectionHeading
+          title="目录"
+          description={`共 ${view.articles.length} 篇，按系列顺序排列`}
+        />
         {view.articles.length === 0 ? (
           <EmptyState
             className="mt-3"
@@ -244,7 +251,9 @@ export function SeriesPage() {
                   <span className="w-7 shrink-0 text-right font-mono text-xs text-accent">
                     {String(index + 1).padStart(2, '0')}
                   </span>
-                  <span className="truncate font-medium group-hover:text-accent">{article.title}</span>
+                  <span className="truncate font-medium group-hover:text-accent">
+                    {article.title}
+                  </span>
                   {lastReadArticle?.id === article.id ? (
                     <span className="shrink-0 rounded-full bg-accent-soft px-2 py-0.5 text-[0.65rem] text-accent">
                       上次读到
@@ -262,7 +271,11 @@ export function SeriesPage() {
                   />
                 </Link>
                 <TagLinks
-                  tags={snapshot ? resolveTags(snapshot, [...article.characterTagIds, ...article.plotTagIds]) : []}
+                  tags={
+                    snapshot
+                      ? resolveTags(snapshot, [...article.characterTagIds, ...article.plotTagIds])
+                      : []
+                  }
                   limit={4}
                   className="pl-10"
                 />
@@ -284,7 +297,9 @@ export function SeriesPage() {
                 loading="lazy"
               />
               {image.caption ? (
-                <figcaption className="text-center text-xs text-muted-foreground">{image.caption}</figcaption>
+                <figcaption className="text-center text-xs text-muted-foreground">
+                  {image.caption}
+                </figcaption>
               ) : null}
             </figure>
           ))}

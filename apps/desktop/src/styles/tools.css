@@ -705,3 +705,379 @@
   box-shadow: var(--tpr-elev-pop);
   overflow: hidden;
 }
+
+/* ==========================================================================
+   Settings & Guide Pages Styles (DESIGN.md v1.5)
+   ========================================================================== */
+
+.tpr-paper-well {
+  background-color: var(--tpr-surface-warm);
+  border: 1px solid var(--tpr-border-soft);
+  border-radius: 8px;
+}
+
+.tpr-btn-ghost.is-active {
+  background-color: var(--tpr-accent-soft);
+  border-color: var(--tpr-accent-border);
+  color: var(--tpr-accent-text);
+  font-weight: 600;
+}
+
+.tpr-btn-danger-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--tpr-danger-border);
+  border-radius: 8px;
+  background-color: var(--tpr-danger-soft);
+  color: var(--tpr-danger);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    border-color var(--tpr-motion-fast) var(--tpr-ease-standard),
+    background-color var(--tpr-motion-fast) var(--tpr-ease-standard);
+}
+
+.tpr-btn-danger-ghost:focus-visible {
+  outline: none;
+  box-shadow: var(--tpr-focus-ring);
+}
+
+.tpr-btn-danger-ghost:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+@media (hover: hover) {
+  .tpr-btn-danger-ghost:hover:not(:disabled) {
+    border-color: var(--tpr-danger);
+  }
+}
+
+/* Sticky Section Anchor Bar */
+.tpr-anchor-nav {
+  position: sticky;
+  top: -28px;
+  z-index: 15;
+  background-color: var(--tpr-bg);
+  border-bottom: 1px solid var(--tpr-border-soft);
+  padding: 10px 0;
+  margin-bottom: 24px;
+}
+
+@media (max-width: 1120px) {
+  .tpr-anchor-nav {
+    top: -24px;
+  }
+}
+
+.tpr-anchor-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 9999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--tpr-fg-2);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--tpr-motion-fast) var(--tpr-ease-standard),
+    color var(--tpr-motion-fast) var(--tpr-ease-standard),
+    border-color var(--tpr-motion-fast) var(--tpr-ease-standard);
+}
+
+.tpr-anchor-pill:focus-visible {
+  outline: none;
+  box-shadow: var(--tpr-focus-ring);
+}
+
+@media (hover: hover) {
+  .tpr-anchor-pill:hover:not(.is-active) {
+    background-color: var(--tpr-surface-hover);
+    color: var(--tpr-fg);
+  }
+}
+
+.tpr-anchor-pill.is-active {
+  background-color: var(--tpr-accent-soft);
+  border-color: var(--tpr-accent-border);
+  color: var(--tpr-accent-text);
+  font-weight: 600;
+}
+
+/* Custom Range Sliders */
+.tpr-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--tpr-surface-warm);
+  border: 1px solid var(--tpr-border-soft);
+  outline: none;
+  cursor: pointer;
+}
+
+.tpr-range:focus-visible {
+  box-shadow: var(--tpr-focus-ring);
+}
+
+.tpr-range:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.tpr-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: var(--tpr-accent);
+  border: 2px solid var(--tpr-surface);
+  box-shadow: 0 0 0 1px var(--tpr-accent);
+  cursor: pointer;
+}
+
+.tpr-range::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: var(--tpr-accent);
+  border: 2px solid var(--tpr-surface);
+  box-shadow: 0 0 0 1px var(--tpr-accent);
+  cursor: pointer;
+}
+
+/* Live Typography Preview Box */
+.tpr-typo-preview-box {
+  max-height: 360px;
+  overflow-y: auto;
+  padding: 22px 24px;
+  border-radius: 8px;
+  background-color: var(--tpr-bg);
+  border: 1px solid var(--tpr-border);
+  font-family: var(--reading-font-family, var(--tpr-font-display));
+  font-size: var(--reading-font-size, 18px);
+  line-height: var(--reading-line-height, 1.85);
+  color: var(--tpr-fg);
+}
+
+.tpr-typo-preview-box h4 {
+  margin: 0 0 0.8em;
+  font-size: 1.28em;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--tpr-fg);
+}
+
+.tpr-typo-preview-box p {
+  margin: 0 0 var(--reading-paragraph-gap, 1.2em);
+  text-indent: 2em;
+  text-align: justify;
+  overflow-wrap: anywhere;
+}
+
+.tpr-typo-preview-box blockquote {
+  margin: 0 0 var(--reading-paragraph-gap, 1.2em);
+  padding: 10px 14px;
+  border-left: 2px solid var(--tpr-accent-border);
+  background-color: var(--tpr-surface-warm);
+  color: var(--tpr-fg-2);
+  font-size: 0.94em;
+}
+
+.tpr-typo-preview-box ul {
+  margin: 0;
+  padding-left: 1.4em;
+  list-style: disc;
+  color: var(--tpr-fg-2);
+}
+
+.tpr-typo-preview-box li {
+  margin-bottom: 0.35em;
+}
+
+.tpr-typo-preview-box li:last-child {
+  margin-bottom: 0;
+}
+
+/* Blocked & Candidate Tag Pills */
+.tpr-block-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px 0 10px;
+  border-radius: 9999px;
+  border: 1px solid var(--tpr-border);
+  background-color: var(--tpr-surface-warm);
+  color: var(--tpr-fg);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.tpr-block-pill.is-stale {
+  background-color: var(--tpr-stale-bg);
+  border: 1px dashed var(--tpr-stale-border);
+  color: var(--tpr-stale-fg);
+}
+
+.tpr-block-pill-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--tpr-muted);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.tpr-block-pill-remove:focus-visible {
+  outline: none;
+  box-shadow: var(--tpr-focus-ring);
+}
+
+@media (hover: hover) {
+  .tpr-block-pill-remove:hover {
+    background-color: var(--tpr-danger-soft);
+    color: var(--tpr-danger);
+  }
+}
+
+.tpr-candidate-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 9999px;
+  border: 1px solid var(--tpr-tag-plot-border);
+  background-color: var(--tpr-tag-plot-bg);
+  color: var(--tpr-tag-plot-fg);
+  font-size: 12.5px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    border-color var(--tpr-motion-fast) var(--tpr-ease-standard),
+    background-color var(--tpr-motion-fast) var(--tpr-ease-standard),
+    color var(--tpr-motion-fast) var(--tpr-ease-standard);
+}
+
+.tpr-candidate-pill:focus-visible {
+  outline: none;
+  box-shadow: var(--tpr-focus-ring);
+}
+
+@media (hover: hover) {
+  .tpr-candidate-pill:hover {
+    border-color: var(--tpr-accent-border);
+    background-color: var(--tpr-accent-soft);
+    color: var(--tpr-accent-text);
+  }
+}
+
+/* Key-Value Read-Only Definition List */
+.tpr-info-dl {
+  display: grid;
+  grid-template-columns: 148px minmax(0, 1fr);
+  border-top: 1px solid var(--tpr-border-soft);
+  margin: 0;
+}
+
+.tpr-info-dl dt,
+.tpr-info-dl dd {
+  padding: 10px 0;
+  margin: 0;
+  border-bottom: 1px solid var(--tpr-border-soft);
+  font-size: 13.5px;
+}
+
+.tpr-info-dl dt {
+  color: var(--tpr-muted);
+  font-weight: 500;
+}
+
+.tpr-info-dl dd {
+  color: var(--tpr-fg);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 720px) {
+  .tpr-info-dl {
+    grid-template-columns: 1fr;
+  }
+  .tpr-info-dl dt {
+    border-bottom: 0;
+    padding-bottom: 2px;
+  }
+  .tpr-info-dl dd {
+    padding-top: 0;
+  }
+}
+
+/* Undoable Paper Toast */
+.tpr-undo-toast {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 85;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px 10px 16px;
+  border-radius: 10px;
+  background-color: var(--tpr-fg);
+  color: var(--tpr-bg);
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: var(--tpr-elev-pop);
+}
+
+.tpr-undo-toast-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: transparent;
+  color: var(--tpr-bg);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* TourOverlay Solid Paper Overrides (DESIGN.md §4.12 — NO blur) */
+.tpr-tour-mask {
+  background: var(--tpr-tour-scrim);
+}
+
+.tpr-tour-spotlight {
+  border-radius: 10px;
+  border: 2px solid var(--tpr-accent);
+  outline: none;
+  box-shadow: 0 0 0 9999px var(--tpr-tour-scrim);
+}
+
+.tpr-tour-card {
+  background-color: var(--tpr-surface);
+  border: 1px solid var(--tpr-border);
+  border-radius: 12px;
+  box-shadow: var(--tpr-elev-pop);
+  color: var(--tpr-fg);
+}

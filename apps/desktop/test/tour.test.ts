@@ -20,9 +20,9 @@ describe('引导状态机', () => {
   });
 
   it('章节最后一步 next 关闭', () => {
-    expect(tourReducer({ open: true, chapter: 'basic', index: lastBasic }, { type: 'next' })).toEqual(
-      closed,
-    );
+    expect(
+      tourReducer({ open: true, chapter: 'basic', index: lastBasic }, { type: 'next' }),
+    ).toEqual(closed);
   });
 
   it('第 0 步 prev 停在原地', () => {

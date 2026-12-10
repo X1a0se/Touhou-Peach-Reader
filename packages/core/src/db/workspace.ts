@@ -1,4 +1,4 @@
-import { PlatformError, type Platform } from '@tpr/platform';
+import { type Platform, PlatformError } from '@tpr/platform';
 import type { DbIo } from './layout.js';
 
 export const DB_LAYOUT = {
@@ -36,7 +36,10 @@ export async function readActive(platform: Platform): Promise<ActivePointer | nu
   try {
     const value = JSON.parse(await platform.fs.readText(path)) as Partial<ActivePointer>;
     if (typeof value.databaseId !== 'string' || value.databaseId.length === 0) return null;
-    return { databaseId: value.databaseId, openedAt: typeof value.openedAt === 'string' ? value.openedAt : '' };
+    return {
+      databaseId: value.databaseId,
+      openedAt: typeof value.openedAt === 'string' ? value.openedAt : '',
+    };
   } catch {
     return null;
   }
@@ -51,7 +54,10 @@ export async function writeActive(platform: Platform, databaseId: string): Promi
 }
 
 /** Windows 上目录可能被杀软/预览窗格短暂占用：指数退避重试（§9.3）。 */
-async function withRetry<T>(action: () => Promise<T>, delays = [50, 100, 200, 400, 800]): Promise<T> {
+async function withRetry<T>(
+  action: () => Promise<T>,
+  delays = [50, 100, 200, 400, 800],
+): Promise<T> {
   let lastError: unknown;
   for (let attempt = 0; attempt <= delays.length; attempt += 1) {
     try {
@@ -66,7 +72,11 @@ async function withRetry<T>(action: () => Promise<T>, delays = [50, 100, 200, 40
   throw lastError;
 }
 
-export async function commitWorkspace(platform: Platform, staging: string, databaseId: string): Promise<void> {
+export async function commitWorkspace(
+  platform: Platform,
+  staging: string,
+  databaseId: string,
+): Promise<void> {
   const target = workspacePath(platform, databaseId);
   const backup = `${target}.bak-${Date.now()}`;
   const hadTarget = await platform.fs.exists(target);
@@ -77,7 +87,11 @@ export async function commitWorkspace(platform: Platform, staging: string, datab
     if (hadTarget && (await platform.fs.exists(backup))) {
       await platform.fs.rename(backup, target).catch(() => undefined);
     }
-    throw new PlatformError('EIO', '导入失败：无法替换本地数据库目录（请关闭占用该目录的程序）', error);
+    throw new PlatformError(
+      'EIO',
+      '导入失败：无法替换本地数据库目录（请关闭占用该目录的程序）',
+      error,
+    );
   }
   if (hadTarget && (await platform.fs.exists(backup))) {
     await withRetry(() => platform.fs.remove(backup, { recursive: true })).catch(() => undefined);

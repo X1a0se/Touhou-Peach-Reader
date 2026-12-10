@@ -1,5 +1,5 @@
-import { PlatformError, type BlobSource, type Platform } from '@tpr/platform';
-import { migrateDatabase, validateDatabase, type RawDatabase } from '@tpr/schema';
+import { type BlobSource, type Platform, PlatformError } from '@tpr/platform';
+import { migrateDatabase, type RawDatabase, validateDatabase } from '@tpr/schema';
 import { articleMd, LAYOUT } from './layout.js';
 import { computeCounts, normalizeDatabase } from './normalize.js';
 import { readDatabaseDir } from './read.js';
@@ -58,7 +58,8 @@ export async function migrateLegacyWorkspace(platform: Platform, dir: string): P
   const filePaths = new Set(db.filePaths ?? []);
   for (const [id] of normalized.markdown) filePaths.add(articleMd(id));
   for (const article of db.articles) {
-    if (typeof article.content === 'object' && article.content !== null) filePaths.add(article.content.file);
+    if (typeof article.content === 'object' && article.content !== null)
+      filePaths.add(article.content.file);
   }
   const candidate: RawDatabase = {
     ...db,

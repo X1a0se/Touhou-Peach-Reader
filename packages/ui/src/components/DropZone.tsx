@@ -40,6 +40,7 @@ export function DropZone({
   );
 
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: 拖放区域容器，点击交互由内部按钮承载
     <div
       onDragOver={(event) => {
         event.preventDefault();
