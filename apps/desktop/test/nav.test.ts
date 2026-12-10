@@ -13,6 +13,7 @@ const ROUTES = [
   '/import',
   '/editor',
   '/merge',
+  '/export',
   '/guide',
   '/credits',
   '/settings',

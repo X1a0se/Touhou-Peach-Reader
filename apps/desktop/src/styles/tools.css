@@ -1,0 +1,707 @@
+/* ==========================================================================
+   Touhou-Peach-Reader Tool Pages Styles (DESIGN.md v1.5)
+   Covers Import, Merge, Export, and Database Editor workbenches.
+   Pure solid paper & ink surfaces — NO glassmorphism, NO hardcoded colors.
+   ========================================================================== */
+
+/* Shared Inputs & Controls */
+.tpr-paper-input,
+.tpr-paper-select,
+.tpr-paper-textarea {
+  width: 100%;
+  border: 1px solid var(--tpr-border);
+  border-radius: 8px;
+  background-color: var(--tpr-bg);
+  color: var(--tpr-fg);
+  font-family: var(--tpr-font-ui);
+  font-size: 13.5px;
+  line-height: 1.5;
+  transition:
+    border-color var(--tpr-motion-fast) var(--tpr-ease-standard),
+    background-color var(--tpr-motion-fast) var(--tpr-ease-standard),
+    box-shadow var(--tpr-motion-fast) var(--tpr-ease-standard);
+}
+
+.tpr-paper-input,
+.tpr-paper-select {
+  height: 38px;
+  padding: 0 12px;
+}
+
+.tpr-paper-textarea {
+  padding: 10px 12px;
+  resize: vertical;
+}
+
+.tpr-paper-input::placeholder,
+.tpr-paper-textarea::placeholder {
+  color: var(--tpr-muted);
+}
+
+.tpr-paper-input:focus,
+.tpr-paper-select:focus,
+.tpr-paper-textarea:focus {
+  outline: none;
+  border-color: var(--tpr-accent);
+  box-shadow: var(--tpr-focus-ring);
+}
+
+.tpr-paper-input:disabled,
+.tpr-paper-select:disabled,
+.tpr-paper-textarea:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+/* Danger Button */
+.tpr-btn-danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--tpr-danger-border);
+  border-radius: 8px;
+  background-color: var(--tpr-danger-soft);
+  color: var(--tpr-danger-fg);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--tpr-motion-fast) var(--tpr-ease-standard),
+    border-color var(--tpr-motion-fast) var(--tpr-ease-standard),
+    color var(--tpr-motion-fast) var(--tpr-ease-standard);
+}
+
+.tpr-btn-danger:focus-visible {
+  outline: none;
+  box-shadow: var(--tpr-focus-ring);
+}
+
+.tpr-btn-danger:disabled {
+  cursor: not-allowed;
+  opacity: 0.52;
+}
+
+@media (hover: hover) {
+  .tpr-btn-danger:hover:not(:disabled) {
+    background-color: var(--tpr-danger);
+    border-color: var(--tpr-danger);
+    color: var(--tpr-accent-on);
+  }
+}
+
+/* Semantic Status Banners (Solid Paper — NO left colored stripe) */
+.tpr-status-banner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--tpr-border);
+  padding: 12px 16px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.tpr-status-banner--notice {
+  background-color: var(--tpr-surface-warm);
+  border-color: var(--tpr-border);
+  color: var(--tpr-fg-2);
+}
+
+.tpr-status-banner--danger {
+  background-color: var(--tpr-danger-soft);
+  border-color: var(--tpr-danger-border);
+  color: var(--tpr-danger-fg);
+}
+
+.tpr-status-banner--warn {
+  background-color: var(--tpr-warn-soft);
+  border-color: var(--tpr-warn-border);
+  color: var(--tpr-warn-fg);
+}
+
+.tpr-status-banner--success {
+  background-color: var(--tpr-success-soft);
+  border-color: var(--tpr-success-border);
+  color: var(--tpr-success);
+}
+
+/* Badges & Field Pills */
+.tpr-coll-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  background-color: var(--tpr-badge-oneshot-bg);
+  color: var(--tpr-badge-oneshot-fg);
+}
+
+.tpr-coll-badge--warn {
+  background-color: var(--tpr-warn-soft);
+  color: var(--tpr-warn-fg);
+  border: 1px solid var(--tpr-warn-border);
+}
+
+.tpr-coll-badge--danger {
+  background-color: var(--tpr-danger-soft);
+  color: var(--tpr-danger-fg);
+  border: 1px solid var(--tpr-danger-border);
+}
+
+.tpr-coll-badge--success {
+  background-color: var(--tpr-success-soft);
+  color: var(--tpr-success);
+  border: 1px solid var(--tpr-success-border);
+}
+
+.tpr-field-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 21px;
+  padding: 0 7px;
+  border-radius: 4px;
+  border: 1px solid var(--tpr-border);
+  background-color: var(--tpr-bg);
+  color: var(--tpr-fg-2);
+  font-family: var(--tpr-font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* DropZone (Import / Merge) */
+.tpr-drop-zone {
+  position: relative;
+  border: 1.5px dashed var(--tpr-border);
+  border-radius: 12px;
+  background-color: var(--tpr-bg);
+  transition:
+    border-color var(--tpr-motion-fast) var(--tpr-ease-standard),
+    background-color var(--tpr-motion-fast) var(--tpr-ease-standard);
+  cursor: pointer;
+}
+
+.tpr-drop-zone:focus-visible {
+  outline: none;
+  box-shadow: var(--tpr-focus-ring);
+}
+
+@media (hover: hover) {
+  .tpr-drop-zone:hover:not(.is-busy) {
+    border-color: var(--tpr-accent-border);
+    background-color: var(--tpr-surface-warm);
+  }
+}
+
+.tpr-drop-zone.is-dragover {
+  border-style: solid;
+  border-color: var(--tpr-accent);
+  background-color: var(--tpr-accent-soft);
+}
+
+.tpr-drop-zone.is-busy {
+  cursor: progress;
+  opacity: 0.72;
+}
+
+/* Disclosure Details */
+.tpr-details summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.tpr-details summary::-webkit-details-marker {
+  display: none;
+}
+
+.tpr-details .tpr-disclosure-chevron {
+  transition: transform var(--tpr-motion-fast) var(--tpr-ease-standard);
+}
+
+.tpr-details[open] .tpr-disclosure-chevron {
+  transform: rotate(180deg);
+}
+
+/* Merge 3-Step Flow Indicator */
+.tpr-step-node {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--tpr-muted);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    background-color var(--tpr-motion-fast) var(--tpr-ease-standard),
+    color var(--tpr-motion-fast) var(--tpr-ease-standard),
+    border-color var(--tpr-motion-fast) var(--tpr-ease-standard);
+}
+
+.tpr-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  border: 1px solid var(--tpr-border);
+  background-color: var(--tpr-surface);
+  color: var(--tpr-muted);
+  font-family: var(--tpr-font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  flex: none;
+}
+
+.tpr-step-node.is-active {
+  background-color: var(--tpr-accent-soft);
+  border-color: var(--tpr-accent-border);
+  color: var(--tpr-accent-text);
+  font-weight: 600;
+}
+
+.tpr-step-node.is-active .tpr-step-num {
+  background-color: var(--tpr-accent);
+  border-color: var(--tpr-accent);
+  color: var(--tpr-accent-on);
+}
+
+.tpr-step-node.is-done {
+  color: var(--tpr-fg);
+}
+
+.tpr-step-node.is-done .tpr-step-num {
+  background-color: var(--tpr-success-soft);
+  border-color: var(--tpr-success-border);
+  color: var(--tpr-success);
+}
+
+/* Merge Stats Table */
+.tpr-stats-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+
+.tpr-stats-table th {
+  padding: 10px 14px;
+  text-align: left;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--tpr-muted);
+  background-color: var(--tpr-surface-warm);
+  border-bottom: 1px solid var(--tpr-border);
+  white-space: nowrap;
+}
+
+.tpr-stats-table th.is-num,
+.tpr-stats-table td.is-num {
+  text-align: right;
+}
+
+.tpr-stats-table td {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--tpr-border-soft);
+  color: var(--tpr-fg);
+}
+
+.tpr-stats-table tfoot td {
+  padding: 10px 14px;
+  background-color: var(--tpr-bg);
+  border-top: 1px solid var(--tpr-border);
+  font-weight: 600;
+}
+
+.tpr-stats-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+/* Merge Conflict Decision Controls */
+.tpr-decision-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 8px;
+  border: 1px solid var(--tpr-border);
+  background-color: var(--tpr-surface);
+  color: var(--tpr-fg-2);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--tpr-motion-fast) var(--tpr-ease-standard),
+    border-color var(--tpr-motion-fast) var(--tpr-ease-standard),
+    color var(--tpr-motion-fast) var(--tpr-ease-standard);
+}
+
+.tpr-decision-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--tpr-focus-ring);
+}
+
+@media (hover: hover) {
+  .tpr-decision-btn:hover:not(:disabled) {
+    background-color: var(--tpr-surface-hover);
+    color: var(--tpr-fg);
+  }
+}
+
+.tpr-decision-btn.is-default-selected {
+  background-color: var(--tpr-surface-warm);
+  border-color: var(--tpr-border);
+  color: var(--tpr-fg);
+  font-weight: 600;
+}
+
+.tpr-decision-btn.is-explicit-local {
+  background-color: var(--tpr-success-soft);
+  border-color: var(--tpr-success-border);
+  color: var(--tpr-success);
+  font-weight: 600;
+}
+
+.tpr-decision-btn.is-explicit-incoming {
+  background-color: var(--tpr-accent-soft);
+  border-color: var(--tpr-accent-border);
+  color: var(--tpr-accent-text);
+  font-weight: 600;
+}
+
+.tpr-diff-side {
+  border: 1px solid var(--tpr-border-soft);
+  border-radius: 10px;
+  background-color: var(--tpr-bg);
+  padding: 14px 16px;
+  transition:
+    border-color var(--tpr-motion-fast) var(--tpr-ease-standard),
+    background-color var(--tpr-motion-fast) var(--tpr-ease-standard);
+}
+
+.tpr-diff-side.is-chosen-local {
+  border-color: var(--tpr-success-border);
+  background-color: var(--tpr-surface);
+}
+
+.tpr-diff-side.is-chosen-incoming {
+  border-color: var(--tpr-accent-border);
+  background-color: var(--tpr-surface);
+}
+
+/* Export Mode Selector Cards */
+.tpr-mode-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px 18px;
+  border-radius: 12px;
+  border: 1px solid var(--tpr-border);
+  background-color: var(--tpr-surface);
+  text-align: left;
+  color: var(--tpr-fg);
+  cursor: pointer;
+  transition:
+    background-color var(--tpr-motion-fast) var(--tpr-ease-standard),
+    border-color var(--tpr-motion-fast) var(--tpr-ease-standard),
+    box-shadow var(--tpr-motion-fast) var(--tpr-ease-standard),
+    transform var(--tpr-motion-fast) var(--tpr-ease-standard);
+}
+
+.tpr-mode-card:focus-visible {
+  outline: none;
+  box-shadow: var(--tpr-focus-ring);
+}
+
+.tpr-mode-card:disabled {
+  cursor: not-allowed;
+  opacity: 0.52;
+}
+
+@media (hover: hover) {
+  .tpr-mode-card:hover:not(:disabled):not(.is-selected) {
+    background-color: var(--tpr-surface-hover);
+    transform: translateY(-1px);
+  }
+}
+
+.tpr-mode-card.is-selected {
+  background-color: var(--tpr-accent-soft);
+  border-color: var(--tpr-accent);
+  box-shadow: inset 0 0 0 1px var(--tpr-accent-border);
+}
+
+.tpr-mode-radio-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  border: 1.5px solid var(--tpr-border);
+  background-color: var(--tpr-surface);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  transition:
+    border-color var(--tpr-motion-fast) var(--tpr-ease-standard),
+    background-color var(--tpr-motion-fast) var(--tpr-ease-standard);
+}
+
+.tpr-mode-radio-dot::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background-color: var(--tpr-accent-on);
+  opacity: 0;
+  transform: scale(0);
+  transition:
+    transform var(--tpr-motion-fast) var(--tpr-ease-standard),
+    opacity var(--tpr-motion-fast) var(--tpr-ease-standard);
+}
+
+.tpr-mode-card.is-selected .tpr-mode-radio-dot {
+  border-color: var(--tpr-accent);
+  background-color: var(--tpr-accent);
+}
+
+.tpr-mode-card.is-selected .tpr-mode-radio-dot::after {
+  opacity: 1;
+  transform: scale(1);
+}
+
+/* Custom Solid Checkbox */
+.tpr-checkbox {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  border: 1.5px solid var(--tpr-border);
+  background-color: var(--tpr-surface);
+  display: inline-grid;
+  place-content: center;
+  flex: none;
+  cursor: pointer;
+  transition:
+    background-color var(--tpr-motion-fast) var(--tpr-ease-standard),
+    border-color var(--tpr-motion-fast) var(--tpr-ease-standard);
+}
+
+.tpr-checkbox:focus-visible {
+  outline: none;
+  box-shadow: var(--tpr-focus-ring);
+}
+
+.tpr-checkbox::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  transform: scale(0);
+  transition: transform 150ms var(--tpr-ease-standard);
+  background-color: var(--tpr-accent-on);
+  clip-path: polygon(14% 48%, 0 62%, 42% 100%, 100% 22%, 86% 10%, 40% 72%);
+}
+
+.tpr-checkbox:checked {
+  background-color: var(--tpr-accent);
+  border-color: var(--tpr-accent);
+}
+
+.tpr-checkbox:checked::before {
+  transform: scale(1);
+}
+
+.tpr-checkbox:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+/* Export Selectable Row */
+.tpr-pick-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--tpr-border-soft);
+  background-color: var(--tpr-surface);
+  cursor: pointer;
+  transition:
+    background-color var(--tpr-motion-fast) var(--tpr-ease-standard),
+    border-color var(--tpr-motion-fast) var(--tpr-ease-standard);
+}
+
+@media (hover: hover) {
+  .tpr-pick-row:hover:not(.is-disabled) {
+    background-color: var(--tpr-surface-hover);
+    border-color: var(--tpr-border);
+  }
+}
+
+.tpr-pick-row.is-checked {
+  background-color: var(--tpr-accent-soft);
+  border-color: var(--tpr-accent-border);
+}
+
+.tpr-pick-row.is-pinned {
+  background-color: var(--tpr-surface-warm);
+  border-color: var(--tpr-accent-border);
+}
+
+.tpr-pick-row.is-disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+/* Editor Workbench Tabs & Entity List */
+.tpr-editor-tabs-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 16px;
+  background-color: var(--tpr-surface);
+  border: 1px solid var(--tpr-border);
+  border-radius: 12px;
+  overflow-x: auto;
+}
+
+.tpr-editor-tab-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 44px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--tpr-muted);
+  font-size: 13.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--tpr-motion-fast) var(--tpr-ease-standard);
+}
+
+.tpr-editor-tab-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--tpr-focus-ring);
+}
+
+@media (hover: hover) {
+  .tpr-editor-tab-btn:hover:not(.is-active) {
+    color: var(--tpr-fg);
+  }
+}
+
+.tpr-editor-tab-btn.is-active {
+  color: var(--tpr-accent-text);
+  font-weight: 600;
+}
+
+.tpr-editor-tab-btn.is-active::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background-color: var(--tpr-accent);
+}
+
+.tpr-tab-count-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 9999px;
+  background-color: var(--tpr-surface-warm);
+  color: var(--tpr-muted);
+  font-family: var(--tpr-font-mono);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.tpr-editor-tab-btn.is-active .tpr-tab-count-pill {
+  background-color: var(--tpr-accent-soft);
+  color: var(--tpr-accent-text);
+}
+
+.tpr-entity-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 11px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--tpr-fg);
+  text-align: left;
+  font-size: 13.5px;
+  cursor: pointer;
+  transition:
+    background-color var(--tpr-motion-fast) var(--tpr-ease-standard),
+    border-color var(--tpr-motion-fast) var(--tpr-ease-standard);
+}
+
+.tpr-entity-row:focus-visible {
+  outline: none;
+  box-shadow: var(--tpr-focus-ring);
+}
+
+@media (hover: hover) {
+  .tpr-entity-row:hover:not(.is-active) {
+    background-color: var(--tpr-surface-warm);
+  }
+}
+
+.tpr-entity-row.is-active {
+  background-color: var(--tpr-accent-soft);
+  border-color: var(--tpr-accent-border);
+  color: var(--tpr-accent-text);
+}
+
+/* Solid Paper Dialog Modal (DESIGN.md §4.12 — NO backdrop-filter blur) */
+.tpr-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background-color: var(--tpr-scrim);
+}
+
+.tpr-paper-dialog {
+  width: min(560px, 100%);
+  max-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  border: 1px solid var(--tpr-border);
+  background-color: var(--tpr-surface);
+  color: var(--tpr-fg);
+  box-shadow: var(--tpr-elev-pop);
+  overflow: hidden;
+}

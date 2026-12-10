@@ -44,19 +44,33 @@ export function ImageFilePicker({
         disabled={disabled}
         onClick={() => inputRef.current?.click()}
         className={cn(
-          'flex w-full flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed px-4 py-6 text-center transition-colors',
-          'border-accent/60 bg-accent-soft/30 hover:border-accent hover:bg-accent-soft/60',
-          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]',
-          disabled && 'cursor-not-allowed opacity-50',
+          'tpr-drop-zone flex w-full flex-col items-center justify-center gap-2 px-4 py-6 text-center',
+          disabled && 'is-busy',
         )}
       >
-        <span aria-hidden className="text-2xl leading-none">
-          🖼️
+        <span
+          aria-hidden="true"
+          className="flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--tpr-border)] bg-[var(--tpr-surface)] text-[var(--tpr-accent-text)]"
+        >
+          <svg
+            className="h-5 w-5"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <rect x="3" y="3" width="18" height="18" rx="2" />
+            <circle cx="8.5" cy="8.5" r="1.5" />
+            <polyline points="21 15 16 10 5 21" />
+          </svg>
         </span>
-        <span className="text-sm font-semibold text-accent">
+        <span className="text-[13.5px] font-semibold text-[var(--tpr-accent-text)]">
           {file ? '重新选择图片' : label}
         </span>
-        <span className="max-w-full truncate text-xs text-muted-foreground">
+        <span className="max-w-full truncate text-xs text-[var(--tpr-muted)]">
           {file ? `${file.name} · ${(file.size / 1024 / 1024).toFixed(2)} MB` : hint}
         </span>
       </button>
@@ -72,7 +86,7 @@ export function ImageFilePicker({
           pick(next);
         }}
       />
-      {error !== null ? <span className="text-xs text-red-500">{error}</span> : null}
+      {error !== null ? <span className="text-xs text-[var(--tpr-danger-fg)]">{error}</span> : null}
     </div>
   );
 }

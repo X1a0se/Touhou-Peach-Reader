@@ -3,6 +3,7 @@
 @import "./styles/tokens.css";
 @import "./styles/shell.css";
 @import "./styles/reader.css";
+@import "./styles/tools.css";
 
 @source "../../../packages/ui/src";
 

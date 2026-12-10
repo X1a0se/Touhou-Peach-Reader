@@ -1,14 +1,11 @@
 import {
   cn,
   IconCompass,
-  IconDownload,
   IconHeart,
   IconHistory,
   IconHome,
   IconLayers,
   IconLibrary,
-  IconMerge,
-  IconPencil,
   IconSearch,
   IconSettings,
   IconStar,
@@ -18,6 +15,81 @@ import type { ComponentType } from 'react';
 import { NavLink } from 'react-router';
 import { NAV_GROUPS, type NavIconId } from './nav.js';
 
+function ProtoIconPencil({ className }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M12 20h9" />
+      <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z" />
+    </svg>
+  );
+}
+
+function ProtoIconImport({ className }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+      <polyline points="7 10 12 15 17 10" />
+      <line x1="12" y1="15" x2="12" y2="3" />
+    </svg>
+  );
+}
+
+function ProtoIconMerge({ className }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="18" cy="18" r="3" />
+      <circle cx="6" cy="6" r="3" />
+      <path d="M6 21V9a9 9 0 0 0 9 9" />
+    </svg>
+  );
+}
+
+function ProtoIconExport({ className }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+      <polyline points="17 8 12 3 7 8" />
+      <line x1="12" y1="3" x2="12" y2="15" />
+    </svg>
+  );
+}
+
 const ICONS: Record<NavIconId, ComponentType<{ className?: string }>> = {
   home: IconHome,
   library: IconLibrary,
@@ -26,9 +98,10 @@ const ICONS: Record<NavIconId, ComponentType<{ className?: string }>> = {
   layers: IconLayers,
   heart: IconHeart,
   history: IconHistory,
-  download: IconDownload,
-  pencil: IconPencil,
-  merge: IconMerge,
+  download: ProtoIconImport,
+  export: ProtoIconExport,
+  pencil: ProtoIconPencil,
+  merge: ProtoIconMerge,
   compass: IconCompass,
   users: IconUsers,
   settings: IconSettings,

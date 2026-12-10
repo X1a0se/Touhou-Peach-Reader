@@ -96,28 +96,33 @@ export function HomePage() {
                 </dl>
               </div>
 
-              <button
-                type="button"
-                className="tpr-btn-ghost shrink-0"
-                disabled={busy}
-                onClick={() => void exportAll()}
-              >
-                <svg
-                  className="h-4 w-4 shrink-0"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.75"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <Link to="/export" className="tpr-btn-ghost no-underline">
+                  <span>选择导出</span>
+                </Link>
+                <button
+                  type="button"
+                  className="tpr-btn-ghost shrink-0"
+                  disabled={busy}
+                  onClick={() => void exportAll()}
                 >
-                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                  <polyline points="17 8 12 3 7 8" />
-                  <line x1="12" y1="3" x2="12" y2="15" />
-                </svg>
-                <span>导出全库 .tpr</span>
-              </button>
+                  <svg
+                    className="h-4 w-4 shrink-0"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                    <polyline points="17 8 12 3 7 8" />
+                    <line x1="12" y1="3" x2="12" y2="15" />
+                  </svg>
+                  <span>导出全库 .tpr</span>
+                </button>
+              </div>
             </div>
           </section>
 
