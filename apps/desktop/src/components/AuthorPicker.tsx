@@ -35,6 +35,7 @@ export function AuthorPicker({ title, authors, value, onChange }: AuthorPickerPr
   return (
     <CreatablePicker
       title={title}
+      variant="creator"
       options={authors.map((author) => ({
         id: author.id,
         name: author.canonicalName,
@@ -43,8 +44,9 @@ export function AuthorPicker({ title, authors, value, onChange }: AuthorPickerPr
       value={value}
       onChange={onChange}
       onCreate={create}
-      placeholder="搜索作者，或输入新名字后点「新建」"
-      emptyHint="还没有作者，直接在输入框里新建即可。"
+      triggerPlaceholder={`选择${title}（支持搜索姓名或别名）…`}
+      placeholder={`搜索${title}或别名，回车可新建…`}
+      emptyHint="还没有作者，直接在搜索框中输入新名称即可新建。"
       noticeFor={(name, created, matched) =>
         created ? `已新建作者「${name}」` : `已复用已有作者「${matched ?? name}」`
       }

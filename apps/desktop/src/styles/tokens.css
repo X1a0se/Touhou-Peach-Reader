@@ -57,6 +57,14 @@
   --tpr-tag-creator-fg: #5d432c;
   --tpr-tag-creator-border: #decbb6;
 
+  /* Series & General Tags (Editor) */
+  --tpr-tag-series-bg: #f2edf5;
+  --tpr-tag-series-fg: #4e3b5c;
+  --tpr-tag-series-border: #d6cbe0;
+  --tpr-tag-general-bg: #f4efe8;
+  --tpr-tag-general-fg: #5a4d43;
+  --tpr-tag-general-border: #ddd2c4;
+
   /* Search Highlight */
   --tpr-hl-bg: #f6dcdc;
   --tpr-hl-fg: #7f1d20;
@@ -179,6 +187,14 @@
   --tpr-tag-creator-bg: #2c241d;
   --tpr-tag-creator-fg: #dfbf9b;
   --tpr-tag-creator-border: #4d3d2e;
+
+  /* Series & General Tags (Editor) */
+  --tpr-tag-series-bg: #292230;
+  --tpr-tag-series-fg: #cbb7db;
+  --tpr-tag-series-border: #433750;
+  --tpr-tag-general-bg: #28231f;
+  --tpr-tag-general-fg: #c8beb4;
+  --tpr-tag-general-border: #3c352f;
 
   /* Search Highlight */
   --tpr-hl-bg: #4a2526;

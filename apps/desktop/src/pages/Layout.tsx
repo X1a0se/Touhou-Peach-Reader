@@ -61,6 +61,7 @@ export function Layout() {
   const { collapsed, toggle } = useSidebarCollapse();
   const isHome = location.pathname === '/';
   const isReader = location.pathname.startsWith('/article/');
+  const isEditor = location.pathname === '/editor';
   const title = findNavItem(location.pathname)?.label ?? services.app.getName();
   const reducedMotion = useReducedMotion(settings.reduceMotion);
   const isDark = resolveDark(settings.theme);
@@ -195,14 +196,23 @@ export function Layout() {
             </div>
           </header>
 
-          <main className="tpr-app-workspace">
-            <div className="tpr-workspace-inner flex flex-col gap-8">
+          {isEditor ? (
+            <main className="tpr-app-workspace--editor">
               <DatabaseUpdateBanner />
               <Suspense fallback={<RouteFallback />}>
                 <Outlet />
               </Suspense>
-            </div>
-          </main>
+            </main>
+          ) : (
+            <main className="tpr-app-workspace">
+              <div className="tpr-workspace-inner flex flex-col gap-8">
+                <DatabaseUpdateBanner />
+                <Suspense fallback={<RouteFallback />}>
+                  <Outlet />
+                </Suspense>
+              </div>
+            </main>
+          )}
         </div>
 
         <ProgressOverlay progress={library.progress} />

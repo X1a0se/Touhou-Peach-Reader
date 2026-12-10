@@ -2,20 +2,19 @@ import { type RefObject, useCallback, useEffect, useState } from 'react';
 import { jumpScrollBehavior, needsJumpToBottom } from '../scroll.js';
 
 interface ScrollToBottomButtonProps {
-  /** 表单底部的操作行：它还被挡在视口下方时按钮才出现。 */
+  /** 表单底部的操作行或锚点：它还被挡在视口下方时按钮才出现。 */
   targetRef: RefObject<HTMLElement | null>;
+  /** 可选：自定义滚动容器（如编辑器右栏 `.tpr-editor-form-scroll`）；不传则监听 window。 */
+  scrollContainerRef?: RefObject<HTMLElement | null>;
 }
 
 /**
- * 「直达底部」浮动按钮。
+ * 「直达底部」浮动按钮（对照 editor.html：纯实色纸面胶囊，禁用 backdrop-blur）。
  *
- * 只在目标行还没整个进入视口时出现。重算挂在三处：滚动、窗口尺寸变化、页面高度变化
- * （正文异步加载完、导入 .txt、选择器增删芯片都会改高度，这时并没有滚动事件）。
- * 重算用一次 rAF 合并，滚动再密也只算一帧。
- *
+ * 只在目标行还没整个进入视口时出现。重算挂在三处：滚动、窗口尺寸变化、容器高度变化。
  * 没有 DOM（SSR / renderToStaticMarkup）时什么都不渲染。
  */
-export function ScrollToBottomButton({ targetRef }: ScrollToBottomButtonProps) {
+export function ScrollToBottomButton({ targetRef, scrollContainerRef }: ScrollToBottomButtonProps) {
   const [visible, setVisible] = useState(false);
 
   const sync = useCallback(() => {
@@ -24,8 +23,12 @@ export function ScrollToBottomButton({ targetRef }: ScrollToBottomButtonProps) {
       setVisible(false);
       return;
     }
-    setVisible(needsJumpToBottom(target.getBoundingClientRect().bottom, window.innerHeight));
-  }, [targetRef]);
+    const container = scrollContainerRef?.current;
+    const viewportBottom = container
+      ? container.getBoundingClientRect().bottom
+      : window.innerHeight;
+    setVisible(needsJumpToBottom(target.getBoundingClientRect().bottom, viewportBottom));
+  }, [targetRef, scrollContainerRef]);
 
   useEffect(() => {
     let frame = 0;
@@ -37,18 +40,20 @@ export function ScrollToBottomButton({ targetRef }: ScrollToBottomButtonProps) {
       });
     };
     sync();
-    window.addEventListener('scroll', schedule, { passive: true });
+    const scrollTarget: EventTarget = scrollContainerRef?.current ?? window;
+    scrollTarget.addEventListener('scroll', schedule, { passive: true });
     window.addEventListener('resize', schedule);
     const observer =
       typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => schedule());
-    observer?.observe(document.body);
+    const observeNode = scrollContainerRef?.current?.firstElementChild ?? document.body;
+    observer?.observe(observeNode);
     return () => {
-      window.removeEventListener('scroll', schedule);
+      scrollTarget.removeEventListener('scroll', schedule);
       window.removeEventListener('resize', schedule);
       observer?.disconnect();
       if (frame !== 0) cancelAnimationFrame(frame);
     };
-  }, [sync]);
+  }, [sync, scrollContainerRef]);
 
   if (!visible) return null;
 
@@ -57,8 +62,18 @@ export function ScrollToBottomButton({ targetRef }: ScrollToBottomButtonProps) {
       typeof window.matchMedia === 'function'
         ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
         : false;
-    targetRef.current?.scrollIntoView({ block: 'end', behavior: jumpScrollBehavior(reduceMotion) });
-    // 平滑滚动要几百毫秒，先撤掉按钮，别让它停在半路
+    const container = scrollContainerRef?.current;
+    if (container) {
+      container.scrollTo({
+        top: container.scrollHeight,
+        behavior: jumpScrollBehavior(reduceMotion),
+      });
+    } else {
+      targetRef.current?.scrollIntoView({
+        block: 'end',
+        behavior: jumpScrollBehavior(reduceMotion),
+      });
+    }
     setVisible(false);
   };
 
@@ -68,12 +83,26 @@ export function ScrollToBottomButton({ targetRef }: ScrollToBottomButtonProps) {
       onClick={jump}
       aria-label="直达底部"
       title="直达底部"
-      className="fixed right-5 bottom-5 z-40 inline-flex h-10 items-center gap-1.5 rounded-full border border-border bg-surface/90 px-4 text-sm text-muted-foreground shadow-lg backdrop-blur transition-colors hover:bg-surface-strong hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] sm:right-8 sm:bottom-8"
+      className={
+        scrollContainerRef
+          ? 'tpr-scroll-bottom-fab'
+          : 'tpr-scroll-bottom-fab fixed right-5 bottom-5 z-40 sm:right-8 sm:bottom-8'
+      }
     >
-      <span className="hidden sm:inline">直达底部</span>
-      <span aria-hidden className="text-base leading-none">
-        ↓
-      </span>
+      <svg
+        className="h-[13px] w-[13px]"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <line x1="12" y1="5" x2="12" y2="19" />
+        <polyline points="19 12 12 19 5 12" />
+      </svg>
+      <span>直达底部</span>
     </button>
   );
 }

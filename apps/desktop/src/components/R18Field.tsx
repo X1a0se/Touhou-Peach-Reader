@@ -11,6 +11,8 @@ export interface R18FieldProps {
   /** 库内还没有 R18 标签时新建一个；返回新标签 id */
   onCreate(name: string): Promise<{ id: string; created: boolean }>;
   disabled?: boolean;
+  /** 紧凑内联模式（嵌入剧情标签标题行右侧，对照 editor.html） */
+  inline?: boolean;
 }
 
 /**
@@ -23,6 +25,7 @@ export function R18Field({
   onChange,
   onCreate,
   disabled = false,
+  inline = false,
 }: R18FieldProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -51,6 +54,35 @@ export function R18Field({
       setBusy(false);
     }
   };
+
+  if (inline) {
+    return (
+      <span className="inline-flex flex-col items-end gap-0.5">
+        <label
+          className={`inline-flex cursor-pointer select-none items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11.5px] font-semibold transition-colors ${
+            checked
+              ? 'border-[var(--tpr-r18-border)] bg-[var(--tpr-r18-bg)] text-[var(--tpr-r18-fg)]'
+              : 'border-[var(--tpr-border)] bg-[var(--tpr-surface)] text-[var(--tpr-fg-2)]'
+          }`}
+        >
+          <input
+            type="checkbox"
+            className="h-3.5 w-3.5 accent-[var(--tpr-danger)]"
+            checked={checked}
+            disabled={disabled || busy}
+            onChange={(event) => void toggle(event.target.checked)}
+          />
+          <span>R18 成人分级</span>
+          <span className="text-[10px] font-normal opacity-80">
+            {busy ? '准备中…' : '联动 plot/R18'}
+          </span>
+        </label>
+        {error ? (
+          <span className="text-[11px] text-[var(--tpr-danger-fg)]">无法添加 R18：{error}</span>
+        ) : null}
+      </span>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--tpr-r18-border)] bg-[var(--tpr-r18-bg)] px-3.5 py-2.5">
