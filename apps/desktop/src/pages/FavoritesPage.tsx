@@ -159,10 +159,21 @@ export function FavoritesPage() {
   const [sortBy, setSortBy] = useState<SortKey>('favorited');
   const [viewMode, setViewMode] = useState<ViewMode>('card');
   const [pendingConfirmKey, setPendingConfirmKey] = useState<string | null>(null);
+  const [cleanupOpen, setCleanupOpen] = useState(false);
   const [toast, setToast] = useState<UndoPayload | null>(null);
 
   const cleanupDialogRef = useRef<HTMLDialogElement>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    const dialog = cleanupDialogRef.current;
+    if (!dialog) return;
+    if (cleanupOpen) {
+      if (!dialog.open) dialog.showModal();
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [cleanupOpen]);
 
   useEffect(() => {
     return () => {
@@ -290,7 +301,7 @@ export function FavoritesPage() {
   };
 
   const handleCleanupStale = async () => {
-    cleanupDialogRef.current?.close();
+    setCleanupOpen(false);
     const toRemove = staleItems.map((i) => ({ kind: i.entry.kind, id: i.entry.id }));
     if (toRemove.length === 0) return;
     for (const target of toRemove) {
@@ -433,7 +444,7 @@ export function FavoritesPage() {
               <button
                 type="button"
                 className="tpr-btn-danger-outline min-h-[32px] px-3 text-[12.5px]"
-                onClick={() => cleanupDialogRef.current?.showModal()}
+                onClick={() => setCleanupOpen(true)}
               >
                 <svg
                   className="h-[14px] w-[14px] shrink-0"
@@ -1239,111 +1250,114 @@ export function FavoritesPage() {
       </section>
 
       {/* ==================== 批量清理失效收藏确认弹窗 ==================== */}
-      <dialog
-        ref={cleanupDialogRef}
-        className="tpr-paper-dialog"
-        aria-labelledby="cleanupDialogTitle"
-        aria-describedby="cleanupDialogDesc"
-        onClick={(e) => {
-          if (e.target === cleanupDialogRef.current) {
-            cleanupDialogRef.current?.close();
-          }
-        }}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') {
-            cleanupDialogRef.current?.close();
-          }
-        }}
-      >
-        <div className="flex flex-col gap-4 p-5">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--tpr-danger-border)] bg-[var(--tpr-danger-soft)] text-[var(--tpr-danger)]">
+      {cleanupOpen ? (
+        <dialog
+          ref={cleanupDialogRef}
+          className="tpr-paper-dialog"
+          aria-labelledby="cleanupDialogTitle"
+          aria-describedby="cleanupDialogDesc"
+          onClose={() => setCleanupOpen(false)}
+          onCancel={(e) => {
+            e.preventDefault();
+            setCleanupOpen(false);
+          }}
+          onClick={(e) => {
+            if (e.target === cleanupDialogRef.current) {
+              setCleanupOpen(false);
+            }
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              setCleanupOpen(false);
+            }
+          }}
+        >
+          <div className="flex flex-col gap-4 p-5">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--tpr-danger-border)] bg-[var(--tpr-danger-soft)] text-[var(--tpr-danger)]">
+                  <svg
+                    className="h-[18px] w-[18px]"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.9"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <polyline points="3 6 5 6 21 6" />
+                    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                    <path d="M10 11v6" />
+                    <path d="M14 11v6" />
+                  </svg>
+                </span>
+                <div>
+                  <h2
+                    id="cleanupDialogTitle"
+                    className="tpr-font-display m-0 text-[18px] font-bold text-[var(--tpr-fg)]"
+                  >
+                    一键清理失效收藏
+                  </h2>
+                  <p
+                    id="cleanupDialogDesc"
+                    className="mt-0.5 mb-0 text-[12.5px] text-[var(--tpr-muted)]"
+                  >
+                    以下收藏在当前书库中均已找不到对应条目，移除后可在下方提示条撤销。
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="tpr-btn-icon-only"
+                aria-label="关闭弹窗"
+                onClick={() => setCleanupOpen(false)}
+              >
                 <svg
-                  className="h-[18px] w-[18px]"
+                  className="h-4 w-4"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
-                  strokeWidth="1.9"
+                  strokeWidth="2"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   aria-hidden="true"
                 >
-                  <polyline points="3 6 5 6 21 6" />
-                  <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
-                  <path d="M10 11v6" />
-                  <path d="M14 11v6" />
+                  <line x1="18" y1="6" x2="6" y2="18" />
+                  <line x1="6" y1="6" x2="18" y2="18" />
                 </svg>
-              </span>
-              <div>
-                <h2
-                  id="cleanupDialogTitle"
-                  className="tpr-font-display m-0 text-[18px] font-bold text-[var(--tpr-fg)]"
-                >
-                  一键清理失效收藏
-                </h2>
-                <p
-                  id="cleanupDialogDesc"
-                  className="mt-0.5 mb-0 text-[12.5px] text-[var(--tpr-muted)]"
-                >
-                  以下收藏在当前书库中均已找不到对应条目，移除后可在下方提示条撤销。
-                </p>
-              </div>
+              </button>
             </div>
-            <button
-              type="button"
-              className="tpr-btn-icon-only"
-              aria-label="关闭弹窗"
-              onClick={() => cleanupDialogRef.current?.close()}
-            >
-              <svg
-                className="h-4 w-4"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <line x1="18" y1="6" x2="6" y2="18" />
-                <line x1="6" y1="6" x2="18" y2="18" />
-              </svg>
-            </button>
-          </div>
 
-          <ul className="m-0 flex max-h-[210px] list-none flex-col gap-2 overflow-y-auto rounded-lg border border-dashed border-[var(--tpr-stale-border)] bg-[var(--tpr-stale-bg)] p-3">
-            {staleItems.map((item) => (
-              <li
-                key={item.key}
-                className="flex items-center justify-between gap-2 text-[13px] text-[var(--tpr-fg-2)]"
-              >
-                <span className="tpr-truncate font-medium">{item.entry.title}</span>
-                <span className="tpr-font-mono-num shrink-0 text-[11.5px] text-[var(--tpr-muted)]">
-                  {item.entry.kind === 'series' ? '系列' : '文章'}
-                </span>
-              </li>
-            ))}
-          </ul>
+            <ul className="m-0 flex max-h-[210px] list-none flex-col gap-2 overflow-y-auto rounded-lg border border-dashed border-[var(--tpr-stale-border)] bg-[var(--tpr-stale-bg)] p-3">
+              {staleItems.map((item) => (
+                <li
+                  key={item.key}
+                  className="flex items-center justify-between gap-2 text-[13px] text-[var(--tpr-fg-2)]"
+                >
+                  <span className="tpr-truncate font-medium">{item.entry.title}</span>
+                  <span className="tpr-font-mono-num shrink-0 text-[11.5px] text-[var(--tpr-muted)]">
+                    {item.entry.kind === 'series' ? '系列' : '文章'}
+                  </span>
+                </li>
+              ))}
+            </ul>
 
-          <div className="flex items-center justify-end gap-2.5 pt-1">
-            <button
-              type="button"
-              className="tpr-btn-ghost"
-              onClick={() => cleanupDialogRef.current?.close()}
-            >
-              取消
-            </button>
-            <button
-              type="button"
-              className="tpr-btn-danger-solid"
-              onClick={() => void handleCleanupStale()}
-            >
-              确认清理（{staleCount}）
-            </button>
+            <div className="flex items-center justify-end gap-2.5 pt-1">
+              <button type="button" className="tpr-btn-ghost" onClick={() => setCleanupOpen(false)}>
+                取消
+              </button>
+              <button
+                type="button"
+                className="tpr-btn-danger-solid"
+                onClick={() => void handleCleanupStale()}
+              >
+                确认清理（{staleCount}）
+              </button>
+            </div>
           </div>
-        </div>
-      </dialog>
+        </dialog>
+      ) : null}
 
       {/* ==================== 底部操作反馈 / 撤销提示条 ==================== */}
       {toast ? (

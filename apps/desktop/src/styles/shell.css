@@ -2116,6 +2116,10 @@
 }
 
 /* Native Paper Dialog & Undo Toast (solid surfaces, NO blur) */
+dialog.tpr-paper-dialog:not([open]) {
+  display: none;
+}
+
 dialog.tpr-paper-dialog {
   margin: auto;
   padding: 0;
