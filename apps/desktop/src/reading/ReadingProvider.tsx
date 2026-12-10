@@ -1,10 +1,13 @@
-import type {
-  ArticleReading,
-  ReadingHistoryItem,
-  ReadingVisit,
-  SeriesReading,
-} from '@tpr/core';
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import type { ArticleReading, ReadingHistoryItem, ReadingVisit, SeriesReading } from '@tpr/core';
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 import { useServices } from '../context.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
 
@@ -16,6 +19,7 @@ interface ReadingContextValue {
   visit(input: ReadingVisit): void;
   recordProgress(id: string, progress: number, scrollY: number): void;
   removeHistory(id: string): Promise<void>;
+  removeHistoryMany(ids: readonly string[]): Promise<number>;
   clearHistory(): Promise<void>;
   flush(): Promise<void>;
   refresh(): void;
@@ -80,25 +84,39 @@ export function ReadingProvider({ children }: { children: ReactNode }) {
 
   const removeHistory = useCallback(
     async (id: string): Promise<void> => {
-      await services.reading.removeHistory(id);
-      refresh();
+      try {
+        await services.reading.removeHistory(id);
+      } finally {
+        refresh();
+      }
+    },
+    [services, refresh],
+  );
+
+  const removeHistoryMany = useCallback(
+    async (ids: readonly string[]): Promise<number> => {
+      try {
+        return await services.reading.removeHistoryMany(ids);
+      } finally {
+        refresh();
+      }
     },
     [services, refresh],
   );
 
   const clearHistory = useCallback(async (): Promise<void> => {
-    await services.reading.clearHistory();
-    refresh();
+    try {
+      await services.reading.clearHistory();
+    } finally {
+      refresh();
+    }
   }, [services, refresh]);
 
   const flush = useCallback(async (): Promise<void> => {
     await services.reading.flush();
   }, [services]);
 
-  const history = useMemo(
-    () => services.reading.history(snapshot),
-    [services, snapshot, version],
-  );
+  const history = useMemo(() => services.reading.history(snapshot), [services, snapshot, version]);
 
   const value: ReadingContextValue = {
     ready,
@@ -108,6 +126,7 @@ export function ReadingProvider({ children }: { children: ReactNode }) {
     visit,
     recordProgress,
     removeHistory,
+    removeHistoryMany,
     clearHistory,
     flush,
     refresh,

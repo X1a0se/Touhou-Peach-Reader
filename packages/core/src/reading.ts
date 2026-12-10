@@ -68,6 +68,7 @@ export interface ReadingService {
   visit(input: ReadingVisit): void;
   recordProgress(id: string, progress: number, scrollY: number): void;
   removeHistory(id: string): Promise<void>;
+  removeHistoryMany(ids: readonly string[]): Promise<number>;
   clearHistory(): Promise<void>;
   flush(): Promise<void>;
 }
@@ -180,6 +181,7 @@ export function createReading(platform: Platform, databaseId: () => string | nul
   let loadedFor: string | null = null;
   let revision = 0;
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
+  let persistQueue: Promise<void> = Promise.resolve();
 
   const path = (): string | null => {
     // 写盘永远写给「当前已载入的那个库」，而不是 databaseId() 的最新值：
@@ -187,7 +189,14 @@ export function createReading(platform: Platform, databaseId: () => string | nul
     return loadedFor === null ? null : readingFilePath(platform, loadedFor);
   };
 
-  async function persist(): Promise<void> {
+  function cancelPendingSave(): void {
+    if (saveTimer !== null) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+  }
+
+  async function writeNow(): Promise<void> {
     const file = path();
     if (!file) return;
     await platform.fs.mkdir(platform.paths.dirname(file));
@@ -197,11 +206,19 @@ export function createReading(platform: Platform, databaseId: () => string | nul
     revision += 1;
   }
 
+  function persist(): Promise<void> {
+    const task = persistQueue.then(() => writeNow());
+    persistQueue = task.catch(() => undefined);
+    return task;
+  }
+
   async function persistQuietly(): Promise<void> {
     try {
       await persist();
     } catch (cause) {
-      console.warn(`[reading] 保存阅读状态失败：${cause instanceof Error ? cause.message : String(cause)}`);
+      console.warn(
+        `[reading] 保存阅读状态失败：${cause instanceof Error ? cause.message : String(cause)}`,
+      );
     }
   }
 
@@ -326,10 +343,10 @@ export function createReading(platform: Platform, databaseId: () => string | nul
         scrollY: article.scrollY,
         lastReadAt: stamp,
       };
-      state.history = [historyEntry, ...state.history.filter((item) => item.articleId !== input.articleId)].slice(
-        0,
-        HISTORY_LIMIT,
-      );
+      state.history = [
+        historyEntry,
+        ...state.history.filter((item) => item.articleId !== input.articleId),
+      ].slice(0, HISTORY_LIMIT);
       schedulePersist();
     },
 
@@ -349,21 +366,33 @@ export function createReading(platform: Platform, databaseId: () => string | nul
 
     async removeHistory(id) {
       await ensureLoaded();
+      cancelPendingSave();
       state.history = state.history.filter((entry) => entry.articleId !== id);
       await persist();
     },
 
+    async removeHistoryMany(ids) {
+      await ensureLoaded();
+      const targets = new Set(ids);
+      if (targets.size === 0) return 0;
+      const before = state.history.length;
+      state.history = state.history.filter((entry) => !targets.has(entry.articleId));
+      const removed = before - state.history.length;
+      if (removed === 0) return 0;
+      cancelPendingSave();
+      await persist();
+      return removed;
+    },
+
     async clearHistory() {
       await ensureLoaded();
+      cancelPendingSave();
       state.history = [];
       await persist();
     },
 
     async flush() {
-      if (saveTimer !== null) {
-        clearTimeout(saveTimer);
-        saveTimer = null;
-      }
+      cancelPendingSave();
       await persist();
     },
   };
