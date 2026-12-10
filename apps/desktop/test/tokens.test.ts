@@ -4,14 +4,20 @@ import { describe, expect, it } from 'vitest';
 const STYLES = ['paper', 'minimal', 'night'] as const;
 const PALETTES = ['peach', 'bamboo', 'moon', 'scarlet', 'ink'] as const;
 const read = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8');
-const css = [...STYLES.map((s) => read(`../../../packages/ui/src/themes/${s}.css`)), read('../../../packages/ui/src/motion.css')].join('\n');
+const css = [
+  ...STYLES.map((s) => read(`../../../packages/ui/src/themes/${s}.css`)),
+  read('../../../packages/ui/src/motion.css'),
+].join('\n');
 
 // 只解析平铺规则；@media 里的覆盖由最后一个用例单独检查
 type Rule = { conds: string[]; vars: Record<string, string> };
 const flat = css.replace(/@media[^{]+\{[\s\S]*?\}\s*\}/g, '');
 const rules: Rule[] = [...flat.matchAll(/([^{}]+)\{([^{}]*)\}/g)].flatMap(([, sel, body]) =>
   sel.split(',').map((one) => ({
-    conds: one.match(/\[data-[\w-]+='[\w-]+'\]|\.dark/g) ?? [],
+    conds:
+      one
+        .match(/\[data-[\w-]+=['"][\w-]+['"]\]|\.dark/g)
+        ?.map((cond) => cond.replaceAll('"', "'")) ?? [],
     vars: Object.fromEntries(
       [...body.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]),
     ),
@@ -80,7 +86,7 @@ describe.each(STYLES)('风格 %s', (style) => {
 
 describe('减少动效', () => {
   it('data-motion=reduced 与系统偏好都把位移类时长压到 0', () => {
-    expect(css).toMatch(/\[data-motion='reduced'\][^{]*\{[^}]*--dur-slow:\s*0ms/);
+    expect(css).toMatch(/\[data-motion=['"]reduced['"]\][^{]*\{[^}]*--dur-slow:\s*0ms/);
     expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)/);
   });
 });

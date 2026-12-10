@@ -847,10 +847,7 @@ function addDeleteChildren(
  * 只生成差异语句、不执行：正文与图片 BLOB 需要和这些差异放进同一个事务，
  * 所以拆出来给 library.withTransaction 复用（saveDatabase 仍然走这里）。
  */
-export function databaseDiffStatements(
-  previous: RawDatabase,
-  next: RawDatabase,
-): SqlStatement[] {
+export function databaseDiffStatements(previous: RawDatabase, next: RawDatabase): SqlStatement[] {
   const statements: SqlStatement[] = [];
 
   const prevAuthors = new Map(previous.authors.map((item) => [item.id, item]));
@@ -1168,10 +1165,7 @@ export async function saveDatabase(
   previous: RawDatabase,
   next: RawDatabase,
 ): Promise<void> {
-  await platform.sql.batch(
-    dbPathOf(platform, dir),
-    databaseDiffStatements(previous, next),
-  );
+  await platform.sql.batch(dbPathOf(platform, dir), databaseDiffStatements(previous, next));
 }
 
 const INSERT_IMAGE_BLOB =

@@ -11,7 +11,14 @@
 import type { CreditsEntry, FeaturedEntry, Issue } from '@tpr/schema';
 import type { DBSnapshot } from '../db/snapshot.js';
 
-export type CollectionKey = 'authors' | 'tags' | 'articles' | 'series' | 'images' | 'featured' | 'credits';
+export type CollectionKey =
+  | 'authors'
+  | 'tags'
+  | 'articles'
+  | 'series'
+  | 'images'
+  | 'featured'
+  | 'credits';
 
 export interface Conflict {
   conflictId: string;
@@ -148,7 +155,12 @@ function changedFields(a: object, b: object, extra: readonly string[] = []): str
 }
 
 function labelOf(collection: CollectionKey, entity: unknown): string {
-  const value = entity as { title?: string; name?: string; canonicalName?: string; id?: string } | null;
+  const value = entity as {
+    title?: string;
+    name?: string;
+    canonicalName?: string;
+    id?: string;
+  } | null;
   if (!value) return '';
   if (collection === 'authors') return value.canonicalName ?? value.id ?? '';
   return value.title ?? value.name ?? value.id ?? '';
@@ -186,7 +198,11 @@ export interface MergeDraft {
   featured: FeaturedEntry[];
   credits: CreditsEntry[];
   sources: MergeSources;
-  counts: { added: Record<CollectionKey, number>; updated: Record<CollectionKey, number>; kept: Record<CollectionKey, number> };
+  counts: {
+    added: Record<CollectionKey, number>;
+    updated: Record<CollectionKey, number>;
+    kept: Record<CollectionKey, number>;
+  };
   /** 未裁决的冲突（已裁决为 keep-base 的会从这里移除）。 */
   conflicts: Conflict[];
   /** conflictId → 选中 take-incoming 时写入的实体。 */
@@ -303,7 +319,11 @@ function replaceImage(list: DBSnapshot['images'], image: DBSnapshot['images'][nu
  * 图片：字节不同必须显式裁决；字节相同（或一侧没有字节）时按实体时间戳规则处理元数据。
  * 新图片一律带走对方字节。
  */
-async function mergeImages(base: MergeSide, incoming: MergeSide, draft: MergeDraft): Promise<DBSnapshot['images']> {
+async function mergeImages(
+  base: MergeSide,
+  incoming: MergeSide,
+  draft: MergeDraft,
+): Promise<DBSnapshot['images']> {
   const baseMap = new Map(base.snapshot.images.map((image) => [image.id, image]));
   const result: DBSnapshot['images'] = [...base.snapshot.images];
   const sources = draft.sources.imageBytes;
@@ -344,7 +364,10 @@ async function mergeImages(base: MergeSide, incoming: MergeSide, draft: MergeDra
       result.push(image);
       continue;
     }
-    const [baseHash, incomingHash] = await Promise.all([base.hashImage(image.id), incoming.hashImage(image.id)]);
+    const [baseHash, incomingHash] = await Promise.all([
+      base.hashImage(image.id),
+      incoming.hashImage(image.id),
+    ]);
     if (baseHash && incomingHash && baseHash !== incomingHash) {
       // 字节不同：绝不自动换图
       conflict(image.id, 'binary-different', ['file', 'updatedAt'], existing, image);
@@ -361,11 +384,24 @@ async function mergeImages(base: MergeSide, incoming: MergeSide, draft: MergeDra
       draft.counts.kept.images += 1;
     } else if (incomingAt < baseAt) {
       // 对方没有修改时间、元数据又不同：交给用户裁决，不能静默保留本地
-      if (!incomingAt) conflict(image.id, 'missing-timestamp-different-content', changedFields(existing, image), existing, image);
+      if (!incomingAt)
+        conflict(
+          image.id,
+          'missing-timestamp-different-content',
+          changedFields(existing, image),
+          existing,
+          image,
+        );
       else draft.counts.kept.images += 1;
     } else if (baseHash && incomingHash) {
       // 字节相同、元数据同时间戳不同：普通实体规则
-      conflict(image.id, 'same-time-different-content', changedFields(existing, image), existing, image);
+      conflict(
+        image.id,
+        'same-time-different-content',
+        changedFields(existing, image),
+        existing,
+        image,
+      );
     } else {
       // 至少一侧没有字节可比：只有时间戳能证明谁更新，否则交给用户裁决
       conflict(image.id, 'binary-different', ['file', 'updatedAt'], existing, image);
@@ -375,7 +411,11 @@ async function mergeImages(base: MergeSide, incoming: MergeSide, draft: MergeDra
 }
 
 /** 精选：按 targetType + targetId 合并推荐语（并集保序），updatedAt 取较新者。 */
-function mergeFeatured(baseEntries: FeaturedEntry[], incomingEntries: FeaturedEntry[], draft: MergeDraft): FeaturedEntry[] {
+function mergeFeatured(
+  baseEntries: FeaturedEntry[],
+  incomingEntries: FeaturedEntry[],
+  draft: MergeDraft,
+): FeaturedEntry[] {
   const result = baseEntries.map((entry) => ({
     ...entry,
     recommendations: entry.recommendations.map((item) => ({ ...item })),
@@ -386,14 +426,19 @@ function mergeFeatured(baseEntries: FeaturedEntry[], incomingEntries: FeaturedEn
     const key = featuredKey(entry);
     const existing = index.get(key);
     if (!existing) {
-      const copy = { ...entry, recommendations: entry.recommendations.map((item) => ({ ...item })) };
+      const copy = {
+        ...entry,
+        recommendations: entry.recommendations.map((item) => ({ ...item })),
+      };
       result.push(copy);
       index.set(key, copy);
       draft.counts.added.featured += 1;
       continue;
     }
     let changed = false;
-    const seen = new Set(existing.recommendations.map((item) => `${item.author ?? ''}\u0000${item.text}`));
+    const seen = new Set(
+      existing.recommendations.map((item) => `${item.author ?? ''}\u0000${item.text}`),
+    );
     for (const item of entry.recommendations) {
       const itemKey = `${item.author ?? ''}\u0000${item.text}`;
       if (seen.has(itemKey)) continue;
@@ -415,7 +460,11 @@ function mergeFeatured(baseEntries: FeaturedEntry[], incomingEntries: FeaturedEn
  * 鸣谢：键 = 精确 name/role/link。同键只在 note 上有差异时：
  * 一侧为空则补齐，双边非空且不同才生成 credits 冲突。
  */
-function mergeCredits(baseEntries: CreditsEntry[], incomingEntries: CreditsEntry[], draft: MergeDraft): CreditsEntry[] {
+function mergeCredits(
+  baseEntries: CreditsEntry[],
+  incomingEntries: CreditsEntry[],
+  draft: MergeDraft,
+): CreditsEntry[] {
   const result = baseEntries.map((entry) => ({ ...entry }));
   const index = new Map(result.map((entry, position) => [creditKey(entry), position]));
 
@@ -441,7 +490,8 @@ function mergeCredits(baseEntries: CreditsEntry[], incomingEntries: CreditsEntry
       continue;
     }
     const conflictId = `credits:${key}`;
-    const label = (item: CreditsEntry): string => `${item.name}${item.role ? `（${item.role}）` : ''}`;
+    const label = (item: CreditsEntry): string =>
+      `${item.name}${item.role ? `（${item.role}）` : ''}`;
     draft.conflicts.push({
       conflictId,
       collection: 'credits',
@@ -461,13 +511,20 @@ function mergeCredits(baseEntries: CreditsEntry[], incomingEntries: CreditsEntry
 /** 找一个集合在当前草稿里的数组（map 复用）。 */
 function arrayOf(draft: MergeDraft, collection: CollectionKey): unknown[] {
   switch (collection) {
-    case 'authors': return draft.authors;
-    case 'tags': return draft.tags;
-    case 'articles': return draft.articles;
-    case 'series': return draft.series;
-    case 'images': return draft.images;
-    case 'featured': return draft.featured;
-    case 'credits': return draft.credits;
+    case 'authors':
+      return draft.authors;
+    case 'tags':
+      return draft.tags;
+    case 'articles':
+      return draft.articles;
+    case 'series':
+      return draft.series;
+    case 'images':
+      return draft.images;
+    case 'featured':
+      return draft.featured;
+    case 'credits':
+      return draft.credits;
   }
 }
 
@@ -491,10 +548,17 @@ function replaceEntity(draft: MergeDraft, collection: CollectionKey, entity: unk
  * 合并后一篇文章的 seriesId 只可能指向一个系列，所以系列里的 articleIds 必须只保留
  * 「确实属于本系列」的文章——否则 validate 会报 E_SERIES_ORDER。
  */
-function mergeSeries(base: MergeSide, incoming: MergeSide, draft: MergeDraft, sources: Set<string>): DBSnapshot['series'] {
+function mergeSeries(
+  base: MergeSide,
+  incoming: MergeSide,
+  draft: MergeDraft,
+  sources: Set<string>,
+): DBSnapshot['series'] {
   const owner = new Map<string, string>();
-  for (const series of base.snapshot.series) for (const id of series.articleIds) owner.set(id, series.id);
-  for (const series of incoming.snapshot.series) for (const id of series.articleIds) owner.set(id, series.id);
+  for (const series of base.snapshot.series)
+    for (const id of series.articleIds) owner.set(id, series.id);
+  for (const series of incoming.snapshot.series)
+    for (const id of series.articleIds) owner.set(id, series.id);
 
   const coherent = (series: DBSnapshot['series'][number]): DBSnapshot['series'][number] => ({
     ...series,
@@ -506,15 +570,23 @@ function mergeSeries(base: MergeSide, incoming: MergeSide, draft: MergeDraft, so
 }
 
 /** 文章正文是否不同：只有元数据一致时才值得比正文。 */
-async function contentDiffersFor(articleId: string, baseItem: object, incomingItem: object, base: MergeSide, incoming: MergeSide): Promise<boolean> {
+async function contentDiffersFor(
+  articleId: string,
+  baseItem: object,
+  incomingItem: object,
+  base: MergeSide,
+  incoming: MergeSide,
+): Promise<boolean> {
   if (!deepEqualIgnoringUpdatedAt(baseItem, incomingItem)) return true;
   if (!base.hashArticleContent || !incoming.hashArticleContent) return false;
-  const [a, b] = await Promise.all([base.hashArticleContent(articleId), incoming.hashArticleContent(articleId)]);
+  const [a, b] = await Promise.all([
+    base.hashArticleContent(articleId),
+    incoming.hashArticleContent(articleId),
+  ]);
   // 一侧没有正文（读不到或没提供）就不算"内容不同"：不能凭缺失判定冲突。
   if (a === null || b === null) return false;
   return a !== b;
 }
-
 
 /**
  * 合并 base 与 incoming：
@@ -592,7 +664,11 @@ function mapOf<T extends { id: string }>(items: T[]): Map<string, T> {
 }
 
 /** 按草稿重算 maps、悬空引用与疑似重复，产出最终快照与报告。 */
-export function materialize(draft: MergeDraft, base?: MergeSide, incoming?: MergeSide): MergeResult {
+export function materialize(
+  draft: MergeDraft,
+  base?: MergeSide,
+  incoming?: MergeSide,
+): MergeResult {
   const merged: DBSnapshot = {
     manifest: { ...draft.base },
     authors: draft.authors,
@@ -631,8 +707,6 @@ export function materialize(draft: MergeDraft, base?: MergeSide, incoming?: Merg
   return { merged, report, sources: draft.sources, draft };
 }
 
-
-
 /**
 /**
  * 合并后的悬空引用清单：作者、译者、标签、系列/文章互相引用、插图与封面、精选目标。
@@ -654,40 +728,65 @@ export function findDangling(snapshot: DBSnapshot): Issue[] {
 
   for (const article of snapshot.articles) {
     for (const id of article.authorIds ?? []) {
-      if (!authors.has(id)) push('W_DANGLING_AUTHOR', 'article', article.id, 'authorIds', `作者引用「${id}」不存在`);
+      if (!authors.has(id))
+        push('W_DANGLING_AUTHOR', 'article', article.id, 'authorIds', `作者引用「${id}」不存在`);
     }
     for (const id of article.translatorIds ?? []) {
-      if (!authors.has(id)) push('W_DANGLING_AUTHOR', 'article', article.id, 'translatorIds', `译者引用「${id}」不存在`);
+      if (!authors.has(id))
+        push(
+          'W_DANGLING_AUTHOR',
+          'article',
+          article.id,
+          'translatorIds',
+          `译者引用「${id}」不存在`,
+        );
     }
     for (const [field, ids] of [
       ['characterTagIds', article.characterTagIds ?? []],
       ['plotTagIds', article.plotTagIds ?? []],
     ] as const) {
       for (const id of ids) {
-        if (!tags.has(id)) push('W_DANGLING_TAG', 'article', article.id, field, `标签引用「${id}」不存在`);
+        if (!tags.has(id))
+          push('W_DANGLING_TAG', 'article', article.id, field, `标签引用「${id}」不存在`);
       }
     }
     if (article.seriesId && !series.has(article.seriesId)) {
-      push('W_DANGLING_SERIES', 'article', article.id, 'seriesId', `所属系列「${article.seriesId}」不存在`);
+      push(
+        'W_DANGLING_SERIES',
+        'article',
+        article.id,
+        'seriesId',
+        `所属系列「${article.seriesId}」不存在`,
+      );
     }
   }
 
   for (const item of snapshot.series) {
     for (const id of item.articleIds) {
-      if (!articles.has(id)) push('E_SERIES_ORDER', 'series', item.id, 'articleIds', `系列文章列表引用了不存在的文章「${id}」`);
+      if (!articles.has(id))
+        push(
+          'E_SERIES_ORDER',
+          'series',
+          item.id,
+          'articleIds',
+          `系列文章列表引用了不存在的文章「${id}」`,
+        );
     }
     for (const id of item.authorIds ?? []) {
-      if (!authors.has(id)) push('W_DANGLING_AUTHOR', 'series', item.id, 'authorIds', `作者引用「${id}」不存在`);
+      if (!authors.has(id))
+        push('W_DANGLING_AUTHOR', 'series', item.id, 'authorIds', `作者引用「${id}」不存在`);
     }
     for (const id of item.translatorIds ?? []) {
-      if (!authors.has(id)) push('W_DANGLING_AUTHOR', 'series', item.id, 'translatorIds', `译者引用「${id}」不存在`);
+      if (!authors.has(id))
+        push('W_DANGLING_AUTHOR', 'series', item.id, 'translatorIds', `译者引用「${id}」不存在`);
     }
     for (const [field, ids] of [
       ['characterTagIds', item.characterTagIds ?? []],
       ['plotTagIds', item.plotTagIds ?? []],
     ] as const) {
       for (const id of ids) {
-        if (!tags.has(id)) push('W_DANGLING_TAG', 'series', item.id, field, `标签引用「${id}」不存在`);
+        if (!tags.has(id))
+          push('W_DANGLING_TAG', 'series', item.id, field, `标签引用「${id}」不存在`);
       }
     }
   }
@@ -709,10 +808,17 @@ export function findDangling(snapshot: DBSnapshot): Issue[] {
   }
 
   for (const entry of snapshot.featured) {
-    const exists = entry.targetType === 'article' ? articles.has(entry.targetId) : series.has(entry.targetId);
+    const exists =
+      entry.targetType === 'article' ? articles.has(entry.targetId) : series.has(entry.targetId);
     if (!exists) {
       const kind = entry.targetType === 'article' ? '文章' : '系列';
-      push('W_DANGLING_FEATURED', 'featured', entry.targetId, 'targetId', `精选条目指向的${kind}「${entry.targetId}」不存在`);
+      push(
+        'W_DANGLING_FEATURED',
+        'featured',
+        entry.targetId,
+        'targetId',
+        `精选条目指向的${kind}「${entry.targetId}」不存在`,
+      );
     }
   }
   return issues;
@@ -770,10 +876,11 @@ export function applyConflicts(
     const baseValue = draft.baseValues.get(conflict.conflictId);
     if (decision === 'take-incoming') {
       if (!resolution) {
-        throw new MergeSourceError(
-          `无法采用对方版本：冲突「${conflict.conflictId}」缺少来源数据`,
-          { collection: conflict.collection, id: conflict.id, label: conflict.incomingLabel },
-        );
+        throw new MergeSourceError(`无法采用对方版本：冲突「${conflict.conflictId}」缺少来源数据`, {
+          collection: conflict.collection,
+          id: conflict.id,
+          label: conflict.incomingLabel,
+        });
       }
       replaceEntity(draft, conflict.collection, structuredClone(resolution.value));
       if (conflict.collection === 'articles') draft.sources.articleContent.add(conflict.id);

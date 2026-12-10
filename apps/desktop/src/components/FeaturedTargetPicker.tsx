@@ -54,18 +54,14 @@ export function FeaturedTargetPicker({
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex gap-2">
+      <div className="tpr-seg-group self-start">
         {(['article', 'series'] as const).map((type) => (
           <button
             key={type}
             type="button"
             aria-pressed={targetType === type}
             onClick={() => onTypeChange(type)}
-            className={
-              targetType === type
-                ? 'tpr-pressable rounded-lg border border-accent bg-accent-soft px-3 py-1.5 text-sm text-foreground'
-                : 'tpr-pressable rounded-lg border border-border bg-surface/60 px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-surface-strong'
-            }
+            className={`tpr-seg-btn ${targetType === type ? 'is-active' : ''}`}
           >
             {type === 'article' ? '文章' : '系列'}
           </button>
@@ -87,11 +83,13 @@ export function FeaturedTargetPicker({
       />
 
       {targetId ? (
-        <div className="flex items-center gap-2 rounded-lg border border-accent/40 bg-accent-soft/60 px-3 py-1.5 text-sm">
-          <span className="min-w-0 flex-1 truncate">已选：{selected?.label ?? targetId}</span>
+        <div className="flex items-center gap-2 rounded-lg border border-[var(--tpr-accent-border)] bg-[var(--tpr-accent-soft)] px-3 py-1.5 text-[13px] text-[var(--tpr-accent-text)]">
+          <span className="min-w-0 flex-1 truncate font-medium">
+            已选：{selected?.label ?? targetId}
+          </span>
           <button
             type="button"
-            className="shrink-0 text-xs text-muted-foreground hover:text-foreground"
+            className="shrink-0 border-0 bg-transparent p-0 text-xs text-[var(--tpr-accent-text)] underline-offset-2 hover:underline"
             onClick={onClear}
           >
             清空
@@ -99,30 +97,26 @@ export function FeaturedTargetPicker({
         </div>
       ) : null}
 
-      <div className="flex max-h-40 flex-col gap-1 overflow-auto rounded-lg border border-border bg-surface/40 p-2">
+      <div className="flex max-h-40 flex-col gap-1 overflow-auto rounded-lg border border-[var(--tpr-border)] bg-[var(--tpr-bg)] p-2">
         {matches.length === 0 ? (
-          <p className="px-1 py-2 text-xs text-muted-foreground">没有匹配的目标。</p>
+          <p className="m-0 px-1 py-2 text-xs text-[var(--tpr-muted)]">没有匹配的目标。</p>
         ) : (
           matches.map((option) => (
             <button
               key={option.id}
               type="button"
               onClick={() => onPick(option.id)}
-              className={
-                option.id === targetId
-                  ? 'flex items-center justify-between gap-2 rounded-lg border border-accent bg-accent-soft px-2.5 py-1.5 text-left text-sm'
-                  : 'flex items-center justify-between gap-2 rounded-lg border border-transparent px-2.5 py-1.5 text-left text-sm transition-colors hover:bg-surface-strong'
-              }
+              className={`tpr-entity-row py-1.5 ${option.id === targetId ? 'is-active' : ''}`}
             >
               <span className="min-w-0 truncate">{option.label}</span>
-              <span className="shrink-0 font-mono text-[0.65rem] text-muted-foreground">
+              <span className="tpr-font-mono-num shrink-0 text-[11px] text-[var(--tpr-muted)]">
                 {option.id}
               </span>
             </button>
           ))
         )}
         {truncated ? (
-          <p className="px-1 pt-1 text-xs text-muted-foreground">
+          <p className="m-0 px-1 pt-1 text-xs text-[var(--tpr-muted)]">
             只显示前 60 条，继续输入缩小范围。
           </p>
         ) : null}

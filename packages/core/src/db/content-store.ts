@@ -1,4 +1,4 @@
-import { PlatformError, type Platform } from '@tpr/platform';
+import { type Platform, PlatformError } from '@tpr/platform';
 import type { ArticleFile } from '@tpr/schema';
 import { articleMd } from './layout.js';
 import { rowText } from './sql/codec.js';
@@ -20,7 +20,11 @@ const UPSERT_CONTENT =
   'ON CONFLICT(article_id) DO UPDATE SET markdown=excluded.markdown';
 
 /** 正文按需读取 + 小 LRU（design §6.3：最多 32 篇常驻）。 */
-export function createContentStore(platform: Platform, dbPath: string, capacity = 32): ContentStore {
+export function createContentStore(
+  platform: Platform,
+  dbPath: string,
+  capacity = 32,
+): ContentStore {
   const cache = new Map<string, string>();
 
   return {
@@ -70,9 +74,11 @@ export function createContentStore(platform: Platform, dbPath: string, capacity 
     },
 
     async has(articleId: string): Promise<boolean> {
-      const rows = await platform.sql.query(dbPath, 'SELECT 1 AS present FROM article_contents WHERE article_id = ?', [
-        articleId,
-      ]);
+      const rows = await platform.sql.query(
+        dbPath,
+        'SELECT 1 AS present FROM article_contents WHERE article_id = ?',
+        [articleId],
+      );
       return rows.length > 0;
     },
 

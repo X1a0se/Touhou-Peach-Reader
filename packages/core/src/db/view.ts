@@ -2,7 +2,13 @@
  * 详情页的只读视图（Goal 5）：把 id 关系解析成人能直接渲染的结构。
  * 纯函数、零 IO；正文仍由 `Library.readContent()` 按需读取（design §10）。
  */
-import { isR18Tag, type ArticleMeta, type ImageAsset, type Series, type TagCategory } from '@tpr/schema';
+import {
+  type ArticleMeta,
+  type ImageAsset,
+  isR18Tag,
+  type Series,
+  type TagCategory,
+} from '@tpr/schema';
 import type { DBSnapshot } from './snapshot.js';
 
 export interface PersonRef {
@@ -60,7 +66,9 @@ export interface SeriesView {
 
 const personRef = (snapshot: DBSnapshot, id: string): PersonRef | null => {
   const author = snapshot.maps.authors.get(id);
-  return author ? { id: author.id, name: author.canonicalName, aliases: author.aliases ?? [] } : null;
+  return author
+    ? { id: author.id, name: author.canonicalName, aliases: author.aliases ?? [] }
+    : null;
 };
 
 const tagRef = (snapshot: DBSnapshot, id: string): TagRef | null => {
@@ -72,7 +80,10 @@ const tagRef = (snapshot: DBSnapshot, id: string): TagRef | null => {
  * 情节标签里是否含 R18。只认 category === 'plot' 的标签；
  * 角色标签即使同名也不触发，悬空 id 直接忽略。
  */
-export function hasR18PlotTag(snapshot: DBSnapshot, tagIds: readonly string[] | undefined): boolean {
+export function hasR18PlotTag(
+  snapshot: DBSnapshot,
+  tagIds: readonly string[] | undefined,
+): boolean {
   if (!tagIds) return false;
   for (const id of tagIds) {
     const tag = snapshot.maps.tags.get(id);
@@ -95,7 +106,11 @@ export function resolveTags(snapshot: DBSnapshot, ids: readonly string[] | undef
   return tags;
 }
 
-export function resolveImageRef(snapshot: DBSnapshot, opts: ViewOptions, id: string): ImageRef | null {
+export function resolveImageRef(
+  snapshot: DBSnapshot,
+  opts: ViewOptions,
+  id: string,
+): ImageRef | null {
   const image = snapshot.maps.images.get(id);
   if (!image) return null;
   return {
@@ -107,7 +122,8 @@ export function resolveImageRef(snapshot: DBSnapshot, opts: ViewOptions, id: str
   };
 }
 
-const compact = <T>(values: ReadonlyArray<T | null>): T[] => values.filter((value): value is T => value !== null);
+const compact = <T>(values: ReadonlyArray<T | null>): T[] =>
+  values.filter((value): value is T => value !== null);
 
 export interface ViewOptions {
   /** 库目录（workspace/{databaseId}），用于拼图片绝对路径 */
@@ -142,7 +158,10 @@ export interface ArticleNeighbors {
   next: ArticleMeta | null;
 }
 
-export function getArticleNeighbors(snapshot: DBSnapshot, articleId: string): ArticleNeighbors | null {
+export function getArticleNeighbors(
+  snapshot: DBSnapshot,
+  articleId: string,
+): ArticleNeighbors | null {
   const article = snapshot.maps.articles.get(articleId);
   const series = article?.seriesId ? snapshot.maps.series.get(article.seriesId) : undefined;
   if (!series) return null;
@@ -158,7 +177,11 @@ export function getArticleNeighbors(snapshot: DBSnapshot, articleId: string): Ar
   };
 }
 
-export function getArticleView(snapshot: DBSnapshot, id: string, opts: ViewOptions): ArticleView | null {
+export function getArticleView(
+  snapshot: DBSnapshot,
+  id: string,
+  opts: ViewOptions,
+): ArticleView | null {
   const article = snapshot.maps.articles.get(id);
   if (!article) return null;
 
@@ -172,22 +195,35 @@ export function getArticleView(snapshot: DBSnapshot, id: string, opts: ViewOptio
     characterTags: resolveTags(snapshot, article.characterTagIds),
     plotTags: resolveTags(snapshot, article.plotTagIds),
     series: series
-      ? { id: series.id, title: series.title, status: series.status, index: position >= 0 ? position + 1 : null }
+      ? {
+          id: series.id,
+          title: series.title,
+          status: series.status,
+          index: position >= 0 ? position + 1 : null,
+        }
       : null,
     cover: article.coverImageId ? resolveImageRef(snapshot, opts, article.coverImageId) : null,
     illustrations: compact(
-      (article.illustrationImageIds ?? []).map((imageId) => resolveImageRef(snapshot, opts, imageId)),
+      (article.illustrationImageIds ?? []).map((imageId) =>
+        resolveImageRef(snapshot, opts, imageId),
+      ),
     ),
     sourceUrl: article.sourceUrl ?? null,
   };
 }
 
-export function getSeriesView(snapshot: DBSnapshot, id: string, opts: ViewOptions): SeriesView | null {
+export function getSeriesView(
+  snapshot: DBSnapshot,
+  id: string,
+  opts: ViewOptions,
+): SeriesView | null {
   const series = snapshot.maps.series.get(id);
   if (!series) return null;
 
   // 以 `articleIds` 的顺序为准；缺失的 id 直接跳过（数据不一致时不连带崩掉整页）
-  const articles = compact(series.articleIds.map((articleId) => snapshot.maps.articles.get(articleId) ?? null));
+  const articles = compact(
+    series.articleIds.map((articleId) => snapshot.maps.articles.get(articleId) ?? null),
+  );
 
   return {
     series,
@@ -197,7 +233,9 @@ export function getSeriesView(snapshot: DBSnapshot, id: string, opts: ViewOption
     plotTags: resolveTags(snapshot, series.plotTagIds),
     cover: series.coverImageId ? resolveImageRef(snapshot, opts, series.coverImageId) : null,
     illustrations: compact(
-      (series.illustrationImageIds ?? []).map((imageId) => resolveImageRef(snapshot, opts, imageId)),
+      (series.illustrationImageIds ?? []).map((imageId) =>
+        resolveImageRef(snapshot, opts, imageId),
+      ),
     ),
     articles,
     sourceUrl: series.sourceUrl ?? null,

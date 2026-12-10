@@ -29,7 +29,7 @@ export function stripMarkdown(markdown: string): string {
     .replace(/^[ \t]*(?:\*[ \t]*){3,}$/gm, ' ')
     .replace(/^[ \t]*(?:-[ \t]*){3,}$/gm, ' ')
     .replace(/^[ \t]*(?:_[ \t]*){3,}$/gm, ' ')
-    .replace(/\\([\\`*{}\[\]()#+\-.!_>])/g, '$1')
+    .replace(/\\([\\`*{}[\]()#+\-.!_>])/g, '$1')
     .replace(/[`*_~]+/g, ' ')
     .replace(/\b(?:https?:\/\/|www\.)[^\s<>()\u3000-\u303F\uFF00-\uFFEF]+/gi, ' ')
     .replace(/&(?:#\d+|#x[0-9a-f]+|[a-z][a-z0-9]+);/gi, ' ');

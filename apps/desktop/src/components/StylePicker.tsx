@@ -24,6 +24,7 @@ export function StylePicker({ value, palette, dark, onChange }: StylePickerProps
       {STYLES.map((style) => {
         const selected = value === style.id;
         return (
+          // biome-ignore lint/a11y/useSemanticElements: 自定义卡片式单选按钮，保留 button 交互与 radio 语义
           <button
             key={style.id}
             type="button"

@@ -145,7 +145,9 @@ describe('settings: 数据库自动更新开关', () => {
 
   it('update-check-parse: 非布尔值逐项回退默认值', () => {
     expect(parseSettings({ autoCheckDatabaseUpdate: 'no' })?.autoCheckDatabaseUpdate).toBe(true);
-    expect(parseSettings({ autoImportDatabaseUpdate: 'yes' })?.autoImportDatabaseUpdate).toBe(false);
+    expect(parseSettings({ autoImportDatabaseUpdate: 'yes' })?.autoImportDatabaseUpdate).toBe(
+      false,
+    );
     expect(
       parseSettings({ autoCheckDatabaseUpdate: false, autoImportDatabaseUpdate: true }),
     ).toMatchObject({ autoCheckDatabaseUpdate: false, autoImportDatabaseUpdate: true });
@@ -240,7 +242,9 @@ describe('settings: 文章页编辑器快捷入口', () => {
 
     const loaded = await createSettings(platform).load();
     expect(loaded.showArticleEditorLink).toBe(true);
-    expect(JSON.parse(await platform.fs.readText('/app/settings.json')).showArticleEditorLink).toBe(true);
+    expect(JSON.parse(await platform.fs.readText('/app/settings.json')).showArticleEditorLink).toBe(
+      true,
+    );
   });
 
   it('editor-link-parse: 非布尔值回退关闭，true 保留', () => {
@@ -337,7 +341,13 @@ describe('settings: 阅读排版', () => {
           format: 'woff2',
           importedAt: '2026-01-01T00:00:00.000Z',
         },
-        { id: 'bad id', name: '坏 id', fileName: 'bad.ttf', format: 'ttf', importedAt: '2026-01-01T00:00:00.000Z' },
+        {
+          id: 'bad id',
+          name: '坏 id',
+          fileName: 'bad.ttf',
+          format: 'ttf',
+          importedAt: '2026-01-01T00:00:00.000Z',
+        },
         {
           id: 'font_ext',
           name: '扩展名不符',
@@ -418,4 +428,3 @@ describe('settings: 新手引导完成标记', () => {
     expect(loaded.theme).toBe('dark');
   });
 });
-

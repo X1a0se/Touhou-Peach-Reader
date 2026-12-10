@@ -35,10 +35,7 @@ export function ListSearchInput({
       }}
       placeholder={placeholder}
       aria-label={ariaLabel}
-      className={cn(
-        'w-full rounded-lg border border-border bg-surface/60 px-2.5 py-1.5 text-sm outline-none transition-colors focus:border-accent focus:ring-2 focus:ring-[var(--ring)]',
-        className,
-      )}
+      className={cn('tpr-paper-input h-[34px] px-2.5 text-[13px]', className)}
     />
   );
 }

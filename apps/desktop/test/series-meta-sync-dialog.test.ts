@@ -5,7 +5,7 @@
  * `react-dom/server` 的 `renderToStaticMarkup` 把组件渲染成静态 HTML —— 不需要 DOM，
  * 足以证明「真实形状的候选能渲染出来、文案与分组都在」。不校验样式与交互。
  */
-import { toSnapshot, type DBSnapshot } from '@tpr/core';
+import { type DBSnapshot, toSnapshot } from '@tpr/core';
 import { makeDatabase, makeImage } from '@tpr/schema/testing';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';

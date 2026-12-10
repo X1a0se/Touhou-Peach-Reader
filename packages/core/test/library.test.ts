@@ -12,7 +12,10 @@ const markdownFor = (db: RawDatabase): Map<string, string> =>
   new Map(db.articles.map((a) => [a.id, `# ${a.title}\n\n正文内容：${a.id}\n`]));
 
 /** 把库物化成一个源目录，再打成 .tpr —— 模拟"别人做的包"。 */
-async function packDatabase(db: RawDatabase, workDir: string): Promise<{ bytes: Uint8Array; markdown: Map<string, string> }> {
+async function packDatabase(
+  db: RawDatabase,
+  workDir: string,
+): Promise<{ bytes: Uint8Array; markdown: Map<string, string> }> {
   const platform = createMemoryPlatform({ dataDir: workDir });
   const io = ioFor(platform);
   const markdown = markdownFor(db);
@@ -80,7 +83,9 @@ describe('library: 导入 / 持久化 / 导出 round-trip', () => {
     expect(outcome.snapshot.tags[0]?.id).toBe(target.id);
     expect(outcome.snapshot.tags[0]?.aliases).toContain('成人');
     expect(outcome.snapshot.articles[0]?.plotTagIds).toEqual([target.id]);
-    expect(outcome.report.warnings.some((issue) => issue.code === 'W_IMPORT_TAG_MERGED')).toBe(true);
+    expect(outcome.report.warnings.some((issue) => issue.code === 'W_IMPORT_TAG_MERGED')).toBe(
+      true,
+    );
     expect(outcome.report.warnings.some((issue) => issue.code === 'W_DUPLICATE_NAME')).toBe(false);
   });
 

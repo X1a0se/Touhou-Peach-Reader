@@ -11,19 +11,48 @@ import { NotFoundPage } from './pages/NotFoundPage.js';
  * 除首屏（首页）外全部按路由懒加载：单个入口 chunk 从 640 kB 降到 200 kB 量级，
  * 也让「编辑器 / 合并 / 设置」这类重页面只在真正进入时才解析。
  */
-const ArticlePage = lazy(() => import('./pages/ArticlePage.js').then((m) => ({ default: m.ArticlePage })));
-const ArticlesPage = lazy(() => import('./pages/ArticlesPage.js').then((m) => ({ default: m.ArticlesPage })));
-const CreditsPage = lazy(() => import('./pages/CreditsPage.js').then((m) => ({ default: m.CreditsPage })));
-const EditorPage = lazy(() => import('./pages/EditorPage.js').then((m) => ({ default: m.EditorPage })));
-const FavoritesPage = lazy(() => import('./pages/FavoritesPage.js').then((m) => ({ default: m.FavoritesPage })));
-const FeaturedPage = lazy(() => import('./pages/FeaturedPage.js').then((m) => ({ default: m.FeaturedPage })));
-const GuidePage = lazy(() => import('./pages/GuidePage.js').then((m) => ({ default: m.GuidePage })));
-const ImportPage = lazy(() => import('./pages/ImportPage.js').then((m) => ({ default: m.ImportPage })));
-const MergePage = lazy(() => import('./pages/MergePage.js').then((m) => ({ default: m.MergePage })));
-const ReadingPage = lazy(() => import('./pages/ReadingPage.js').then((m) => ({ default: m.ReadingPage })));
-const SearchPage = lazy(() => import('./pages/SearchPage.js').then((m) => ({ default: m.SearchPage })));
-const SeriesPage = lazy(() => import('./pages/SeriesPage.js').then((m) => ({ default: m.SeriesPage })));
-const SettingsPage = lazy(() => import('./pages/SettingsPage.js').then((m) => ({ default: m.SettingsPage })));
+const ArticlePage = lazy(() =>
+  import('./pages/ArticlePage.js').then((m) => ({ default: m.ArticlePage })),
+);
+const ArticlesPage = lazy(() =>
+  import('./pages/ArticlesPage.js').then((m) => ({ default: m.ArticlesPage })),
+);
+const CreditsPage = lazy(() =>
+  import('./pages/CreditsPage.js').then((m) => ({ default: m.CreditsPage })),
+);
+const EditorPage = lazy(() =>
+  import('./pages/EditorPage.js').then((m) => ({ default: m.EditorPage })),
+);
+const ExportPage = lazy(() =>
+  import('./pages/ExportPage.js').then((m) => ({ default: m.ExportPage })),
+);
+const FavoritesPage = lazy(() =>
+  import('./pages/FavoritesPage.js').then((m) => ({ default: m.FavoritesPage })),
+);
+const FeaturedPage = lazy(() =>
+  import('./pages/FeaturedPage.js').then((m) => ({ default: m.FeaturedPage })),
+);
+const GuidePage = lazy(() =>
+  import('./pages/GuidePage.js').then((m) => ({ default: m.GuidePage })),
+);
+const ImportPage = lazy(() =>
+  import('./pages/ImportPage.js').then((m) => ({ default: m.ImportPage })),
+);
+const MergePage = lazy(() =>
+  import('./pages/MergePage.js').then((m) => ({ default: m.MergePage })),
+);
+const ReadingPage = lazy(() =>
+  import('./pages/ReadingPage.js').then((m) => ({ default: m.ReadingPage })),
+);
+const SearchPage = lazy(() =>
+  import('./pages/SearchPage.js').then((m) => ({ default: m.SearchPage })),
+);
+const SeriesPage = lazy(() =>
+  import('./pages/SeriesPage.js').then((m) => ({ default: m.SeriesPage })),
+);
+const SettingsPage = lazy(() =>
+  import('./pages/SettingsPage.js').then((m) => ({ default: m.SettingsPage })),
+);
 
 export const router = createHashRouter([
   {
@@ -40,6 +69,8 @@ export const router = createHashRouter([
       { path: 'favorites', element: <FavoritesPage /> },
       { path: 'reading', element: <ReadingPage /> },
       { path: 'editor', element: <EditorPage /> },
+      { path: 'editor/export', element: <ExportPage /> },
+      { path: 'export', element: <ExportPage /> },
       { path: 'merge', element: <MergePage /> },
       { path: 'import', element: <ImportPage /> },
       { path: 'guide', element: <GuidePage /> },

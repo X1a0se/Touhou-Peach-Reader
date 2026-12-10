@@ -1,9 +1,9 @@
 import { createMemoryPlatform } from '@tpr/platform/memory';
 import { makeArticle, makeDatabase, makeSeries } from '@tpr/schema/testing';
 import { describe, expect, it } from 'vitest';
-import { createFavorites } from '../src/favorites.js';
 import { toSnapshot } from '../src/db/snapshot.js';
 import { userPath } from '../src/db/workspace.js';
+import { createFavorites } from '../src/favorites.js';
 
 function setup() {
   const platform = createMemoryPlatform({ dataDir: '/app' });

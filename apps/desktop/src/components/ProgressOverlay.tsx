@@ -1,6 +1,5 @@
 import type { ProgressUpdate } from '@tpr/core';
-import { ProgressBar } from '@tpr/ui';
-import { cn } from '@tpr/ui';
+import { cn, ProgressBar } from '@tpr/ui';
 
 const TITLES: Record<ProgressUpdate['kind'], string> = {
   import: '导入数据库',

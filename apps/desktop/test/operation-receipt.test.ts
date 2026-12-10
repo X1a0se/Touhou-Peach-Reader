@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DOWNLOAD_STARTED_TITLE,
   dismissReceipt,
   EMPTY_RECEIPT_QUEUE,
-  enqueueReceipt,
   EXPORT_DONE_TITLE,
-  DOWNLOAD_STARTED_TITLE,
+  enqueueReceipt,
   exportReceiptText,
   importReceiptText,
   mergeReceiptText,
@@ -64,10 +64,7 @@ describe('完成回执的队列（Task 5）', () => {
 
   it('关掉当前一条后再接上下一条，队列空时保持原引用', () => {
     const shown = promoteReceipt(
-      enqueueReceipt(
-        enqueueReceipt(EMPTY_RECEIPT_QUEUE, receipt('import-1')),
-        receipt('merge-2'),
-      ),
+      enqueueReceipt(enqueueReceipt(EMPTY_RECEIPT_QUEUE, receipt('import-1')), receipt('merge-2')),
       false,
     );
     const closed = dismissReceipt(shown);
@@ -90,7 +87,9 @@ describe('完成回执的队列（Task 5）', () => {
       title: '导入完成',
       detail: '已导入「测试书库」：326 篇文章、24 个系列，自动合并 3 组同名标签',
     });
-    expect(importReceiptText('测试书库', 1, 0, 0).detail).toBe('已导入「测试书库」：1 篇文章、0 个系列');
+    expect(importReceiptText('测试书库', 1, 0, 0).detail).toBe(
+      '已导入「测试书库」：1 篇文章、0 个系列',
+    );
   });
 
   it('桌面导出写盘成功才说“导出完成”，网页只说“已发起下载”', () => {

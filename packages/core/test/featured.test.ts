@@ -1,4 +1,10 @@
-import { makeArticle, makeDatabase, makeFeatured, makeImage, makeSeries } from '@tpr/schema/testing';
+import {
+  makeArticle,
+  makeDatabase,
+  makeFeatured,
+  makeImage,
+  makeSeries,
+} from '@tpr/schema/testing';
 import { describe, expect, it } from 'vitest';
 import { getFeaturedCards } from '../src/db/featured.js';
 import { toSnapshot } from '../src/db/snapshot.js';
@@ -8,14 +14,22 @@ const opts = { dir: 'ws/db_0001', join };
 
 function fixture() {
   const cover = makeImage({ id: 'i_0000000000000001', file: 'images/cover/c.webp' });
-  const short = makeArticle({ id: 'a_0000000000000001', title: '精选短篇', coverImageId: cover.id });
+  const short = makeArticle({
+    id: 'a_0000000000000001',
+    title: '精选短篇',
+    coverImageId: cover.id,
+  });
   const entry = makeArticle({
     id: 'a_0000000000000002',
     title: '系列条目',
     type: 'series-entry',
     seriesId: 's_0000000000000001',
   });
-  const series = makeSeries({ id: 's_0000000000000001', title: '精选系列', articleIds: [entry.id] });
+  const series = makeSeries({
+    id: 's_0000000000000001',
+    title: '精选系列',
+    articleIds: [entry.id],
+  });
   const db = makeDatabase(
     {
       images: [cover],
@@ -30,9 +44,21 @@ function fixture() {
             { text: '没有署名的推荐语' },
           ],
         }),
-        makeFeatured({ targetType: 'article', targetId: 'a_ffffffffffffffff', recommendations: [] }),
-        makeFeatured({ targetType: 'article', targetId: entry.id, recommendations: [{ text: '条目推荐' }] }),
-        makeFeatured({ targetType: 'series', targetId: series.id, recommendations: [{ text: '系列推荐' }] }),
+        makeFeatured({
+          targetType: 'article',
+          targetId: 'a_ffffffffffffffff',
+          recommendations: [],
+        }),
+        makeFeatured({
+          targetType: 'article',
+          targetId: entry.id,
+          recommendations: [{ text: '条目推荐' }],
+        }),
+        makeFeatured({
+          targetType: 'series',
+          targetId: series.id,
+          recommendations: [{ text: '系列推荐' }],
+        }),
         makeFeatured({ targetType: 'series', targetId: 's_ffffffffffffffff', recommendations: [] }),
       ],
     },

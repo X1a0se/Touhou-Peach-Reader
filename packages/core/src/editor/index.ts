@@ -6,19 +6,19 @@ import type { Platform } from '@tpr/platform';
 import {
   type ArticleFile,
   type Author,
+  authorIdFor,
   type CreditsEntry,
   type ImageAsset,
   type ImageKind,
+  newArticleId,
+  newImageId,
+  newSeriesId,
+  normalizeName,
   type Recommendation,
   type Series,
   type SeriesAutoFillField,
   type Tag,
   type TagCategory,
-  authorIdFor,
-  newArticleId,
-  newImageId,
-  newSeriesId,
-  normalizeName,
   tagIdFor,
 } from '@tpr/schema';
 import type { Library } from '../db/library.js';
@@ -108,14 +108,20 @@ export interface Editor {
   saveImage(draft: ImageDraft): Promise<string>;
   updateImage(id: string, patch: { kind?: ImageKind; caption?: string }): Promise<void>;
   deleteImage(id: string): Promise<void>;
-  saveFeatured(targetType: 'article' | 'series', targetId: string, recommendations: Recommendation[]): Promise<void>;
+  saveFeatured(
+    targetType: 'article' | 'series',
+    targetId: string,
+    recommendations: Recommendation[],
+  ): Promise<void>;
   deleteFeatured(targetType: 'article' | 'series', targetId: string): Promise<void>;
   saveCredits(entries: CreditsEntry[]): Promise<void>;
 }
 
 const now = (): string => new Date().toISOString();
 const trim = (value: string): string => value.trim();
-const clean = (items: string[] | undefined): string[] => [...new Set((items ?? []).map(trim).filter(Boolean))];
+const clean = (items: string[] | undefined): string[] => [
+  ...new Set((items ?? []).map(trim).filter(Boolean)),
+];
 
 function requireTitle(title: string, label: string): string {
   const value = trim(title);
@@ -153,11 +159,13 @@ function clearTextWhenEmpty<T extends object>(
 function copyField(article: ArticleFile, series: Series, field: SeriesAutoFillField): boolean {
   switch (field) {
     case 'author':
-      if (series.authorIds.length === 0 || sameIds(article.authorIds, series.authorIds)) return false;
+      if (series.authorIds.length === 0 || sameIds(article.authorIds, series.authorIds))
+        return false;
       article.authorIds = [...series.authorIds];
       return true;
     case 'translator':
-      if (series.translatorIds.length === 0 || sameIds(article.translatorIds, series.translatorIds)) return false;
+      if (series.translatorIds.length === 0 || sameIds(article.translatorIds, series.translatorIds))
+        return false;
       article.translatorIds = [...series.translatorIds];
       return true;
     case 'cover':
@@ -308,7 +316,9 @@ export function createEditor(platform: Platform, library: Library): Editor {
           series.articleIds = articleIds;
           series.updatedAt = now();
         }
-        db.featured = db.featured.filter((entry) => !(entry.targetType === 'article' && entry.targetId === id));
+        db.featured = db.featured.filter(
+          (entry) => !(entry.targetType === 'article' && entry.targetId === id),
+        );
       });
     },
 
@@ -379,7 +389,9 @@ export function createEditor(platform: Platform, library: Library): Editor {
             article.updatedAt = now();
           }
         }
-        db.featured = db.featured.filter((entry) => !(entry.targetType === 'series' && entry.targetId === id));
+        db.featured = db.featured.filter(
+          (entry) => !(entry.targetType === 'series' && entry.targetId === id),
+        );
       });
     },
 
@@ -413,7 +425,9 @@ export function createEditor(platform: Platform, library: Library): Editor {
     async saveAuthor(draft) {
       const canonicalName = trim(draft.canonicalName);
       if (!canonicalName) throw new Error('作者名不能为空');
-      const aliases = clean(draft.aliases).filter((alias) => normalizeName(alias) !== normalizeName(canonicalName));
+      const aliases = clean(draft.aliases).filter(
+        (alias) => normalizeName(alias) !== normalizeName(canonicalName),
+      );
 
       let id = draft.id ?? '';
       if (!id) {
@@ -423,7 +437,8 @@ export function createEditor(platform: Platform, library: Library): Editor {
           .snapshot()
           ?.authors.find(
             (author) =>
-              normalizeName(author.canonicalName) === key || author.aliases.some((alias) => normalizeName(alias) === key),
+              normalizeName(author.canonicalName) === key ||
+              author.aliases.some((alias) => normalizeName(alias) === key),
           );
         id = found?.id ?? (await authorIdFor(canonicalName));
       }
@@ -474,7 +489,8 @@ export function createEditor(platform: Platform, library: Library): Editor {
           ?.tags.find(
             (tag) =>
               tag.category === draft.category &&
-              (normalizeName(tag.name) === key || (tag.aliases ?? []).some((alias) => normalizeName(alias) === key)),
+              (normalizeName(tag.name) === key ||
+                (tag.aliases ?? []).some((alias) => normalizeName(alias) === key)),
           );
         id = found?.id ?? (await tagIdFor(draft.category, name));
       }
@@ -647,12 +663,16 @@ export function createEditor(platform: Platform, library: Library): Editor {
         db.images = db.images.filter((image) => image.id !== id);
         for (const article of db.articles) {
           if (article.coverImageId === id) delete article.coverImageId;
-          article.illustrationImageIds = (article.illustrationImageIds ?? []).filter((imageId) => imageId !== id);
+          article.illustrationImageIds = (article.illustrationImageIds ?? []).filter(
+            (imageId) => imageId !== id,
+          );
         }
         for (const series of db.series) {
           if (series.coverImageId === id) delete series.coverImageId;
           if (series.illustrationImageIds !== undefined) {
-            series.illustrationImageIds = series.illustrationImageIds.filter((imageId) => imageId !== id);
+            series.illustrationImageIds = series.illustrationImageIds.filter(
+              (imageId) => imageId !== id,
+            );
           }
         }
       });
@@ -660,7 +680,9 @@ export function createEditor(platform: Platform, library: Library): Editor {
 
     async saveFeatured(targetType, targetId, recommendations) {
       await library.applyEdit((db) => {
-        const entry = db.featured.find((item) => item.targetType === targetType && item.targetId === targetId);
+        const entry = db.featured.find(
+          (item) => item.targetType === targetType && item.targetId === targetId,
+        );
         if (entry) {
           entry.recommendations = recommendations;
           entry.updatedAt = now();

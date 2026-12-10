@@ -4,7 +4,7 @@ import { TUTORIAL, type TutorialChapter } from './steps.js';
 export type TourState = { open: false } | { open: true; chapter: TutorialChapter; index: number };
 
 export type TourAction =
-  | { type: 'start'; chapter: TutorialChapter }
+  | { type: 'start'; chapter: TutorialChapter; index?: number | undefined }
   | { type: 'next' }
   | { type: 'prev' }
   | { type: 'close' };
@@ -15,7 +15,11 @@ export type TourAction =
  */
 export function tourReducer(state: TourState, action: TourAction): TourState {
   if (action.type === 'close') return { open: false };
-  if (action.type === 'start') return { open: true, chapter: action.chapter, index: 0 };
+  if (action.type === 'start') {
+    const maxIndex = Math.max(0, TUTORIAL[action.chapter].length - 1);
+    const clamped = Math.min(Math.max(0, action.index ?? 0), maxIndex);
+    return { open: true, chapter: action.chapter, index: clamped };
+  }
   if (!state.open) return state;
   const total = TUTORIAL[state.chapter].length;
   if (action.type === 'next') {

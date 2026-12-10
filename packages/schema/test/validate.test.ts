@@ -26,7 +26,10 @@ describe('validateDatabase', () => {
     const series = makeSeries();
     const badShort = makeArticle({ seriesId: series.id, title: '错标短篇' });
     const badEntry = makeArticle({ type: 'series-entry', title: '漏标系列文' });
-    const db = makeDatabase({ articles: [badShort, badEntry], series: [{ ...series, articleIds: [] }] });
+    const db = makeDatabase({
+      articles: [badShort, badEntry],
+      series: [{ ...series, articleIds: [] }],
+    });
     const result = validateDatabase(db);
     expect(codesOf(result.errors).filter((c) => c === 'E_SERIES_TYPE_MISMATCH')).toHaveLength(2);
   });

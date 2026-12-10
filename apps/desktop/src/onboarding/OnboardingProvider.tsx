@@ -10,14 +10,14 @@ import {
 } from 'react';
 import { useLibraryContext } from '../library/LibraryProvider.js';
 import { useSettingsContext } from '../settings/SettingsProvider.js';
-import { placeCard, type Placement } from './anchor.js';
+import { type Placement, placeCard } from './anchor.js';
 import { TUTORIAL, type TutorialChapter } from './steps.js';
-import { shouldAutoStart, type TourAction, tourReducer, type TourState } from './tour.js';
 import { TourOverlay } from './TourOverlay.js';
+import { shouldAutoStart, type TourAction, type TourState, tourReducer } from './tour.js';
 
 export interface OnboardingState {
   tour: TourState;
-  start(chapter?: TutorialChapter): void;
+  start(chapter?: TutorialChapter, index?: number): void;
   next(): void;
   prev(): void;
   finish(): void;
@@ -26,7 +26,7 @@ export interface OnboardingState {
 const OnboardingContext = createContext<OnboardingState | null>(null);
 
 const CENTERED: Placement = { highlight: null, card: { top: 0, left: 0 }, centered: true };
-const CARD_SIZE = { width: 360, height: 240 };
+const CARD_SIZE = { width: 410, height: 240 };
 
 /**
  * 新手引导的运行时：状态机 + 自动弹出判断 + 锚点测量。
@@ -55,8 +55,8 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
     markCompleted();
   }, [markCompleted]);
 
-  const start = useCallback((chapter: TutorialChapter = 'basic'): void => {
-    dispatch({ type: 'start', chapter } satisfies TourAction);
+  const start = useCallback((chapter: TutorialChapter = 'basic', index = 0): void => {
+    dispatch({ type: 'start', chapter, index } satisfies TourAction);
   }, []);
 
   const next = useCallback((): void => {

@@ -29,9 +29,15 @@ describe('search/suggest: # 标签联想纯函数', () => {
   });
 
   it('suggest-filter: 按标签名与别名过滤（大小写无关）', () => {
-    expect(computeTagSuggestions('#re', 3, tags)?.items.map((item) => item.name)).toContain('博丽灵梦');
-    expect(computeTagSuggestions('#灵', 2, tags)?.items.map((item) => item.name)).toEqual(['博丽灵梦']);
-    expect(computeTagSuggestions('#红', 2, tags)?.items.map((item) => item.name)).toEqual(['红魔乡']);
+    expect(computeTagSuggestions('#re', 3, tags)?.items.map((item) => item.name)).toContain(
+      '博丽灵梦',
+    );
+    expect(computeTagSuggestions('#灵', 2, tags)?.items.map((item) => item.name)).toEqual([
+      '博丽灵梦',
+    ]);
+    expect(computeTagSuggestions('#红', 2, tags)?.items.map((item) => item.name)).toEqual([
+      '红魔乡',
+    ]);
   });
 
   it('suggest-virtual: 输入「完结」只命中虚拟标签', () => {

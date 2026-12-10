@@ -1,7 +1,7 @@
 import type { SeriesMetaSyncItem } from '@tpr/core';
 import { SERIES_AUTO_FILL_FIELDS, type SeriesAutoFillField } from '@tpr/schema';
 import { Button } from '@tpr/ui';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { META_SYNC_FIELD_LABEL, type MetaSyncGroup, metaSyncKey } from '../editor/meta-sync.js';
 import { isMotionReduced } from '../motion/viewTransition.js';
 
@@ -35,11 +35,15 @@ export function SeriesAutoFillFieldPicker({
       {SERIES_AUTO_FILL_FIELDS.map((field) => {
         const id = `${idPrefix}-${field}`;
         return (
-          <label key={field} htmlFor={id} className="flex items-center gap-2 text-sm">
+          <label
+            key={field}
+            htmlFor={id}
+            className="flex cursor-pointer items-center gap-2 text-[13.5px] text-[var(--tpr-fg)]"
+          >
             <input
               id={id}
               type="checkbox"
-              className="h-4 w-4 accent-[var(--accent)]"
+              className="tpr-checkbox h-4 w-4"
               checked={value.includes(field)}
               onChange={(event) => toggle(field, event.target.checked)}
             />
@@ -117,17 +121,19 @@ function MetaSyncGroupBlock({
   return (
     <details
       open={defaultOpen ? true : undefined}
-      className="rounded-lg border border-border bg-surface/40 px-2.5 py-1.5"
+      className="tpr-details rounded-lg border border-[var(--tpr-border)] bg-[var(--tpr-surface)] px-3 py-2"
     >
-      <summary className="cursor-pointer text-sm text-muted-foreground">
-        <span className="font-medium text-foreground">{META_SYNC_FIELD_LABEL[group.field]}</span>{' '}
+      <summary className="cursor-pointer text-[13px] text-[var(--tpr-muted)]">
+        <span className="font-semibold text-[var(--tpr-fg)]">
+          {META_SYNC_FIELD_LABEL[group.field]}
+        </span>{' '}
         {group.fromLabel} → {group.toLabel}（{group.items.length} 篇）
       </summary>
 
-      <label className="mt-1 flex items-center gap-2 px-1.5 py-1 text-xs text-muted-foreground">
+      <label className="mt-1.5 flex cursor-pointer items-center gap-2 px-1.5 py-1 text-xs text-[var(--tpr-muted)]">
         <input
           type="checkbox"
-          className="h-4 w-4 shrink-0 accent-[var(--accent)]"
+          className="tpr-checkbox h-4 w-4 shrink-0"
           checked={all}
           aria-label={`全选本组（${group.items.length} 篇）`}
           ref={(node) => {
@@ -139,15 +145,15 @@ function MetaSyncGroupBlock({
         <span>全选本组（{group.items.length} 篇）</span>
       </label>
 
-      <ul className="flex flex-col">
+      <ul className="m-0 flex flex-col pl-0">
         {group.items.map((item) => {
           const key = metaSyncKey(item.articleId, item.field);
           return (
-            <li key={key}>
-              <label className="flex items-center gap-2 rounded px-1.5 py-1 text-sm hover:bg-surface-strong">
+            <li key={key} className="list-none">
+              <label className="flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-[13.5px] text-[var(--tpr-fg)] hover:bg-[var(--tpr-surface-warm)]">
                 <input
                   type="checkbox"
-                  className="h-4 w-4 shrink-0 accent-[var(--accent)]"
+                  className="tpr-checkbox h-4 w-4 shrink-0"
                   checked={selected.has(key)}
                   onChange={(event) => onToggle([key], event.target.checked)}
                 />
@@ -179,21 +185,21 @@ function MetaSyncSection({
   return (
     <section className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold">
+        <h3 className="m-0 text-[13.5px] font-semibold text-[var(--tpr-fg)]">
           {title}
-          <span className="ml-2 text-xs font-normal text-muted-foreground">{total} 篇</span>
+          <span className="tpr-tab-count-pill ml-2">{total} 篇</span>
         </h3>
         <div className="flex items-center gap-3 text-xs">
           <button
             type="button"
-            className="text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+            className="border-0 bg-transparent p-0 text-[var(--tpr-muted)] underline-offset-2 hover:text-[var(--tpr-fg)] hover:underline"
             onClick={() => onToggle(sectionKeys, true)}
           >
             全选
           </button>
           <button
             type="button"
-            className="text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+            className="border-0 bg-transparent p-0 text-[var(--tpr-muted)] underline-offset-2 hover:text-[var(--tpr-fg)] hover:underline"
             onClick={() => onToggle(sectionKeys, false)}
           >
             全不选
@@ -240,7 +246,7 @@ export function SeriesMetaSyncDialog({
   const closing = useRef(false);
 
   /** 先播完退出动画再执行动作；减少动效时立即执行。 */
-  const leave = (action: () => void): void => {
+  const leave = useCallback((action: () => void): void => {
     if (closing.current) return;
     if (isMotionReduced()) {
       action();
@@ -249,7 +255,7 @@ export function SeriesMetaSyncDialog({
     closing.current = true;
     setExiting(true);
     window.setTimeout(action, 130);
-  };
+  }, []);
 
   useEffect(() => {
     panelRef.current?.focus();
@@ -261,7 +267,7 @@ export function SeriesMetaSyncDialog({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onCancel]);
+  }, [onCancel, leave]);
 
   const toggle = (keys: readonly string[], checked: boolean): void => {
     setSelected((prev) => {
@@ -292,10 +298,7 @@ export function SeriesMetaSyncDialog({
   const state = exiting ? 'exiting' : 'entering';
 
   return (
-    <div
-      className="tpr-dialog-mask fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-      data-state={state}
-    >
+    <div className="tpr-dialog-mask tpr-dialog-backdrop" data-state={state}>
       <div
         ref={panelRef}
         role="dialog"
@@ -303,20 +306,26 @@ export function SeriesMetaSyncDialog({
         aria-labelledby={titleId}
         tabIndex={-1}
         data-state={state}
-        className="tpr-dialog-panel flex max-h-[80vh] w-full max-w-2xl flex-col gap-3 rounded-xl border border-border bg-surface p-4 shadow-xl outline-none"
+        className="tpr-dialog-panel tpr-paper-dialog max-w-[640px] outline-none"
       >
-        <div className="flex flex-col gap-1">
-          <h2 id={titleId} className="text-base font-semibold">
+        <div className="flex flex-col gap-1 border-b border-[var(--tpr-border-soft)] bg-[var(--tpr-surface)] px-5 py-4">
+          <p className="tpr-font-mono-num m-0 text-[11px] font-semibold tracking-[0.1em] text-[var(--tpr-meta)] uppercase">
+            SERIES METADATA SYNC
+          </p>
+          <h2
+            id={titleId}
+            className="tpr-font-display m-0 text-[18px] font-bold text-[var(--tpr-fg)]"
+          >
             同步到《{seriesTitle}》内 {memberCount} 篇文章
           </h2>
-          <p className="text-xs text-muted-foreground">
+          <p className="m-0 text-[12.5px] text-[var(--tpr-muted)]">
             勾选要跟着系列一起改的文章字段；「替换已有值」会覆盖文章原来的内容。
           </p>
         </div>
 
-        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pr-1">
+        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto bg-[var(--tpr-bg)] p-5">
           {groups.length === 0 ? (
-            <p className="text-sm text-muted-foreground">没有需要确认的改动。</p>
+            <p className="m-0 text-sm text-[var(--tpr-muted)]">没有需要确认的改动。</p>
           ) : null}
 
           <MetaSyncSection
@@ -336,8 +345,10 @@ export function SeriesMetaSyncDialog({
             onToggle={toggle}
           />
 
-          <section className="flex flex-col gap-2 border-t border-border pt-3">
-            <h3 className="text-sm font-semibold">未来加入本系列的文章自动填上</h3>
+          <section className="flex flex-col gap-2 border-t border-[var(--tpr-border-soft)] pt-3">
+            <h3 className="m-0 text-[13.5px] font-semibold text-[var(--tpr-fg)]">
+              未来加入本系列的文章自动填上
+            </h3>
             <SeriesAutoFillFieldPicker
               value={autoFillFields}
               onChange={onAutoFillFieldsChange}
@@ -347,19 +358,19 @@ export function SeriesMetaSyncDialog({
         </div>
 
         {newMemberCount > 0 ? (
-          <p className="text-xs text-muted-foreground">
+          <p className="m-0 border-t border-[var(--tpr-border-soft)] bg-[var(--tpr-surface-warm)] px-5 py-2 text-xs text-[var(--tpr-fg-2)]">
             另有 {newMemberCount} 篇是本次新加入的，已按「未来自动填上」的策略填了空字段。
           </p>
         ) : null}
 
-        <div className="flex items-center justify-end gap-2">
-          <Button variant="primary" onClick={() => leave(confirm)}>
+        <div className="flex items-center justify-end gap-2 border-t border-[var(--tpr-border)] bg-[var(--tpr-surface)] px-5 py-3.5">
+          <Button variant="primary" className="tpr-btn-primary" onClick={() => leave(confirm)}>
             同步并保存
           </Button>
-          <Button variant="secondary" onClick={() => leave(onSkip)}>
+          <Button variant="secondary" className="tpr-btn-ghost" onClick={() => leave(onSkip)}>
             仅保存系列
           </Button>
-          <Button variant="ghost" onClick={() => leave(onCancel)}>
+          <Button variant="ghost" className="tpr-btn-ghost" onClick={() => leave(onCancel)}>
             取消
           </Button>
         </div>

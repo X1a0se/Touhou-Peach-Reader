@@ -34,7 +34,10 @@ const CATEGORY_HINT: Record<Tag['category'], string> = {
 };
 
 /** 从按了 # 的那段文本里取片段；不在 # 语境里返回 null */
-export function tagFragmentAt(query: string, caret: number): { start: number; fragment: string } | null {
+export function tagFragmentAt(
+  query: string,
+  caret: number,
+): { start: number; fragment: string } | null {
   const upto = query.slice(0, Math.max(0, Math.min(caret, query.length)));
   const match = /(?:^|\s)#([^\s#"]*)$/u.exec(upto);
   if (!match) return null;
@@ -67,7 +70,11 @@ export function computeTagSuggestions(
     .sort((a, b) => a.name.localeCompare(b.name, 'zh'));
 
   for (const tag of matched) {
-    items.push({ name: tag.name, hint: CATEGORY_HINT[tag.category] ?? '标签', category: tag.category });
+    items.push({
+      name: tag.name,
+      hint: CATEGORY_HINT[tag.category] ?? '标签',
+      category: tag.category,
+    });
   }
 
   const unique: TagSuggestion[] = [];

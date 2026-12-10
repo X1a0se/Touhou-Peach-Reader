@@ -17,26 +17,29 @@ describe('运行方式识别（安装版 / 免安装版）', () => {
   });
 
   it('exe 位于注册表 InstallLocation 下 → 安装版', () => {
-    expect(resolveRunMode('D:\\东方桃图吧大书库\\touhou-peach-reader.exe', 'D:\\东方桃图吧大书库')).toBe(
-      'installed',
-    );
+    expect(
+      resolveRunMode('D:\\东方桃图吧大书库\\touhou-peach-reader.exe', 'D:\\东方桃图吧大书库'),
+    ).toBe('installed');
   });
 
   it('\\?\\ 前缀与大小写、斜杠差异不影响判断', () => {
     expect(
-      resolveRunMode('\\\\?\\d:/东方桃图吧大书库/touhou-peach-reader.exe', 'D:\\东方桃图吧大书库\\'),
+      resolveRunMode(
+        '\\\\?\\d:/东方桃图吧大书库/touhou-peach-reader.exe',
+        'D:\\东方桃图吧大书库\\',
+      ),
     ).toBe('installed');
   });
 
   it('exe 在 target/release 或 dist/portable → 免安装版', () => {
     expect(
-      resolveRunMode('D:\\Work\\app\\apps\\desktop\\src-tauri\\target\\release\\touhou-peach-reader.exe', null),
+      resolveRunMode(
+        'D:\\Work\\app\\apps\\desktop\\src-tauri\\target\\release\\touhou-peach-reader.exe',
+        null,
+      ),
     ).toBe('portable');
     expect(
-      resolveRunMode(
-        'D:\\Work\\app\\dist\\portable\\东方桃图吧大书库.exe',
-        'D:\\东方桃图吧大书库',
-      ),
+      resolveRunMode('D:\\Work\\app\\dist\\portable\\东方桃图吧大书库.exe', 'D:\\东方桃图吧大书库'),
     ).toBe('portable');
   });
 
@@ -46,7 +49,9 @@ describe('运行方式识别（安装版 / 免安装版）', () => {
 
   it('浏览器/Node 环境没有 Tauri invoke，运行时信息返回 null', async () => {
     expect(hasTauriInvoke()).toBe(false);
-    await expect(getAppRuntimeInfo({ waitMs: 20, attempts: 1, timeoutMs: 100 })).resolves.toBeNull();
+    await expect(
+      getAppRuntimeInfo({ waitMs: 20, attempts: 1, timeoutMs: 100 }),
+    ).resolves.toBeNull();
   });
 
   it('运行时信息只读取一次，设置页反复挂载不会重复 invoke', async () => {

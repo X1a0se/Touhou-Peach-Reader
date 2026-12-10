@@ -60,7 +60,9 @@ describe('reading: 上次位置、系列进度与足迹', () => {
   it('reading-history: 足迹按最近访问去重排序，记录进度不重排', async () => {
     const { snapshot, series, article, reading } = setup();
     await reading.load();
-    const second = snapshot.articles.find((item) => item.id !== article.id && item.seriesId === series.id);
+    const second = snapshot.articles.find(
+      (item) => item.id !== article.id && item.seriesId === series.id,
+    );
     expect(second).toBeTruthy();
 
     reading.visit({ articleId: article.id, seriesId: series.id, seriesIndex: 1 });
@@ -101,7 +103,13 @@ describe('reading: 上次位置、系列进度与足迹', () => {
             lastReadAt: '2026-01-02T03:04:05.000Z',
             bookmark: { progress: 0.3, scrollY: 420, at: '2026-01-02T03:04:05.000Z' },
             bookmarks: [
-              { id: 'bm_legacy', progress: 0.3, scrollY: 420, label: '旧书签', at: '2026-01-02T03:04:05.000Z' },
+              {
+                id: 'bm_legacy',
+                progress: 0.3,
+                scrollY: 420,
+                label: '旧书签',
+                at: '2026-01-02T03:04:05.000Z',
+              },
             ],
           },
         },
@@ -170,5 +178,37 @@ describe('reading: 上次位置、系列进度与足迹', () => {
     reading.visit({ articleId: 'a_0000000000000001' });
     await reading.flush();
     expect(await platform.fs.exists('/app/user/db_test0001.reading.json')).toBe(false);
+  });
+
+  it('reading-clean-and-clear: 批量清理失效足迹与清空足迹均落盘且保留阅读进度', async () => {
+    const { platform, snapshot, series, article, reading } = setup();
+    await reading.load();
+    reading.visit({ articleId: article.id, seriesId: series.id, seriesIndex: 1 });
+    reading.recordProgress(article.id, 0.55, 720);
+    reading.visit({ articleId: 'a_stale_0001' });
+    reading.visit({ articleId: 'a_stale_0002' });
+
+    const before = reading.history(snapshot);
+    const staleIds = before.filter((item) => item.to === null).map((item) => item.articleId);
+    expect(staleIds).toEqual(['a_stale_0002', 'a_stale_0001']);
+
+    const removed = await reading.removeHistoryMany(staleIds);
+    expect(removed).toBe(2);
+    expect(reading.history(snapshot).map((item) => item.articleId)).toEqual([article.id]);
+
+    const afterClean = createReading(platform, () => DATABASE_ID);
+    await afterClean.load();
+    expect(afterClean.history(snapshot).map((item) => item.articleId)).toEqual([article.id]);
+
+    await reading.clearHistory();
+    expect(reading.history(snapshot)).toEqual([]);
+    // 阅读位置与系列进度必须保留
+    expect(reading.article(article.id)).toMatchObject({ progress: 0.55, scrollY: 720 });
+    expect(reading.series(series.id)).toMatchObject({ articleId: article.id, index: 1 });
+
+    const afterClear = createReading(platform, () => DATABASE_ID);
+    await afterClear.load();
+    expect(afterClear.history(snapshot)).toEqual([]);
+    expect(afterClear.article(article.id)).toMatchObject({ progress: 0.55, scrollY: 720 });
   });
 });

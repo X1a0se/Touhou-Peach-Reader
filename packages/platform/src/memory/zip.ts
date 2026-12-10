@@ -1,7 +1,7 @@
 import { unzipSync, zipSync } from 'fflate';
 import { PlatformError } from '../errors.js';
 import { joinPath } from '../paths.js';
-import { ZIP_LIMITS, safeEntryPath } from '../security.js';
+import { safeEntryPath, ZIP_LIMITS } from '../security.js';
 import type {
   IFileSystem,
   IZip,
@@ -96,8 +96,15 @@ export class FflateZip implements IZip {
       step();
     }
 
-    if (bytes.byteLength > 0 && total > 64 * 1024 * 1024 && total / bytes.byteLength > limits.maxCompressionRatio) {
-      throw new PlatformError('EIO', `压缩比异常（${Math.round(total / bytes.byteLength)}×），疑似压缩炸弹`);
+    if (
+      bytes.byteLength > 0 &&
+      total > 64 * 1024 * 1024 &&
+      total / bytes.byteLength > limits.maxCompressionRatio
+    ) {
+      throw new PlatformError(
+        'EIO',
+        `压缩比异常（${Math.round(total / bytes.byteLength)}×），疑似压缩炸弹`,
+      );
     }
 
     return { entries, bytes: total, rejected };
@@ -158,4 +165,5 @@ export class FflateZip implements IZip {
     const zipped = zipSync(ordered, { level: 6 });
     await this.fs.writeBytes(zipPath, zipped);
     return { entries, bytes: zipped.byteLength };
-  }}
+  }
+}

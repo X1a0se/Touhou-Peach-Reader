@@ -1,5 +1,13 @@
 import type { FavoriteEntry, FavoriteKind } from '@tpr/core';
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 import { useServices } from '../context.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
 
@@ -18,6 +26,7 @@ export function FavoritesProvider({ children }: { children: ReactNode }) {
   const databaseId = snapshot?.manifest.databaseId ?? null;
   const [version, setVersion] = useState(0);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: databaseId 变化时需重新加载收藏列表
   useEffect(() => {
     let cancelled = false;
     void services.favorites.load().then(() => {
@@ -46,6 +55,7 @@ export function FavoritesProvider({ children }: { children: ReactNode }) {
     [services],
   );
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: version 只用来在收藏/取消后触发重算
   const entries = useMemo(
     () => services.favorites.list(snapshot),
     // version 只用来在收藏/取消后触发重算
@@ -54,7 +64,8 @@ export function FavoritesProvider({ children }: { children: ReactNode }) {
 
   const value: FavoritesContextValue = {
     entries,
-    isFavorite: (kind, id) => (kind === 'article' ? entries.articles : entries.series).some((entry) => entry.id === id),
+    isFavorite: (kind, id) =>
+      (kind === 'article' ? entries.articles : entries.series).some((entry) => entry.id === id),
     toggle,
     remove,
   };

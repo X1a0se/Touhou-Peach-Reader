@@ -1,9 +1,9 @@
-import { createMemoryPlatform } from '@tpr/platform/memory';
 import type { Platform } from '@tpr/platform';
+import { createMemoryPlatform } from '@tpr/platform/memory';
 import { describe, expect, it } from 'vitest';
 import {
-  GitHubUrlError,
   createGitHubService,
+  GitHubUrlError,
   parseAppAsset,
   parseGitHubInput,
   pickDatabaseAsset,
@@ -21,7 +21,8 @@ const RELEASE_JSON = {
     },
     {
       name: 'tpr-db-v1.4.0.tpr',
-      browser_download_url: 'https://github.com/example/tpr-db/releases/download/v1.4.0/tpr-db-v1.4.0.tpr',
+      browser_download_url:
+        'https://github.com/example/tpr-db/releases/download/v1.4.0/tpr-db-v1.4.0.tpr',
       size: 4096,
     },
   ],
@@ -87,7 +88,10 @@ interface Calls {
   downloads: string[];
 }
 
-function fakePlatform(calls: Calls, opts: { release?: unknown; bytes?: Uint8Array } = {}): Platform {
+function fakePlatform(
+  calls: Calls,
+  opts: { release?: unknown; bytes?: Uint8Array } = {},
+): Platform {
   const platform = createMemoryPlatform({
     dataDir: '/app',
     network: {
@@ -122,11 +126,13 @@ describe('github: URL 解析（Goal 11）', () => {
       owner: 'example',
       repo: 'tpr-db',
     });
-    expect(parseGitHubInput('https://github.com/example/tpr-db/releases/tag/v1.2.3')).toMatchObject({
-      owner: 'example',
-      repo: 'tpr-db',
-      tag: 'v1.2.3',
-    });
+    expect(parseGitHubInput('https://github.com/example/tpr-db/releases/tag/v1.2.3')).toMatchObject(
+      {
+        owner: 'example',
+        repo: 'tpr-db',
+        tag: 'v1.2.3',
+      },
+    );
     expect(
       parseGitHubInput('https://github.com/example/tpr-db/releases/download/v1.2.3/db.tpr'),
     ).toMatchObject({
@@ -143,9 +149,15 @@ describe('github: URL 解析（Goal 11）', () => {
 
   it('github-url: 非 github 域、空输入、非法子路径都报 E_GITHUB_URL / E_GITHUB_HOST', () => {
     expect(() => parseGitHubInput('')).toThrow(GitHubUrlError);
-    expect(() => parseGitHubInput('https://gitlab.com/example/tpr-db')).toThrow(/只支持 github\.com/);
-    expect(() => parseGitHubInput('https://github.com/example/tpr-db/tree/main')).toThrow(/release/);
-    expect(() => parseGitHubInput('https://github.com/example/tpr-db/releases/tag/')).toThrow(/tag/);
+    expect(() => parseGitHubInput('https://gitlab.com/example/tpr-db')).toThrow(
+      /只支持 github\.com/,
+    );
+    expect(() => parseGitHubInput('https://github.com/example/tpr-db/tree/main')).toThrow(
+      /release/,
+    );
+    expect(() => parseGitHubInput('https://github.com/example/tpr-db/releases/tag/')).toThrow(
+      /tag/,
+    );
     expect(() => parseGitHubInput('not a url')).toThrow(/无法识别/);
   });
 
@@ -185,7 +197,9 @@ describe('github: release 解析与下载（Goal 11）', () => {
       'https://github.com/example/tpr-db/releases/download/v9/db.tpr',
     );
     expect(calls.json).toEqual([]);
-    expect(calls.downloads).toEqual(['https://github.com/example/tpr-db/releases/download/v9/db.tpr']);
+    expect(calls.downloads).toEqual([
+      'https://github.com/example/tpr-db/releases/download/v9/db.tpr',
+    ]);
     expect(result.fileName).toBe('db.tpr');
     expect(Array.from(result.bytes)).toEqual([1, 2, 3]);
   });
@@ -243,7 +257,10 @@ describe('github: release 解析与下载（Goal 11）', () => {
   it('github-no-asset: release 里没有包时报 E_NO_ASSET 并列出资产名', async () => {
     const calls: Calls = { json: [], downloads: [] };
     const platform = fakePlatform(calls, {
-      release: { tag_name: 'v1.0.0', assets: [{ name: 'readme.md', browser_download_url: 'https://x/y' }] },
+      release: {
+        tag_name: 'v1.0.0',
+        assets: [{ name: 'readme.md', browser_download_url: 'https://x/y' }],
+      },
     });
     const service = createGitHubService(platform);
     await expect(service.download('example/tpr-db')).rejects.toThrow(/没有 .tpr 或 .zip/);

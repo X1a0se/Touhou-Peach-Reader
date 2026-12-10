@@ -214,9 +214,15 @@ export function Markdown({ source, onLink, className }: MarkdownProps) {
           case 'list': {
             const List = block.ordered ? 'ol' : 'ul';
             return (
-              <List key={key} className={cn('ml-5 space-y-1', block.ordered ? 'list-decimal' : 'list-disc')}>
+              <List
+                key={key}
+                className={cn('ml-5 space-y-1', block.ordered ? 'list-decimal' : 'list-disc')}
+              >
                 {block.items.map((item, itemIndex) => (
-                  <li key={`${key}-${itemIndex}`}>{inlineNodes(item, `${key}-${itemIndex}`, onLink)}</li>
+                  // biome-ignore lint/suspicious/noArrayIndexKey: Markdown 静态列表项按渲染顺序定位
+                  <li key={`${key}-${itemIndex}`}>
+                    {inlineNodes(item, `${key}-${itemIndex}`, onLink)}
+                  </li>
                 ))}
               </List>
             );
@@ -228,6 +234,7 @@ export function Markdown({ source, onLink, className }: MarkdownProps) {
             return (
               <p key={key}>
                 {block.lines.map((line, lineIndex) => (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: Markdown 静态段落行按渲染顺序定位
                   <Fragment key={`${key}-${lineIndex}`}>
                     {lineIndex > 0 ? <br /> : null}
                     {inlineNodes(line, `${key}-${lineIndex}`, onLink)}

@@ -15,7 +15,9 @@ async function openDatabase(source: RawDatabase = makeDatabase()): Promise<{
   const db = source;
   const seed = createMemoryPlatform({ dataDir: '/seed' });
   const io = ioFor(seed);
-  const markdown = new Map(db.articles.map((article) => [article.id, `# ${article.title}\n\n正文：${article.id}\n`]));
+  const markdown = new Map(
+    db.articles.map((article) => [article.id, `# ${article.title}\n\n正文：${article.id}\n`]),
+  );
   await writeDatabaseDir(io, '/seed', serializeDatabase(db, markdown));
   for (const image of db.images) {
     const path = seed.paths.join('/seed', image.file);

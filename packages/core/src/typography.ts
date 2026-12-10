@@ -70,7 +70,10 @@ function normalizeFontAsset(value: unknown): ReadingFontAsset | null {
   if (!FONT_ID_RE.test(id) || format === null || !FONT_FORMATS.has(format)) return null;
   if (!FONT_FILE_RE.test(fileName) || !fileName.toLowerCase().endsWith(`.${format}`)) return null;
   if (importedAt === '' || Number.isNaN(Date.parse(importedAt))) return null;
-  const name = (typeof raw.name === 'string' ? raw.name : '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  const name = (typeof raw.name === 'string' ? raw.name : '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80);
   return {
     id,
     name: name || id,
@@ -113,8 +116,13 @@ export function normalizeReadingTypography(value: unknown): ReadingTypographySet
     fontFamily,
     customFontId,
     fontSize: Math.round(clampNumber(raw.fontSize, DEFAULT_READING_TYPOGRAPHY.fontSize, 14, 24)),
-    lineHeight: Math.round(clampNumber(raw.lineHeight, DEFAULT_READING_TYPOGRAPHY.lineHeight, 1.4, 2.2) * 100) / 100,
+    lineHeight:
+      Math.round(
+        clampNumber(raw.lineHeight, DEFAULT_READING_TYPOGRAPHY.lineHeight, 1.4, 2.2) * 100,
+      ) / 100,
     paragraphSpacing:
-      Math.round(clampNumber(raw.paragraphSpacing, DEFAULT_READING_TYPOGRAPHY.paragraphSpacing, 0, 2) * 10) / 10,
+      Math.round(
+        clampNumber(raw.paragraphSpacing, DEFAULT_READING_TYPOGRAPHY.paragraphSpacing, 0, 2) * 10,
+      ) / 10,
   };
 }

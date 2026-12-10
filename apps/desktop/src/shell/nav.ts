@@ -11,6 +11,7 @@ export type NavIconId =
   | 'heart'
   | 'history'
   | 'download'
+  | 'export'
   | 'pencil'
   | 'merge'
   | 'compass'
@@ -55,9 +56,10 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     id: 'manage',
     label: '创作与管理',
     items: [
-      { to: '/import', label: '导入', icon: 'download', tour: 'nav-import' },
       { to: '/editor', label: '编辑器', icon: 'pencil', tour: 'nav-editor' },
-      { to: '/merge', label: '合并', icon: 'merge', tour: 'nav-merge' },
+      { to: '/import', label: '导入数据库', icon: 'download', tour: 'nav-import' },
+      { to: '/merge', label: '合并数据库', icon: 'merge', tour: 'nav-merge' },
+      { to: '/export', label: '导出数据库', icon: 'export' },
     ],
   },
   {
@@ -73,7 +75,9 @@ export const NAV_GROUPS: readonly NavGroup[] = [
 
 /** 顶栏「当前页名」用：按路径前缀匹配，优先取更长（更具体）的条目。 */
 export function findNavItem(pathname: string): NavItem | null {
-  const items = NAV_GROUPS.flatMap((group) => group.items).sort((a, b) => b.to.length - a.to.length);
+  const items = NAV_GROUPS.flatMap((group) => group.items).sort(
+    (a, b) => b.to.length - a.to.length,
+  );
   for (const item of items) {
     if (item.to === pathname) return item;
     if (item.to !== '/' && pathname.startsWith(`${item.to}/`)) return item;

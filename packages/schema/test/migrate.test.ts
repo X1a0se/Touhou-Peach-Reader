@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { CURRENT_SCHEMA_VERSION, UnsupportedSchemaError, migrateDatabase } from '../src/migrate.js';
-import { makeDatabase } from '../src/testing/index.js';
+import { CURRENT_SCHEMA_VERSION, migrateDatabase, UnsupportedSchemaError } from '../src/migrate.js';
 import type { RawDatabase } from '../src/raw.js';
+import { makeDatabase } from '../src/testing/index.js';
 
 describe('migrateDatabase', () => {
   it('当前版本是恒等迁移，并记录 applied', () => {

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
-  MAX_DOCUMENT_BYTES,
   decodeText,
-  docxToMarkdown,
   documentFormatOf,
+  docxToMarkdown,
   importDocument,
+  MAX_DOCUMENT_BYTES,
   textToMarkdown,
   validateDocumentFile,
 } from '../src/editor/document-import.js';

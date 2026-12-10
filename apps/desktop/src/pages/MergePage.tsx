@@ -1,6 +1,6 @@
 import type { CollectionKey, Conflict, Decision, MergePreview, ProgressUpdate } from '@tpr/core';
-import { Button, EmptyState, PageHeader, Panel, ProgressBar, StatTile } from '@tpr/ui';
 import { useRef, useState } from 'react';
+import { Link } from 'react-router';
 import { useServices } from '../context.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
 import { mergeReceiptText } from '../library/receipt.js';
@@ -17,7 +17,8 @@ const COLLECTIONS: { key: CollectionKey; label: string }[] = [
   { key: 'credits', label: '鸣谢' },
 ];
 
-const describe = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+const describe = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
 
 const collectionLabel = (key: CollectionKey): string =>
   COLLECTIONS.find((item) => item.key === key)?.label ?? key;
@@ -60,6 +61,9 @@ export function MergePage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<ProgressUpdate | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [appliedSummary, setAppliedSummary] = useState<string | null>(null);
   // 浏览器预览没有原生文件对话框：用隐藏的 <input type="file"> 兜底，
   // 这样 dev:web 也能完整走一遍"选包 → 预览 → 合并"，进度条同样可见。
   const fileInput = useRef<HTMLInputElement | null>(null);
@@ -67,6 +71,7 @@ export function MergePage() {
   const prepareFrom = async (path: string) => {
     setBusy(true);
     setProgress(null);
+    setAppliedSummary(null);
     let staged: string | null = null;
     try {
       if (preview) await services.merge.discard(preview);
@@ -91,13 +96,52 @@ export function MergePage() {
     }
   };
 
+  const prepareFromBrowserFile = async (file: File) => {
+    setError(null);
+    setBusy(true);
+    setProgress(null);
+    setAppliedSummary(null);
+    let staged: string | null = null;
+    try {
+      if (preview) await services.merge.discard(preview);
+      setPreview(null);
+      setDecisions({});
+      // 浏览器预览没有原生路径：先把 .tpr 落进 app data，再走同一套解包流程。
+      staged = services.platform.paths.join(
+        services.platform.paths.dataDir,
+        'imports',
+        `merge-input-${Date.now()}.tpr`,
+      );
+      await services.platform.fs.writeBytes(staged, await readFileBytes(file));
+      const next = await services.merge.prepare(staged, { onProgress: setProgress });
+      setPreview(next);
+      setDecisions({});
+    } catch (cause) {
+      setPreview(null);
+      setDecisions({});
+      setError(describe(cause));
+    } finally {
+      // 预览只保留解包目录，暂存的 .tpr 用完即删
+      if (staged) await services.platform.fs.remove(staged).catch(() => undefined);
+      setProgress(null);
+      setBusy(false);
+    }
+  };
+
   const choose = async () => {
     setError(null);
     const path = await pickTprFile();
     if (path) await prepareFrom(path);
   };
 
+  const triggerPick = () => {
+    if (busy) return;
+    if (isTauri()) void choose();
+    else fileInput.current?.click();
+  };
+
   const cancel = async () => {
+    setConfirmOpen(false);
     if (preview) await services.merge.discard(preview);
     setPreview(null);
     setDecisions({});
@@ -105,24 +149,24 @@ export function MergePage() {
 
   const apply = async () => {
     if (!preview) return;
+    setConfirmOpen(false);
     setBusy(true);
     setError(null);
     setProgress(null);
     try {
       const outcome = await services.merge.apply(preview, decisions, { onProgress: setProgress });
       await library.refresh();
-      library.publishReceipt(
-        'merge',
-        mergeReceiptText(
-          preview.result.report.incoming.name,
-          {
-            added: outcome.report.added.articles,
-            updated: outcome.report.updated.articles,
-            kept: outcome.report.kept.articles,
-          },
-          outcome.appliedConflicts,
-        ),
+      const receipt = mergeReceiptText(
+        preview.result.report.incoming.name,
+        {
+          added: outcome.report.added.articles,
+          updated: outcome.report.updated.articles,
+          kept: outcome.report.kept.articles,
+        },
+        outcome.appliedConflicts,
       );
+      library.publishReceipt('merge', receipt);
+      setAppliedSummary(receipt.detail);
       setPreview(null);
       setDecisions({});
     } catch (cause) {
@@ -135,242 +179,935 @@ export function MergePage() {
 
   const report = preview?.result.report ?? null;
 
+  // 统计每类集合的冲突数量与合计
+  const conflictsByCollection = new Map<CollectionKey, number>();
+  for (const c of report?.conflicts ?? []) {
+    conflictsByCollection.set(c.collection, (conflictsByCollection.get(c.collection) ?? 0) + 1);
+  }
+  const totalAdded = report
+    ? COLLECTIONS.reduce((sum, { key }) => sum + (report.added[key] ?? 0), 0)
+    : 0;
+  const totalUpdated = report
+    ? COLLECTIONS.reduce((sum, { key }) => sum + (report.updated[key] ?? 0), 0)
+    : 0;
+  const totalKept = report
+    ? COLLECTIONS.reduce((sum, { key }) => sum + (report.kept[key] ?? 0), 0)
+    : 0;
+  const totalConflicts = report?.conflicts.length ?? 0;
+  const explicitCount = report
+    ? report.conflicts.filter((c) => decisions[c.conflictId] !== undefined).length
+    : 0;
+  const incomingChosenCount = report
+    ? report.conflicts.filter((c) => decisions[c.conflictId] === 'take-incoming').length
+    : 0;
+
+  const progressPercent =
+    progress !== null ? Math.min(100, Math.round(progress.fraction * 100)) : null;
+
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader
-        title="合并数据库"
-        description="选一个 .tpr 与当前库按 id 归并：时间戳较新的版本胜出，同一时刻内容不同才需要你裁决。合并只改本地库，不会动对方的包。"
-      />
+      {/* Header + 3-Step Flow Indicator */}
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          <div className="mb-1.5 flex items-center gap-2.5">
+            <span className="tpr-font-mono-num text-[11.5px] font-semibold tracking-wider text-[var(--tpr-meta)] uppercase">
+              DATABASE MERGE
+            </span>
+            <span className="text-[var(--tpr-border)]" aria-hidden="true">
+              ·
+            </span>
+            <span className="text-[12px] text-[var(--tpr-muted)]">原子事务安全合并</span>
+          </div>
+          <h1 className="tpr-font-display m-0 text-[28px] leading-tight font-bold text-[var(--tpr-fg)]">
+            合并数据库
+          </h1>
+        </div>
 
-      {error ? (
-        <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-600 dark:text-red-300">
-          {error}
-        </p>
-      ) : null}
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          variant="primary"
-          onClick={() => {
-            if (isTauri()) void choose();
-            else fileInput.current?.click();
-          }}
-          disabled={busy}
+        <nav
+          aria-label="合并步骤"
+          className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[var(--tpr-border)] bg-[var(--tpr-surface)] p-1.5"
         >
-          {preview ? '换一个文件' : '选择要合并的 .tpr'}
-        </Button>
-        <input
-          ref={fileInput}
-          type="file"
-          accept=".tpr"
-          aria-label="选择要合并的 .tpr"
-          className="hidden"
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            event.target.value = '';
-            if (!file) return;
-            void (async () => {
-              setError(null);
-              setBusy(true);
-              setProgress(null);
-              let staged: string | null = null;
-              try {
-                if (preview) await services.merge.discard(preview);
-                setPreview(null);
-                setDecisions({});
-                // 浏览器预览没有原生路径：先把 .tpr 落进 app data，再走同一套解包流程。
-                staged = services.platform.paths.join(
-                  services.platform.paths.dataDir,
-                  'imports',
-                  `merge-input-${Date.now()}.tpr`,
-                );
-                await services.platform.fs.writeBytes(staged, await readFileBytes(file));
-                const next = await services.merge.prepare(staged, { onProgress: setProgress });
-                setPreview(next);
-                setDecisions({});
-              } catch (cause) {
-                setPreview(null);
-                setDecisions({});
-                setError(describe(cause));
-              } finally {
-                // 预览只保留解包目录，暂存的 .tpr 用完即删
-                if (staged) await services.platform.fs.remove(staged).catch(() => undefined);
-                setProgress(null);
-                setBusy(false);
-              }
-            })();
-          }}
-        />
-        {preview ? (
-          <>
-            <Button onClick={() => void apply()} disabled={busy}>
-              应用合并
-            </Button>
-            <Button variant="ghost" onClick={() => void cancel()} disabled={busy}>
-              取消
-            </Button>
-          </>
-        ) : null}
+          <div className={`tpr-step-node ${preview || appliedSummary ? 'is-done' : 'is-active'}`}>
+            <span className="tpr-step-num">1</span>
+            <span>选择待合并 .tpr 包</span>
+          </div>
+          <svg
+            className="h-3.5 w-3.5 text-[var(--tpr-muted)]"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <polyline points="9 18 15 12 9 6" />
+          </svg>
+          <div
+            className={`tpr-step-node ${preview ? 'is-active' : appliedSummary ? 'is-done' : ''}`}
+          >
+            <span className="tpr-step-num">2</span>
+            <span>预览变更与裁决冲突</span>
+          </div>
+          <svg
+            className="h-3.5 w-3.5 text-[var(--tpr-muted)]"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <polyline points="9 18 15 12 9 6" />
+          </svg>
+          <div className={`tpr-step-node ${appliedSummary ? 'is-done' : ''}`}>
+            <span className="tpr-step-num">3</span>
+            <span>确认应用合并</span>
+          </div>
+        </nav>
       </div>
 
-      {progress ? (
-        <Panel>
-          <ProgressBar
-            value={progress.fraction}
-            etaMs={progress.etaMs}
-            label={progress.label}
-            {...(progress.detail !== undefined ? { detail: progress.detail } : {})}
-          />
-        </Panel>
+      {/* Always-Visible Safety Assurance Strip */}
+      <div className="tpr-paper-stage flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+        <div className="flex items-center gap-2.5 text-[13.5px] text-[var(--tpr-fg-2)]">
+          <svg
+            className="h-[17px] w-[17px] shrink-0 text-[var(--tpr-success)]"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.85"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+            <polyline points="9 12 11 14 15 10" />
+          </svg>
+          <span>
+            <strong className="font-semibold text-[var(--tpr-fg)]">
+              预览阶段绝不改动当前书库，可随时取消。
+            </strong>
+            比对过程仅在临时沙箱中计算，确认应用时通过原子事务写入，且不会改动对方的包。
+          </span>
+        </div>
+      </div>
+
+      {/* Hidden File Input (Browser Fallback) */}
+      <input
+        ref={fileInput}
+        type="file"
+        accept=".tpr,.zip"
+        aria-label="选择要合并的 .tpr"
+        className="hidden"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = '';
+          if (file) void prepareFromBrowserFile(file);
+        }}
+      />
+
+      {/* Error Banner */}
+      {error ? (
+        <div className="tpr-status-banner tpr-status-banner--danger" role="alert">
+          <div className="flex min-w-0 items-start gap-3">
+            <svg
+              className="mt-0.5 h-[18px] w-[18px] shrink-0"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.85"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="10" />
+              <line x1="12" y1="8" x2="12" y2="12" />
+              <line x1="12" y1="16" x2="12.01" y2="16" />
+            </svg>
+            <div className="min-w-0">
+              <div className="text-[14px] font-semibold">合并操作未能完成</div>
+              <p className="mt-1 mb-0 text-[13px] opacity-95">{error}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setError(null)}
+            className="tpr-btn-icon-only shrink-0 text-current"
+            aria-label="关闭错误提示"
+          >
+            <svg
+              className="h-4 w-4"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
       ) : null}
 
-      {!preview ? (
-        <EmptyState
-          icon="⇄"
-          title="还没有选择文件"
-          description="合并前会先给你一份预览，确认后才写盘。"
-        />
-      ) : (
-        <>
-          <Panel>
-            <h3 className="text-sm font-medium">
-              预览：{report?.base.name} ← {report?.incoming.name}
-            </h3>
-            <div className="mt-3 grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
-              <StatTile label="数据库" value={report?.incoming.databaseId ?? ''} />
-              <StatTile label="版本" value={report?.incoming.version ?? ''} />
-              <StatTile label="冲突" value={String(report?.conflicts.length ?? 0)} />
-              <StatTile label="疑似重复" value={String(report?.possibleDuplicates.length ?? 0)} />
+      {/* Applied Receipt Banner */}
+      {appliedSummary && !preview ? (
+        <div className="tpr-status-banner tpr-status-banner--success flex-wrap items-center p-5">
+          <div className="flex items-start gap-3">
+            <svg
+              className="mt-0.5 h-5 w-5 shrink-0"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+              <polyline points="22 4 12 14.01 9 11.01" />
+            </svg>
+            <div>
+              <div className="tpr-font-display text-[17px] font-bold">
+                合并已通过原子事务成功应用
+              </div>
+              <p className="mt-1 mb-0 text-[13.5px] opacity-95">{appliedSummary}</p>
             </div>
-            <table className="mt-4 w-full text-sm">
-              <thead>
-                <tr className="text-left text-xs text-muted-foreground">
-                  <th className="py-1 font-medium">集合</th>
-                  <th className="py-1 text-right font-medium">新增</th>
-                  <th className="py-1 text-right font-medium">更新</th>
-                  <th className="py-1 text-right font-medium">保留</th>
-                </tr>
-              </thead>
-              <tbody>
-                {COLLECTIONS.map(({ key, label }) => (
-                  <tr key={key} className="border-t border-border/60">
-                    <td className="py-1">{label}</td>
-                    <td className="py-1 text-right text-emerald-600 dark:text-emerald-400">
-                      {report?.added[key] ?? 0}
-                    </td>
-                    <td className="py-1 text-right text-sky-600 dark:text-sky-400">
-                      {report?.updated[key] ?? 0}
-                    </td>
-                    <td className="py-1 text-right text-muted-foreground">{report?.kept[key] ?? 0}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </Panel>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <Link to="/articles" className="tpr-btn-primary no-underline">
+              前往文章库查看
+            </Link>
+          </div>
+        </div>
+      ) : null}
 
-          <Panel>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-medium">冲突（{report?.conflicts.length ?? 0}）</h3>
+      {/* Active Progress Panel */}
+      {progress ? (
+        <div className="tpr-paper-card flex flex-col gap-2.5 p-5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--tpr-accent)]" />
+              <span className="tpr-truncate text-[13.5px] font-semibold text-[var(--tpr-fg)]">
+                {progress.label}
+              </span>
+            </div>
+            <span className="tpr-font-mono-num shrink-0 text-[13px] font-semibold text-[var(--tpr-accent-text)]">
+              {progressPercent ?? 0}%
+            </span>
+          </div>
+          <div
+            className="tpr-progress-track"
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={progressPercent ?? 0}
+          >
+            <div className="tpr-progress-fill" style={{ width: `${progressPercent ?? 0}%` }} />
+          </div>
+          {progress.detail ? (
+            <div className="tpr-font-mono-num text-[12px] text-[var(--tpr-muted)]">
+              {progress.detail}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* Sub-view A: Select Package State */}
+      {!preview ? (
+        <article className="tpr-paper-card flex flex-col gap-5 p-7">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="tpr-font-display m-0 text-[20px] font-bold text-[var(--tpr-fg)]">
+                选择待合并的 .tpr 数据库包
+              </h2>
+              <p className="mt-1.5 mb-0 text-[13.5px] text-[var(--tpr-fg-2)]">
+                按 ID 比对两份数据库，新版本自动胜出，存在歧义时交由你逐项裁决。
+              </p>
+            </div>
+            {library.snapshot ? (
+              <span className="tpr-coll-badge">
+                当前基线：《{library.snapshot.manifest.name}》 {library.snapshot.manifest.version}
+              </span>
+            ) : null}
+          </div>
+
+          {/* biome-ignore lint/a11y/useSemanticElements: DropZone 内部含触发按钮且支持拖拽与键盘激活 */}
+          <div
+            role="button"
+            tabIndex={busy ? -1 : 0}
+            aria-label="拖入或选择待合并的 .tpr 数据库包"
+            aria-disabled={busy}
+            onClick={triggerPick}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                triggerPick();
+              }
+            }}
+            onDragOver={(event) => {
+              event.preventDefault();
+              if (!busy) setDragging(true);
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(event) => {
+              event.preventDefault();
+              setDragging(false);
+              const file = event.dataTransfer.files[0];
+              if (file && !busy) void prepareFromBrowserFile(file);
+            }}
+            className={`tpr-drop-zone flex min-h-[228px] flex-col items-center justify-center gap-3.5 p-9 text-center ${
+              dragging ? 'is-dragover' : ''
+            } ${busy ? 'is-busy' : ''}`}
+          >
+            <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-[var(--tpr-border)] bg-[var(--tpr-surface)] text-[var(--tpr-accent-text)]">
+              <svg
+                className="h-6 w-6"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="18" cy="18" r="3" />
+                <circle cx="6" cy="6" r="3" />
+                <path d="M6 21V9a9 9 0 0 0 9 9" />
+              </svg>
+            </div>
+            <div>
+              <div className="text-[15.5px] font-semibold text-[var(--tpr-fg)]">
+                {busy ? '正在解析并生成合并预览…' : '拖入待合并的 .tpr 包，或点击从本地选择'}
+              </div>
+              <div className="mt-1 text-[13px] text-[var(--tpr-muted)]">
+                合并前会先给你一份完整差异预览，确认后才写盘
+              </div>
+            </div>
+            <div className="mt-1">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  triggerPick();
+                }}
+                className="tpr-btn-primary"
+              >
+                {busy ? '解析中…' : '选择要合并的 .tpr'}
+              </button>
+            </div>
+          </div>
+
+          {/* 3-Column Rules Explanation */}
+          <div className="grid grid-cols-1 gap-3.5 pt-1 md:grid-cols-3">
+            <div className="rounded-lg border border-[var(--tpr-border-soft)] bg-[var(--tpr-bg)] p-3.5">
+              <div className="text-[13px] font-semibold text-[var(--tpr-fg)]">
+                1. 按 ID 精准对齐
+              </div>
+              <p className="mt-1 mb-0 text-[12.5px] text-[var(--tpr-muted)]">
+                覆盖作者、标签、文章、系列、图片、精选与鸣谢全部 7 类集合。
+              </p>
+            </div>
+            <div className="rounded-lg border border-[var(--tpr-border-soft)] bg-[var(--tpr-bg)] p-3.5">
+              <div className="text-[13px] font-semibold text-[var(--tpr-fg)]">
+                2. 新版本自动胜出
+              </div>
+              <p className="mt-1 mb-0 text-[12.5px] text-[var(--tpr-muted)]">
+                双方时间明确且无歧义时自动采纳较新记录，减少人工重复勾选。
+              </p>
+            </div>
+            <div className="rounded-lg border border-[var(--tpr-border-soft)] bg-[var(--tpr-bg)] p-3.5">
+              <div className="text-[13px] font-semibold text-[var(--tpr-fg)]">
+                3. 歧义项逐条裁决
+              </div>
+              <p className="mt-1 mb-0 text-[12.5px] text-[var(--tpr-muted)]">
+                同时间戳异内容、缺失时间戳或图片字节冲突均会列出由你决定。
+              </p>
+            </div>
+          </div>
+        </article>
+      ) : (
+        /* Sub-view B: Preview Report & Conflict Resolution */
+        <div className="flex flex-col gap-6">
+          {/* 1. Side-by-Side Library Comparison Header */}
+          <div className="tpr-paper-card p-5">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--tpr-border-soft)] pb-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="tpr-font-display m-0 text-[17px] font-bold text-[var(--tpr-fg)]">
+                  书库对比概览
+                </h2>
+                <span className="tpr-font-mono-num text-[12px] text-[var(--tpr-muted)]">
+                  快照校验通过 · 临时预览有效
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={triggerPick}
+                className="tpr-btn-ghost min-h-[32px] text-[12.5px]"
+              >
+                换一个文件
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 items-center gap-4 md:grid-cols-[1fr_auto_1fr]">
+              {/* Local Library */}
+              <div className="rounded-xl border border-[var(--tpr-border)] bg-[var(--tpr-bg)] p-4">
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <span className="text-[11.5px] font-semibold tracking-wider text-[var(--tpr-muted)] uppercase">
+                    当前本地书库
+                  </span>
+                  <span className="tpr-field-pill">{report?.base.version ?? '—'}</span>
+                </div>
+                <div className="tpr-font-display text-[18px] font-bold text-[var(--tpr-fg)]">
+                  《{report?.base.name}》
+                </div>
+                <div className="tpr-font-mono-num mt-1 text-[12px] text-[var(--tpr-muted)]">
+                  ID: {report?.base.databaseId}
+                </div>
+              </div>
+
+              {/* Direction Arrow */}
+              <div
+                className="flex flex-col items-center justify-center px-1 text-[var(--tpr-muted)]"
+                aria-hidden="true"
+              >
+                <div className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--tpr-border)] bg-[var(--tpr-surface-warm)] text-[var(--tpr-accent-text)]">
+                  <svg
+                    className="h-[17px] w-[17px]"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <line x1="19" y1="12" x2="5" y2="12" />
+                    <polyline points="12 19 5 12 12 5" />
+                  </svg>
+                </div>
+                <span className="mt-1 text-[11px] font-medium">合入本地</span>
+              </div>
+
+              {/* Incoming Library */}
+              <div className="rounded-xl border border-[var(--tpr-accent-border)] bg-[var(--tpr-surface-warm)] p-4">
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <span className="text-[11.5px] font-semibold tracking-wider text-[var(--tpr-accent-text)] uppercase">
+                    待合并书库
+                  </span>
+                  <span className="tpr-field-pill border-[var(--tpr-accent-border)] text-[var(--tpr-accent-text)]">
+                    {report?.incoming.version ?? '—'}
+                  </span>
+                </div>
+                <div className="tpr-font-display text-[18px] font-bold text-[var(--tpr-fg)]">
+                  《{report?.incoming.name}》
+                </div>
+                <div className="tpr-font-mono-num mt-1 text-[12px] text-[var(--tpr-fg-2)]">
+                  ID: {report?.incoming.databaseId}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* 2. Seven Collections Change Summary Table */}
+          <section className="tpr-paper-card overflow-hidden" aria-labelledby="stats-table-heading">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--tpr-border-soft)] px-5 py-3.5">
+              <h2
+                id="stats-table-heading"
+                className="tpr-font-display m-0 text-[17px] font-bold text-[var(--tpr-fg)]"
+              >
+                7 类集合变更统计
+              </h2>
+              <div className="flex flex-wrap items-center gap-3 text-[12px] text-[var(--tpr-muted)]">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full bg-[var(--tpr-success)]" />
+                  新增 {totalAdded}
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full bg-[var(--tpr-tag-char-fg)]" />
+                  自动更新 {totalUpdated}
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full bg-[var(--tpr-warn)]" />
+                  待裁决冲突 {totalConflicts}
+                </span>
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="tpr-stats-table">
+                <thead>
+                  <tr>
+                    <th scope="col">集合类别</th>
+                    <th scope="col" className="is-num">
+                      新增
+                    </th>
+                    <th scope="col" className="is-num">
+                      更新（新版本胜出）
+                    </th>
+                    <th scope="col" className="is-num">
+                      保留（跳过）
+                    </th>
+                    <th scope="col" className="is-num">
+                      冲突（需裁决）
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {COLLECTIONS.map(({ key, label }) => {
+                    const added = report?.added[key] ?? 0;
+                    const updated = report?.updated[key] ?? 0;
+                    const kept = report?.kept[key] ?? 0;
+                    const conflicts = conflictsByCollection.get(key) ?? 0;
+                    return (
+                      <tr key={key}>
+                        <td className="font-medium">
+                          {label}{' '}
+                          <span className="tpr-font-mono-num ml-1 text-[11.5px] text-[var(--tpr-muted)]">
+                            {key}
+                          </span>
+                        </td>
+                        <td
+                          className={`is-num tpr-font-mono-num ${
+                            added > 0
+                              ? 'font-semibold text-[var(--tpr-success)]'
+                              : 'text-[var(--tpr-muted)]'
+                          }`}
+                        >
+                          {added > 0 ? `+${added}` : 0}
+                        </td>
+                        <td className="is-num tpr-font-mono-num text-[var(--tpr-fg)]">{updated}</td>
+                        <td className="is-num tpr-font-mono-num text-[var(--tpr-muted)]">{kept}</td>
+                        <td
+                          className={`is-num tpr-font-mono-num ${
+                            conflicts > 0
+                              ? 'font-semibold text-[var(--tpr-warn-fg)]'
+                              : 'text-[var(--tpr-muted)]'
+                          }`}
+                        >
+                          {conflicts}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <td>合计</td>
+                    <td className="is-num tpr-font-mono-num text-[var(--tpr-success)]">
+                      {totalAdded > 0 ? `+${totalAdded}` : 0}
+                    </td>
+                    <td className="is-num tpr-font-mono-num">{totalUpdated}</td>
+                    <td className="is-num tpr-font-mono-num text-[var(--tpr-muted)]">
+                      {totalKept}
+                    </td>
+                    <td className="is-num tpr-font-mono-num text-[var(--tpr-accent-text)]">
+                      {totalConflicts}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </section>
+
+          {/* 3. Conflict Resolution List */}
+          <section className="flex flex-col gap-4" aria-labelledby="conflict-list-heading">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h2
+                    id="conflict-list-heading"
+                    className="tpr-font-display m-0 text-[20px] font-bold text-[var(--tpr-fg)]"
+                  >
+                    冲突裁决清单（{totalConflicts}）
+                  </h2>
+                  {totalConflicts > 0 ? (
+                    <span className="tpr-coll-badge tpr-coll-badge--warn tpr-font-mono-num">
+                      已显式选择 {explicitCount} / {totalConflicts}
+                    </span>
+                  ) : null}
+                </div>
+                <p className="mt-1 mb-0 text-[13px] text-[var(--tpr-muted)]">
+                  默认保留本地版本；选择「用对方」才会把对方的实体与正文写进来。
+                </p>
+              </div>
               {report && report.conflicts.length > 0 ? (
-                <Button
-                  onClick={() => {
-                    // 一次写全：遍历报告的冲突，全部改成“用对方”，不留半套裁决
-                    const all: Record<string, Decision> = {};
-                    for (const conflict of report.conflicts) all[conflict.conflictId] = 'take-incoming';
-                    setDecisions(all);
-                  }}
-                  disabled={busy}
-                >
-                  全部采用对方
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      const all: Record<string, Decision> = {};
+                      for (const conflict of report.conflicts)
+                        all[conflict.conflictId] = 'keep-base';
+                      setDecisions(all);
+                    }}
+                    className="tpr-btn-ghost min-h-[32px] text-[12.5px]"
+                  >
+                    全部保留本地
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      const all: Record<string, Decision> = {};
+                      for (const conflict of report.conflicts)
+                        all[conflict.conflictId] = 'take-incoming';
+                      setDecisions(all);
+                    }}
+                    className="tpr-btn-ghost min-h-[32px] text-[12.5px]"
+                  >
+                    全部采用对方
+                  </button>
+                </div>
               ) : null}
             </div>
-            <p className="mt-1 text-xs text-muted-foreground">
-              默认保留本地版本；选择“用对方”才会把对方的实体与正文写进来。
-            </p>
-            {report && report.conflicts.length > 0 ? (
-              <ul className="mt-3 flex flex-col gap-2">
-                {report.conflicts.map((conflict) => (
-                  <li
-                    key={conflict.conflictId}
-                    className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-sm"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-medium">
-                        {collectionLabel(conflict.collection)} · {conflict.baseLabel}
-                      </span>
-                      <span className="text-xs text-muted-foreground">
-                        字段：{conflict.fields.join('、') || '—'}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-xs text-muted-foreground">{conflictReason(conflict.kind)}</p>
-                    {conflict.baseUpdatedAt || conflict.incomingUpdatedAt ? (
-                      <p className="mt-0.5 text-xs text-muted-foreground">
-                        本库：{timeLabel(conflict.baseUpdatedAt)} ｜ 对方：{timeLabel(conflict.incomingUpdatedAt)}
-                      </p>
-                    ) : null}
-                    <div className="mt-2 flex flex-wrap gap-4 text-xs">
-                      <label className="flex items-center gap-1.5">
-                        <input
-                          type="radio"
-                          name={conflict.conflictId}
-                          checked={(decisions[conflict.conflictId] ?? 'keep-base') === 'keep-base'}
-                          onChange={() =>
-                            setDecisions((prev) => ({ ...prev, [conflict.conflictId]: 'keep-base' }))
-                          }
-                        />
-                        保留本地（{conflict.baseLabel}）
-                      </label>
-                      <label className="flex items-center gap-1.5">
-                        <input
-                          type="radio"
-                          name={conflict.conflictId}
-                          checked={decisions[conflict.conflictId] === 'take-incoming'}
-                          onChange={() =>
-                            setDecisions((prev) => ({ ...prev, [conflict.conflictId]: 'take-incoming' }))
-                          }
-                        />
-                        用对方（{conflict.incomingLabel}）
-                      </label>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="mt-2 text-sm text-muted-foreground">没有冲突，按时间戳合并即可。</p>
-            )}
-          </Panel>
 
-          <section className="grid gap-4 md:grid-cols-2">
-            <Panel>
-              <h3 className="text-sm font-medium">疑似重复（{report?.possibleDuplicates.length ?? 0}）</h3>
-              {report && report.possibleDuplicates.length > 0 ? (
-                <ul className="mt-2 flex flex-col gap-1 text-sm">
-                  {report.possibleDuplicates.map((item) => (
-                    <li key={`${item.collection}-${item.normalizedName}`}>
-                      {item.collection === 'authors' ? '作者' : '标签'}「{item.normalizedName}」：
-                      {item.ids.join('、')}
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="mt-2 text-sm text-muted-foreground">没有按名称撞车的实体。</p>
-              )}
-            </Panel>
-            <Panel>
-              <h3 className="text-sm font-medium">悬空引用（{report?.dangling.length ?? 0}）</h3>
-              {report && report.dangling.length > 0 ? (
-                <ul className="mt-2 flex max-h-40 flex-col gap-1 overflow-auto text-sm">
-                  {report.dangling.map((issue, index) => (
-                    <li key={`${issue.code}-${issue.entityId ?? ''}-${index}`}>{issue.message}</li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="mt-2 text-sm text-muted-foreground">所有引用都能解析。</p>
-              )}
-            </Panel>
+            {report && report.conflicts.length > 0 ? (
+              <div className="flex flex-col gap-4">
+                {report.conflicts.map((conflict) => {
+                  const explicit = decisions[conflict.conflictId];
+                  const effective: Decision = explicit ?? 'keep-base';
+                  return (
+                    <article
+                      key={conflict.conflictId}
+                      className="tpr-paper-card flex flex-col gap-4 p-5"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`tpr-coll-badge ${
+                              conflict.kind === 'binary-different' ? 'tpr-coll-badge--warn' : ''
+                            }`}
+                          >
+                            {collectionLabel(conflict.collection)}
+                          </span>
+                          <span className="tpr-font-display text-[16px] font-bold text-[var(--tpr-fg)]">
+                            {conflict.baseLabel}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {conflict.fields.length > 0 ? (
+                            conflict.fields.map((field) => (
+                              <span key={field} className="tpr-field-pill">
+                                {field}
+                              </span>
+                            ))
+                          ) : (
+                            <span className="tpr-field-pill">实体差异</span>
+                          )}
+                        </div>
+                      </div>
+
+                      <p className="m-0 text-[13px] text-[var(--tpr-fg-2)]">
+                        {conflictReason(conflict.kind)}
+                      </p>
+
+                      {/* Side-by-side comparison */}
+                      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                        <div
+                          className={`tpr-diff-side ${
+                            effective === 'keep-base' ? 'is-chosen-local' : ''
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[12px] font-semibold text-[var(--tpr-muted)]">
+                              本地版本
+                            </span>
+                            <span className="tpr-font-mono-num text-[11.5px] text-[var(--tpr-muted)]">
+                              {timeLabel(conflict.baseUpdatedAt)}
+                            </span>
+                          </div>
+                          <div className="mt-1.5 text-[14px] font-medium text-[var(--tpr-fg)]">
+                            {conflict.baseLabel}
+                          </div>
+                        </div>
+
+                        <div
+                          className={`tpr-diff-side ${
+                            effective === 'take-incoming' ? 'is-chosen-incoming' : ''
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[12px] font-semibold text-[var(--tpr-accent-text)]">
+                              对方版本
+                            </span>
+                            <span className="tpr-font-mono-num text-[11.5px] text-[var(--tpr-muted)]">
+                              {timeLabel(conflict.incomingUpdatedAt)}
+                            </span>
+                          </div>
+                          <div className="mt-1.5 text-[14px] font-medium text-[var(--tpr-fg)]">
+                            {conflict.incomingLabel}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Decision Toggle Buttons */}
+                      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--tpr-border-soft)] pt-3">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            setDecisions((prev) => ({
+                              ...prev,
+                              [conflict.conflictId]: 'keep-base',
+                            }))
+                          }
+                          className={`tpr-decision-btn ${
+                            explicit === 'keep-base'
+                              ? 'is-explicit-local'
+                              : explicit === undefined
+                                ? 'is-default-selected'
+                                : ''
+                          }`}
+                        >
+                          <span>保留本地（{conflict.baseLabel}）</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            setDecisions((prev) => ({
+                              ...prev,
+                              [conflict.conflictId]: 'take-incoming',
+                            }))
+                          }
+                          className={`tpr-decision-btn ${
+                            explicit === 'take-incoming' ? 'is-explicit-incoming' : ''
+                          }`}
+                        >
+                          <span>用对方（{conflict.incomingLabel}）</span>
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="tpr-paper-card p-5 text-[13.5px] text-[var(--tpr-muted)]">
+                没有冲突，按时间戳合并即可。
+              </div>
+            )}
           </section>
-        </>
+
+          {/* 4. Collapsible Auxiliary Checks */}
+          <section className="flex flex-col gap-3" aria-label="辅助检查与提醒">
+            <details
+              open={(report?.possibleDuplicates.length ?? 0) > 0}
+              className="tpr-paper-card tpr-details overflow-hidden"
+            >
+              <summary className="flex select-none items-center justify-between gap-3 border-b border-[var(--tpr-border-soft)] bg-[var(--tpr-surface-warm)] px-5 py-3.5">
+                <div className="flex items-center gap-2.5">
+                  <span className="text-[14px] font-semibold text-[var(--tpr-fg)]">疑似重复项</span>
+                  <span className="tpr-field-pill">
+                    possibleDuplicates · {report?.possibleDuplicates.length ?? 0}
+                  </span>
+                </div>
+                <svg
+                  className="tpr-disclosure-chevron h-4 w-4 text-[var(--tpr-muted)]"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <polyline points="6 9 12 15 18 9" />
+                </svg>
+              </summary>
+              <div className="p-5 text-[13.5px]">
+                {report && report.possibleDuplicates.length > 0 ? (
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    {report.possibleDuplicates.map((item) => (
+                      <div
+                        key={`${item.collection}-${item.normalizedName}`}
+                        className="rounded-lg border border-[var(--tpr-border-soft)] bg-[var(--tpr-bg)] p-3.5"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="tpr-coll-badge">
+                            {item.collection === 'authors' ? '作者' : '标签'}
+                          </span>
+                          <span className="font-medium text-[var(--tpr-fg)]">
+                            {item.normalizedName}
+                          </span>
+                        </div>
+                        <div className="tpr-font-mono-num mt-1 text-[12px] text-[var(--tpr-muted)]">
+                          {item.ids.join('、')}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="m-0 text-[var(--tpr-muted)]">没有按名称撞车的实体。</p>
+                )}
+              </div>
+            </details>
+
+            <details
+              open={(report?.dangling.length ?? 0) > 0}
+              className="tpr-paper-card tpr-details overflow-hidden"
+            >
+              <summary className="flex select-none items-center justify-between gap-3 border-b border-[var(--tpr-border-soft)] bg-[var(--tpr-surface-warm)] px-5 py-3.5">
+                <div className="flex items-center gap-2.5">
+                  <span className="text-[14px] font-semibold text-[var(--tpr-fg)]">悬空引用</span>
+                  <span className="tpr-field-pill">dangling · {report?.dangling.length ?? 0}</span>
+                </div>
+                <svg
+                  className="tpr-disclosure-chevron h-4 w-4 text-[var(--tpr-muted)]"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <polyline points="6 9 12 15 18 9" />
+                </svg>
+              </summary>
+              <div className="p-5 text-[13.5px] text-[var(--tpr-fg-2)]">
+                {report && report.dangling.length > 0 ? (
+                  <ul className="m-0 flex max-h-48 flex-col gap-2 overflow-auto pl-0">
+                    {report.dangling.map((issue, index) => (
+                      <li
+                        // biome-ignore lint/suspicious/noArrayIndexKey: 悬空引用可能重复
+                        key={`${issue.code}-${issue.entityId ?? ''}-${index}`}
+                        className="flex list-none items-start gap-2.5"
+                      >
+                        <span className="tpr-coll-badge tpr-coll-badge--warn mt-0.5 shrink-0">
+                          悬空引用
+                        </span>
+                        <span>{issue.message}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="m-0 text-[var(--tpr-muted)]">所有引用都能解析。</p>
+                )}
+              </div>
+            </details>
+          </section>
+
+          {/* 5. Bottom Merge Commit Action Bar */}
+          <div className="tpr-paper-card flex flex-wrap items-center justify-between gap-4 p-5">
+            <div className="flex min-w-0 flex-col gap-1">
+              <div className="text-[14px] font-semibold text-[var(--tpr-fg)]">
+                {totalConflicts === 0
+                  ? `准备就绪：将新增 ${totalAdded} 项、自动更新 ${totalUpdated} 项`
+                  : `共 ${totalConflicts} 项冲突（${incomingChosenCount} 项采用对方，${
+                      totalConflicts - incomingChosenCount
+                    } 项保留本地）`}
+              </div>
+              <div className="flex items-center gap-1.5 text-[12.5px] text-[var(--tpr-muted)]">
+                <svg
+                  className="h-3.5 w-3.5 shrink-0 text-[var(--tpr-success)]"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <rect x="3" y="11" width="18" height="11" rx="2" />
+                  <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                </svg>
+                <span>提交使用原子事务，中途失败自动回滚，不留半成品。</span>
+              </div>
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center gap-3">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void cancel()}
+                className="tpr-btn-ghost min-h-[40px] px-4"
+              >
+                取消合并（丢弃临时预览）
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setConfirmOpen(true)}
+                className="tpr-btn-primary"
+              >
+                <svg
+                  className="h-4 w-4 shrink-0"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+                <span>确认并应用合并</span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
+
+      {/* Solid Paper Confirmation Dialog (DESIGN.md §4.12) */}
+      {confirmOpen && report ? (
+        <div
+          className="tpr-dialog-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="merge-confirm-title"
+        >
+          <div className="tpr-paper-dialog max-w-[460px]">
+            <div className="border-b border-[var(--tpr-border-soft)] px-5 py-4">
+              <h2
+                id="merge-confirm-title"
+                className="tpr-font-display m-0 text-[18px] font-bold text-[var(--tpr-fg)]"
+              >
+                确认应用合并到本地书库？
+              </h2>
+            </div>
+            <div className="flex flex-col gap-2.5 p-5 text-[13.5px] leading-relaxed text-[var(--tpr-fg-2)]">
+              <p className="m-0">
+                即将把《{report.incoming.name}》合入当前本地书库《{report.base.name}》：
+              </p>
+              <ul className="m-0 list-disc space-y-1 pl-5 text-[13px]">
+                <li>新增 {totalAdded} 项记录</li>
+                <li>自动更新 {totalUpdated} 项记录（较新版本胜出）</li>
+                <li>
+                  冲突裁决 {totalConflicts} 项（其中 {incomingChosenCount} 项采用对方，
+                  {totalConflicts - incomingChosenCount} 项保留本地）
+                </li>
+              </ul>
+              <p className="m-0 text-[12.5px] text-[var(--tpr-muted)]">
+                合并写入采用原子事务，若发生异常将自动回滚，本地原数据不会损坏。
+              </p>
+            </div>
+            <div className="flex justify-end gap-2 border-t border-[var(--tpr-border-soft)] bg-[var(--tpr-surface-warm)] px-5 py-3">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setConfirmOpen(false)}
+                className="tpr-btn-ghost"
+              >
+                返回检查
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void apply()}
+                className="tpr-btn-primary"
+              >
+                {busy ? '正在写入…' : '确认写入'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

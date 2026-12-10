@@ -12,6 +12,7 @@ export function Skeleton({ className, lines = 1 }: SkeletonProps) {
     <div aria-hidden="true" className={cn('flex flex-col gap-2', className)}>
       {Array.from({ length: lines }, (_, index) => (
         <div
+          // biome-ignore lint/suspicious/noArrayIndexKey: 骨架屏占位行无稳定业务 id
           key={index}
           className="tpr-shimmer h-3 rounded-[var(--radius)] bg-muted"
           style={{ width: index === lines - 1 && lines > 1 ? '62%' : '100%' }}

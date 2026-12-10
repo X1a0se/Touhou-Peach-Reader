@@ -1,7 +1,7 @@
-@import './themes/paper.css';
-@import './themes/minimal.css';
-@import './themes/night.css';
-@import './motion.css';
+@import "./themes/paper.css";
+@import "./themes/minimal.css";
+@import "./themes/night.css";
+@import "./motion.css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -52,7 +52,7 @@ body {
 }
 
 .tpr-wallpaper::after {
-  content: '';
+  content: "";
   position: absolute;
   inset: 0;
   background: linear-gradient(
@@ -197,7 +197,7 @@ a:focus-visible {
 }
 
 .reading code {
-  font-family: ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace;
+  font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
   font-size: 0.9em;
   background: var(--muted);
   padding: 0.1em 0.35em;

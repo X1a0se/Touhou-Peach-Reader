@@ -20,7 +20,9 @@ export function Panel({ children, className, id, tone = 'default', style }: Pane
       style={style}
       className={cn(
         'rounded-xl border border-border',
-        tone === 'default' ? 'bg-surface p-5 shadow-[var(--shadow-card)] backdrop-blur-sm' : 'bg-transparent p-0',
+        tone === 'default'
+          ? 'bg-surface p-5 shadow-[var(--shadow-card)] backdrop-blur-sm'
+          : 'bg-transparent p-0',
         className,
       )}
     >

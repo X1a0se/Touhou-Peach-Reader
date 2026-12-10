@@ -47,7 +47,10 @@ function assertNames(owner: string, repo: string): void {
 }
 
 function stripUrlNoise(input: string): string {
-  return input.trim().replace(/[?#].*$/, '').replace(/\/+$/, '');
+  return input
+    .trim()
+    .replace(/[?#].*$/, '')
+    .replace(/\/+$/, '');
 }
 
 function decodeSegment(segment: string, raw: string): string {
@@ -65,9 +68,10 @@ export function parseGitHubInput(input: string): GitHubRef {
   }
 
   // 资产直链
-  const assetMatch = /^https?:\/\/github\.com\/([^/]+)\/([^/]+)\/releases\/download\/([^/]+)\/(.+)$/.exec(
-    stripUrlNoise(raw),
-  );
+  const assetMatch =
+    /^https?:\/\/github\.com\/([^/]+)\/([^/]+)\/releases\/download\/([^/]+)\/(.+)$/.exec(
+      stripUrlNoise(raw),
+    );
   if (assetMatch) {
     const [, owner, repo, encodedTag, encodedName] = assetMatch;
     if (

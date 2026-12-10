@@ -92,9 +92,7 @@ function matchedPeopleFor(
 ): SearchPersonRef[] {
   if (people.length === 0 || hit.kind === 'tag') return [];
   const entity =
-    hit.kind === 'article'
-      ? snapshot.maps.articles.get(hit.id)
-      : snapshot.maps.series.get(hit.id);
+    hit.kind === 'article' ? snapshot.maps.articles.get(hit.id) : snapshot.maps.series.get(hit.id);
   if (!entity) return [];
   const authorIds = new Set(entity.authorIds);
   const translatorIds = new Set(entity.translatorIds);

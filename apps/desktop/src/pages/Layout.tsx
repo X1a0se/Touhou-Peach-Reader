@@ -1,36 +1,48 @@
-import { Skeleton, VersionBadge } from '@tpr/ui';
+import { Skeleton } from '@tpr/ui';
 import { Suspense, useEffect, useState } from 'react';
 import { Outlet, useLocation } from 'react-router';
 import { BackButton } from '../components/BackButton.js';
 import { DatabaseUpdateBanner } from '../components/DatabaseUpdateBanner.js';
 import { OperationReceiptView } from '../components/OperationReceipt.js';
 import { ProgressOverlay } from '../components/ProgressOverlay.js';
-import { WallpaperLayer } from '../components/WallpaperLayer.js';
 import { useServices } from '../context.js';
+import { useFavorites } from '../favorites/FavoritesProvider.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
 import { useDelayedFlag } from '../motion/useDelayedFlag.js';
 import { useReducedMotion } from '../motion/useReducedMotion.js';
 import { OnboardingProvider } from '../onboarding/OnboardingProvider.js';
-import { useSettingsContext } from '../settings/SettingsProvider.js';
-import { Sidebar } from '../shell/Sidebar.js';
+import { resolveDark, useSettingsContext } from '../settings/SettingsProvider.js';
+import { GlobalSearch } from '../shell/GlobalSearch.js';
 import { findNavItem } from '../shell/nav.js';
+import { Sidebar } from '../shell/Sidebar.js';
 
-/** 窄窗（< 1024px）把侧边栏收成图标栏。 */
-function useCollapsedSidebar(): boolean {
+/** 窄窗（< 1024px）自动收起侧边栏，同时允许用户手动切换折叠态。 */
+function useSidebarCollapse(): { collapsed: boolean; toggle: () => void } {
   const query = '(max-width: 1023px)';
-  const [collapsed, setCollapsed] = useState(
+  const [narrow, setNarrow] = useState(
     () => typeof window !== 'undefined' && window.matchMedia(query).matches,
   );
+  const [manualCollapsed, setManualCollapsed] = useState(false);
 
   useEffect(() => {
     const media = window.matchMedia(query);
-    const sync = (): void => setCollapsed(media.matches);
+    const sync = (): void => setNarrow(media.matches);
     sync();
     media.addEventListener('change', sync);
     return () => media.removeEventListener('change', sync);
   }, []);
 
-  return collapsed;
+  const collapsed = narrow || manualCollapsed;
+  const toggle = () => {
+    if (narrow) {
+      setManualCollapsed((prev) => !prev);
+      setNarrow(false);
+    } else {
+      setManualCollapsed((prev) => !prev);
+    }
+  };
+
+  return { collapsed, toggle };
 }
 
 /** 路由懒加载的占位：超过 150ms 还没到才显示骨架屏，避免一闪而过。 */
@@ -43,49 +55,154 @@ function RouteFallback() {
 export function Layout() {
   const services = useServices();
   const library = useLibraryContext();
+  const favorites = useFavorites();
   const location = useLocation();
-  const { settings } = useSettingsContext();
-  const slot = location.pathname.startsWith('/article/') ? 'article' : 'home';
-  const collapsed = useCollapsedSidebar();
+  const { settings, save } = useSettingsContext();
+  const { collapsed, toggle } = useSidebarCollapse();
+  const isHome = location.pathname === '/';
+  const isReader = location.pathname.startsWith('/article/');
   const title = findNavItem(location.pathname)?.label ?? services.app.getName();
   const reducedMotion = useReducedMotion(settings.reduceMotion);
+  const isDark = resolveDark(settings.theme);
+
+  const totalFavorites = favorites.entries.articles.length + favorites.entries.series.length;
+  const hasSnapshot = Boolean(library.snapshot);
+  const dbName = library.snapshot?.manifest.name ?? '尚未导入书库';
+  const articleCount = library.snapshot?.articles.length ?? 0;
+
+  const toggleTheme = () => {
+    void save({ theme: isDark ? 'light' : 'dark' });
+  };
+
+  if (isReader) {
+    return (
+      <OnboardingProvider>
+        <Suspense fallback={<RouteFallback />}>
+          <Outlet />
+        </Suspense>
+        <ProgressOverlay progress={library.progress} />
+        <OperationReceiptView
+          receipt={library.receipt}
+          onDismiss={library.dismissReceipt}
+          reduced={reducedMotion}
+        />
+      </OnboardingProvider>
+    );
+  }
 
   return (
     <OnboardingProvider>
-      <div className="relative min-h-full">
-        <WallpaperLayer slot={slot} />
+      <div className="tpr-app-shell">
+        <aside className="z-30 h-screen shrink-0">
+          <Sidebar
+            collapsed={collapsed}
+            favoritesCount={totalFavorites}
+            dbName={dbName}
+            articleCount={articleCount}
+            appVersion={services.app.getVersion()}
+          />
+        </aside>
 
-        <div className="relative z-10 flex min-h-screen">
-          <aside className="sticky top-0 z-30 h-screen shrink-0">
-            <Sidebar collapsed={collapsed} />
-          </aside>
-
-          <div className="flex min-w-0 flex-1 flex-col">
-            <header className="sticky top-0 z-20 border-b border-border bg-background/75 backdrop-blur-md">
-              <div className="flex w-full items-center gap-3 px-6 py-2.5">
-                {location.pathname === '/' ? null : <BackButton />}
-                <span
-                  aria-hidden
-                  className="grid size-8 shrink-0 place-items-center rounded-[var(--radius)] border border-border bg-accent-soft text-base"
+        <div className="tpr-app-main-col">
+          <header className="tpr-app-topbar">
+            {/* Left: Sidebar Toggle, BackButton & Breadcrumb */}
+            <div className="flex min-w-0 items-center gap-2.5">
+              <button
+                type="button"
+                onClick={toggle}
+                className="tpr-btn-icon-only shrink-0"
+                aria-label="折叠或展开侧边栏"
+                aria-expanded={!collapsed}
+                title="折叠/展开侧边栏"
+              >
+                <svg
+                  className="h-[18px] w-[18px]"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.7"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
                 >
-                  🍑
-                </span>
-                <p className="tpr-heading min-w-0 truncate text-base font-semibold tracking-tight">
-                  {title}
-                </p>
-                <div className="ml-auto flex items-center gap-2">
-                  <VersionBadge version={services.app.getVersion()} />
-                </div>
-              </div>
-            </header>
+                  <rect x="3" y="4" width="18" height="16" rx="2" />
+                  <line x1="9" y1="4" x2="9" y2="20" />
+                </svg>
+              </button>
 
-            <main className="relative z-10 mx-auto flex w-full max-w-6xl flex-1 flex-col gap-8 px-6 py-8">
+              {isHome ? null : <BackButton />}
+
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="whitespace-nowrap text-[14px] font-semibold text-[var(--tpr-fg)]">
+                  {title}
+                </span>
+                {isHome ? (
+                  <>
+                    <span className="select-none text-[var(--tpr-border)]" aria-hidden="true">
+                      /
+                    </span>
+                    <span className="tpr-truncate text-[13px] text-[var(--tpr-muted)]">
+                      {hasSnapshot ? '书房概览' : '待导入书库'}
+                    </span>
+                  </>
+                ) : null}
+              </div>
+            </div>
+
+            {/* Center: Lightweight Global Search with Character & Plot # Tag Hints */}
+            <GlobalSearch />
+
+            {/* Right: Theme Switcher (日间宣纸 / 夜间墨韵) */}
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={toggleTheme}
+                className="tpr-btn-ghost"
+                aria-label="切换日间宣纸或夜间墨韵主题"
+                aria-pressed={isDark}
+                title={isDark ? '切换至日间宣纸主题' : '切换至夜间墨韵主题'}
+              >
+                {isDark ? (
+                  <svg
+                    className="h-[15px] w-[15px] shrink-0"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+                  </svg>
+                ) : (
+                  <svg
+                    className="h-[15px] w-[15px] shrink-0"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <circle cx="12" cy="12" r="4" />
+                    <path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41" />
+                  </svg>
+                )}
+                <span>{isDark ? '夜间墨韵' : '日间宣纸'}</span>
+              </button>
+            </div>
+          </header>
+
+          <main className="tpr-app-workspace">
+            <div className="tpr-workspace-inner flex flex-col gap-8">
               <DatabaseUpdateBanner />
               <Suspense fallback={<RouteFallback />}>
                 <Outlet />
               </Suspense>
-            </main>
-          </div>
+            </div>
+          </main>
         </div>
 
         <ProgressOverlay progress={library.progress} />

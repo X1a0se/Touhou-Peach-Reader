@@ -67,7 +67,10 @@ function blocklistFilePath(platform: Platform, databaseId: string): string {
   return platform.paths.join(platform.paths.dirname(file), `${databaseId}.blocklist.json`);
 }
 
-export function createBlocklist(platform: Platform, databaseId: () => string | null): BlocklistService {
+export function createBlocklist(
+  platform: Platform,
+  databaseId: () => string | null,
+): BlocklistService {
   let state = emptyState();
   let loadedFor: string | null = null;
   let revision = 0;

@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { RECEIPT_VISIBLE_MS, type OperationReceipt } from '../library/receipt.js';
+import { type OperationReceipt, RECEIPT_VISIBLE_MS } from '../library/receipt.js';
 import { useLocalFlash } from '../motion/useLocalEnter.js';
 
 export interface OperationReceiptViewProps {

@@ -9,8 +9,8 @@ import {
   isEditDraft,
   MAX_DRAFTS,
   MAX_PAYLOAD_CHARS,
-  stableSerialize,
   type StorageLike,
+  stableSerialize,
 } from '../src/editor/drafts.js';
 
 class FakeStorage implements StorageLike {
@@ -91,7 +91,9 @@ describe('drafts: 草稿箱纯逻辑', () => {
     const store = createDraftStore(storage, 'db_a');
     const huge = { content: 'x'.repeat(MAX_PAYLOAD_CHARS + 10) };
 
-    expect(() => store.save(createDraftEnvelope('article', '太大', huge, 'd1'))).toThrow(DraftStorageError);
+    expect(() => store.save(createDraftEnvelope('article', '太大', huge, 'd1'))).toThrow(
+      DraftStorageError,
+    );
     try {
       store.save(createDraftEnvelope('article', '太大', huge, 'd1'));
     } catch (error) {
@@ -124,7 +126,9 @@ describe('drafts: 草稿箱纯逻辑', () => {
 
   it('drafts-edit-id: 编辑草稿 id 稳定且带 targetId', () => {
     expect(editDraftId('article', 'a_0000000000000001')).toBe('edit:article:a_0000000000000001');
-    expect(editDraftId('article', 'a_0000000000000001')).toBe(editDraftId('article', 'a_0000000000000001'));
+    expect(editDraftId('article', 'a_0000000000000001')).toBe(
+      editDraftId('article', 'a_0000000000000001'),
+    );
     expect(editDraftId('series', 's_0000000000000001')).toBe('edit:series:s_0000000000000001');
   });
 

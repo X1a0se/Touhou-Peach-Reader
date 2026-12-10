@@ -6,7 +6,9 @@
  * - 没有 updatedAt 的条目排在最后，并保持原有相对顺序；
  * - 时间相同也保持原有相对顺序，避免列表在编辑后无谓跳动。
  */
-export function sortByUpdatedAtDesc<T extends { updatedAt?: string | undefined }>(items: readonly T[]): T[] {
+export function sortByUpdatedAtDesc<T extends { updatedAt?: string | undefined }>(
+  items: readonly T[],
+): T[] {
   return items
     .map((item, index) => ({ item, index }))
     .sort((a, b) => {

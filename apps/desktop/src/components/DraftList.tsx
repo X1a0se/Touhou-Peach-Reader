@@ -1,5 +1,5 @@
 import { Button, cn } from '@tpr/ui';
-import { isEditDraft, type DraftEnvelope } from '../editor/drafts.js';
+import { type DraftEnvelope, isEditDraft } from '../editor/drafts.js';
 
 function formatTime(iso: string): string {
   const date = new Date(iso);
@@ -23,32 +23,26 @@ export function DraftList({ drafts, selectedId, onOpen, onDelete }: DraftListPro
   if (drafts.length === 0) return null;
 
   return (
-    <div className="flex flex-col gap-1.5 rounded-xl border border-dashed border-border bg-surface/40 p-3">
-      <p className="text-xs font-medium text-muted-foreground">草稿（{drafts.length}）</p>
-      <ul className="flex flex-col gap-1">
+    <div className="flex flex-col gap-1.5 rounded-xl border border-dashed border-[var(--tpr-border)] bg-[var(--tpr-surface-warm)] p-3">
+      <p className="m-0 text-[12px] font-semibold text-[var(--tpr-muted)]">
+        草稿（{drafts.length}）
+      </p>
+      <ul className="m-0 flex flex-col gap-1 pl-0">
         {drafts.map((draft) => (
-          <li key={draft.id} className="flex items-center gap-1">
+          <li key={draft.id} className="flex list-none items-center gap-1">
             <button
               type="button"
               aria-label={`打开草稿《${draft.label}》`}
               onClick={() => onOpen(draft)}
-              className={cn(
-                'flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors',
-                draft.id === selectedId
-                  ? 'bg-accent-soft text-accent'
-                  : 'hover:bg-surface-strong text-foreground/90',
-              )}
+              className={cn('tpr-entity-row flex-1 py-1.5', draft.id === selectedId && 'is-active')}
             >
               <span className="truncate">{draft.label || '未命名'}</span>
               {isEditDraft(draft) ? (
-                <span
-                  className="shrink-0 rounded border border-border px-1 py-px text-[0.6rem] text-muted-foreground"
-                  title="已有内容的未保存改动"
-                >
+                <span className="tpr-field-pill shrink-0" title="已有内容的未保存改动">
                   编辑
                 </span>
               ) : null}
-              <span className="ml-auto shrink-0 text-[0.65rem] text-muted-foreground">
+              <span className="tpr-font-mono-num ml-auto shrink-0 text-[11px] text-[var(--tpr-muted)]">
                 {formatTime(draft.updatedAt)}
               </span>
             </button>
@@ -57,7 +51,7 @@ export function DraftList({ drafts, selectedId, onOpen, onDelete }: DraftListPro
               variant="ghost"
               aria-label={`删除草稿《${draft.label}》`}
               onClick={() => onDelete(draft.id)}
-              className="h-7 w-7 px-0 text-muted-foreground"
+              className="tpr-btn-icon-only h-7 w-7 shrink-0 px-0"
             >
               ✕
             </Button>

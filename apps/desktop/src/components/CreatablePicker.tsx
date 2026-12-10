@@ -83,9 +83,9 @@ export function CreatablePicker({
 
   return (
     <div className="flex flex-col gap-1.5">
-      <span className="text-xs font-medium text-muted-foreground">{title}</span>
+      <span className="text-[12px] font-semibold text-[var(--tpr-fg-2)]">{title}</span>
       <input
-        className="w-full rounded-lg border border-border bg-surface/60 px-3 py-1.5 text-sm outline-none transition-colors focus:border-accent focus:ring-2 focus:ring-[var(--ring)]"
+        className="tpr-paper-input h-[36px] text-[13px]"
         value={filter}
         onChange={(event) => setFilter(event.target.value)}
         onKeyDown={(event) => {
@@ -98,23 +98,29 @@ export function CreatablePicker({
         maxLength={60}
       />
 
-      <div className="flex max-h-40 flex-wrap gap-x-4 gap-y-1 overflow-auto rounded-lg border border-border bg-surface/40 p-2">
+      <div className="flex max-h-40 flex-wrap gap-x-4 gap-y-1.5 overflow-auto rounded-lg border border-[var(--tpr-border)] bg-[var(--tpr-bg)] p-2.5">
         {matches.length === 0 ? (
-          <span className="text-xs text-muted-foreground">
+          <span className="text-xs text-[var(--tpr-muted)]">
             {needle ? '没有匹配的已有条目，可直接新建。' : emptyHint}
           </span>
         ) : null}
         {matches.map((option) => (
-          <label key={option.id} className="flex items-center gap-1.5 text-sm">
+          <label
+            key={option.id}
+            className="flex cursor-pointer items-center gap-1.5 text-[13px] text-[var(--tpr-fg)]"
+          >
             <input
               type="checkbox"
+              className="tpr-checkbox h-4 w-4"
               checked={value.includes(option.id)}
               onChange={(event) => toggle(option.id, event.target.checked)}
             />
             <span>
               {option.name}
               {option.aliases && option.aliases.length > 0 ? (
-                <span className="ml-1 text-[11px] text-muted-foreground">（{option.aliases.join('、')}）</span>
+                <span className="ml-1 text-[11px] text-[var(--tpr-muted)]">
+                  （{option.aliases.join('、')}）
+                </span>
               ) : null}
             </span>
           </label>
@@ -124,14 +130,14 @@ export function CreatablePicker({
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
-          className="rounded-lg border border-border px-2.5 py-1 text-xs transition-colors hover:bg-surface-strong disabled:cursor-not-allowed disabled:opacity-50"
+          className="tpr-btn-ghost min-h-[30px] px-2.5 text-[12px]"
           onClick={() => void create()}
           disabled={!showCreate || busy}
         >
           {busy ? '新建中…' : showCreate ? `+ 新建「${needle}」` : '+ 新建'}
         </button>
-        {notice ? <span className="text-xs text-emerald-700 dark:text-emerald-300">{notice}</span> : null}
-        {error ? <span className="text-xs text-destructive">{error}</span> : null}
+        {notice ? <span className="text-xs text-[var(--tpr-success)]">{notice}</span> : null}
+        {error ? <span className="text-xs text-[var(--tpr-danger-fg)]">{error}</span> : null}
       </div>
     </div>
   );

@@ -17,7 +17,13 @@ export interface R18FieldProps {
  * 情节标签里的 R18 快捷选项：勾选即把 R18 加进情节标签，取消则移除所有 R18 情节标签。
  * 始终与下方 TagPicker 双向同步，不单独维护状态。
  */
-export function R18Field({ plotTagIds, plotTags, onChange, onCreate, disabled = false }: R18FieldProps) {
+export function R18Field({
+  plotTagIds,
+  plotTags,
+  onChange,
+  onCreate,
+  disabled = false,
+}: R18FieldProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const r18Ids = plotTags.filter((tag) => isR18Tag(tag)).map((tag) => tag.id);
@@ -47,23 +53,25 @@ export function R18Field({ plotTagIds, plotTags, onChange, onCreate, disabled = 
   };
 
   return (
-    <div className="flex flex-col gap-1.5 rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2">
-      <label className="flex items-center gap-2 text-sm">
+    <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--tpr-r18-border)] bg-[var(--tpr-r18-bg)] px-3.5 py-2.5">
+      <label className="flex cursor-pointer items-center gap-2 text-[13.5px]">
         <input
           type="checkbox"
-          className="h-4 w-4 accent-red-600"
+          className="tpr-checkbox"
           checked={checked}
           disabled={disabled || busy}
           onChange={(event) => void toggle(event.target.checked)}
         />
-        <span className="font-medium text-red-700 dark:text-red-300">R18 内容</span>
+        <span className="font-semibold text-[var(--tpr-r18-fg)]">R18 内容</span>
         <R18Badge />
-        {busy ? <span className="text-xs text-muted-foreground">正在准备标签…</span> : null}
+        {busy ? <span className="text-xs text-[var(--tpr-muted)]">正在准备标签…</span> : null}
       </label>
-      <p className="pl-6 text-xs text-muted-foreground">
+      <p className="m-0 pl-6 text-xs text-[var(--tpr-fg-2)]">
         勾选会自动在情节标签中选中 R18；取消会移除情节标签里的所有 R18。
       </p>
-      {error ? <p className="pl-6 text-xs text-destructive">无法添加 R18 标签：{error}</p> : null}
+      {error ? (
+        <p className="m-0 pl-6 text-xs text-[var(--tpr-danger-fg)]">无法添加 R18 标签：{error}</p>
+      ) : null}
     </div>
   );
 }

@@ -61,7 +61,7 @@ export function ProgressBar({
               size === 'sm' ? 'text-[0.7rem]' : 'text-xs',
             )}
           >
-            {indeterminate ? '进行中…' : (`${percent}%${eta ? ` · ${eta}` : ''}`)}
+            {indeterminate ? '进行中…' : `${percent}%${eta ? ` · ${eta}` : ''}`}
           </span>
         </div>
       ) : null}

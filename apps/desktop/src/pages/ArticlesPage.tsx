@@ -1,4 +1,3 @@
-import type { ArticleMeta, ImageAsset } from '@tpr/schema';
 import {
   type ArticleListRow,
   type DBSnapshot,
@@ -6,177 +5,410 @@ import {
   hasR18PlotTag,
   resolveTags,
 } from '@tpr/core';
-import { Button, EmptyState, PageHeader, R18Badge, cn } from '@tpr/ui';
+import type { ArticleMeta } from '@tpr/schema';
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router';
-import { TagLinks } from '../components/TagLinks.js';
+import { Link, useNavigate } from 'react-router';
 import { WordCount } from '../components/WordCount.js';
+import { BookCover } from '../components/work/BookCover.js';
+import { DualTagList } from '../components/work/DualTagList.js';
+import { FavButton } from '../components/work/FavButton.js';
+import {
+  firstAuthorName,
+  formatCreators,
+  handleCardKeyDown,
+  resolveCoverUrl,
+  shouldTriggerCardClick,
+} from '../components/work/helpers.js';
+import { R18Summary } from '../components/work/R18Summary.js';
+import { WorkStatusBadge } from '../components/work/WorkStatusBadge.js';
 import { useServices } from '../context.js';
+import { useFavorites } from '../favorites/FavoritesProvider.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
-import { imageSource } from '../lib/images.js';
+import { useReading } from '../reading/ReadingProvider.js';
 
-type TypeFilter = 'all' | 'short' | 'series-entry';
+type StatusFilter = 'all' | 'short' | 'ongoing' | 'completed';
+type ProgressFilter = 'all' | 'unread' | 'reading' | 'done';
+type SortMode = 'updated' | 'recent' | 'title-asc';
+type ViewMode = 'card' | 'list';
 
-const TYPE_FILTERS: ReadonlyArray<{ value: TypeFilter; label: string }> = [
+const STATUS_FILTERS: ReadonlyArray<{ value: StatusFilter; label: string }> = [
   { value: 'all', label: '全部' },
   { value: 'short', label: '短篇' },
-  { value: 'series-entry', label: '系列' },
+  { value: 'ongoing', label: '连载中' },
+  { value: 'completed', label: '已完结' },
 ];
 
-const TYPE_LABEL: Record<ArticleMeta['type'], string> = {
-  short: '短篇',
-  'series-entry': '系列',
-};
+const PROGRESS_FILTERS: ReadonlyArray<{ value: ProgressFilter; label: string }> = [
+  { value: 'all', label: '全部' },
+  { value: 'unread', label: '未读' },
+  { value: 'reading', label: '阅读中' },
+  { value: 'done', label: '已读完' },
+];
 
-const STATUS_LABEL: Record<string, string> = {
-  ongoing: '连载中',
-  completed: '已完结',
-};
+function articleStatusKind(
+  article: ArticleMeta,
+  snapshot: DBSnapshot,
+): 'oneshot' | 'ongoing' | 'completed' {
+  if (article.type === 'short') return 'oneshot';
+  const series = article.seriesId ? snapshot.maps.series.get(article.seriesId) : undefined;
+  return series?.status === 'completed' ? 'completed' : 'ongoing';
+}
 
-function ArticleCard({
+function LibraryArticleCard({
   article,
   position,
   snapshot,
-  toUrl,
+  databaseDir,
 }: {
   article: ArticleMeta;
   position: number | null;
-  snapshot: DBSnapshot | null;
-  toUrl: (image: ImageAsset) => string;
+  snapshot: DBSnapshot;
+  databaseDir: string | undefined;
 }) {
-  const series = article.seriesId ? snapshot?.maps.series.get(article.seriesId) : undefined;
-  const cover = article.coverImageId ? snapshot?.maps.images.get(article.coverImageId) : undefined;
-  const tags = snapshot ? resolveTags(snapshot, [...article.characterTagIds, ...article.plotTagIds]) : [];
+  const services = useServices();
+  const navigate = useNavigate();
+  const favorites = useFavorites();
+  const reading = useReading();
+
+  const series = article.seriesId ? snapshot.maps.series.get(article.seriesId) : undefined;
+  const coverUrl = resolveCoverUrl(services.platform, databaseDir, snapshot, article.coverImageId);
+  const tags = resolveTags(snapshot, [...article.characterTagIds, ...article.plotTagIds]);
+  const r18 = hasR18PlotTag(snapshot, article.plotTagIds);
+  const kind = articleStatusKind(article, snapshot);
+  const creators = formatCreators(snapshot, article.authorIds, article.translatorIds);
+  const authorShort = firstAuthorName(snapshot, article.authorIds);
+  const isFav = favorites.isFavorite('article', article.id);
+  const mark = reading.article(article.id);
+  const pct = mark ? Math.round(mark.progress * 100) : 0;
+  const target = `/article/${article.id}`;
 
   return (
-    <li
-      className="group flex flex-col overflow-hidden rounded-xl border border-border bg-surface/70 shadow-sm backdrop-blur-sm transition-shadow hover:shadow-md"
+    <article
+      aria-label={`阅读《${article.title}》`}
+      onClick={(event) => {
+        if (!shouldTriggerCardClick(event)) return;
+        navigate(target);
+      }}
+      onKeyDown={(event) => handleCardKeyDown(event, () => navigate(target))}
+      className="tpr-paper-card tpr-work-card-interactive flex flex-col justify-between gap-3.5 p-5"
     >
-      <Link
-        to={`/article/${article.id}`}
-        className="flex h-44 items-center justify-center overflow-hidden bg-muted/40"
-        aria-label={`阅读《${article.title}》`}
-      >
-        {cover ? (
-          <img
-            src={toUrl(cover)}
-            alt={cover.caption ?? article.title}
-            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-            loading="lazy"
-          />
-        ) : (
-          <span className="text-xs text-muted-foreground">无封面</span>
-        )}
-      </Link>
+      <div className="flex items-start gap-4">
+        <BookCover
+          title={article.title}
+          author={authorShort}
+          isSeries={article.type === 'series-entry'}
+          r18={r18}
+          coverUrl={coverUrl}
+          size="md"
+        />
 
-      <div className="flex flex-1 flex-col gap-2 p-4">
-        <div className="flex items-center gap-2 text-[0.68rem] text-muted-foreground">
-          <span
-            className={cn(
-              'rounded-full px-2 py-0.5 font-medium',
-              article.type === 'short'
-                ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                : 'bg-violet-500/10 text-violet-700 dark:text-violet-300',
-            )}
-          >
-            {TYPE_LABEL[article.type]}
-          </span>
-          {snapshot && hasR18PlotTag(snapshot, article.plotTagIds) ? <R18Badge /> : null}
-          {position ? (
-            <span className="rounded-full bg-accent-soft px-2 py-0.5 font-medium text-accent">
-              第 {position} 篇
-            </span>
-          ) : null}
-          {series ? (
-            <Link to={`/series/${series.id}`} className="truncate hover:text-accent">
-              {series.title}
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+          {/* Top metadata row */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <WorkStatusBadge kind={kind} chapters={series?.articleIds.length} r18={r18} compact />
+              {position !== null ? (
+                <span className="inline-flex h-[22px] items-center rounded border border-[var(--tpr-accent-border)] bg-[var(--tpr-accent-soft)] px-1.5 text-[11.5px] font-medium text-[var(--tpr-accent-text)]">
+                  第 {position} 话
+                </span>
+              ) : null}
+              <WordCount
+                ids={[article.id]}
+                className="tpr-font-mono-num text-[12px] text-[var(--tpr-muted)]"
+              />
+            </div>
+
+            <FavButton
+              active={isFav}
+              onToggle={() => void favorites.toggle('article', article.id)}
+            />
+          </div>
+
+          {/* Serif title */}
+          <h3 className="tpr-font-display tpr-clamp-2 m-0 text-[17.5px] font-bold leading-snug text-[var(--tpr-fg)]">
+            <Link
+              to={target}
+              onClick={(event) => event.stopPropagation()}
+              className="hover:text-[var(--tpr-accent-text)]"
+            >
+              {article.title}
             </Link>
-          ) : null}
-          <span className="ml-auto flex shrink-0 items-center gap-2">
-            <WordCount ids={[article.id]} />
-            <span>{article.updatedAt.slice(0, 10)}</span>
-          </span>
-        </div>
+          </h3>
 
-        <Link
-          to={`/article/${article.id}`}
-          className="truncate text-sm font-medium group-hover:text-accent"
-        >
-          {article.title}
-        </Link>
-        {article.summary ? (
-          <p className="line-clamp-2 text-xs leading-5 text-muted-foreground">{article.summary}</p>
+          {/* Creators + Series link */}
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] text-[var(--tpr-muted)]">
+            {creators ? <span className="tpr-truncate">{creators}</span> : null}
+            {series ? (
+              <Link
+                to={`/series/${series.id}`}
+                onClick={(event) => event.stopPropagation()}
+                className="tpr-truncate text-[12.5px] text-[var(--tpr-accent-text)] hover:underline"
+              >
+                所属系列：《{series.title}》
+              </Link>
+            ) : null}
+          </div>
+
+          {/* Summary / R18 gate */}
+          {article.summary ? (
+            <div className="mt-0.5">
+              <R18Summary summary={article.summary} r18={r18} clampClass="tpr-clamp-2" />
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      {/* Reading progress (when started) + DualTagList + Date */}
+      <div className="flex flex-col gap-2.5 border-t border-[var(--tpr-border-soft)] pt-3">
+        {pct > 0 ? (
+          <div className="flex items-center gap-2.5">
+            <div className="tpr-progress-track flex-1">
+              <div
+                className={`tpr-progress-fill ${pct >= 99 ? 'is-done' : ''}`}
+                style={{ width: `${Math.min(100, pct)}%` }}
+              />
+            </div>
+            <span className="tpr-font-mono-num shrink-0 text-[11.5px] text-[var(--tpr-muted)]">
+              {pct >= 99 ? '已读完' : `已读 ${pct}%`}
+            </span>
+          </div>
         ) : null}
 
-        <TagLinks tags={tags} className="mt-auto pt-1" />
+        <div className="flex items-end justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <DualTagList tags={tags} maxVisible={4} />
+          </div>
+          <span className="tpr-font-mono-num shrink-0 text-[11.5px] text-[var(--tpr-muted)]">
+            {article.updatedAt.slice(0, 10)}
+          </span>
+        </div>
       </div>
-    </li>
+    </article>
   );
 }
 
-function ArticleSeriesGroup({
+function LibraryArticleListRow({
+  article,
+  position,
+  snapshot,
+  databaseDir,
+}: {
+  article: ArticleMeta;
+  position: number | null;
+  snapshot: DBSnapshot;
+  databaseDir: string | undefined;
+}) {
+  const services = useServices();
+  const navigate = useNavigate();
+  const favorites = useFavorites();
+  const reading = useReading();
+
+  const series = article.seriesId ? snapshot.maps.series.get(article.seriesId) : undefined;
+  const coverUrl = resolveCoverUrl(services.platform, databaseDir, snapshot, article.coverImageId);
+  const r18 = hasR18PlotTag(snapshot, article.plotTagIds);
+  const kind = articleStatusKind(article, snapshot);
+  const creators = formatCreators(snapshot, article.authorIds, article.translatorIds);
+  const isFav = favorites.isFavorite('article', article.id);
+  const mark = reading.article(article.id);
+  const pct = mark ? Math.round(mark.progress * 100) : 0;
+  const target = `/article/${article.id}`;
+
+  return (
+    <article
+      aria-label={`阅读《${article.title}》`}
+      onClick={(event) => {
+        if (!shouldTriggerCardClick(event)) return;
+        navigate(target);
+      }}
+      onKeyDown={(event) => handleCardKeyDown(event, () => navigate(target))}
+      className="tpr-library-list-row is-clickable"
+    >
+      <BookCover
+        title={article.title}
+        isSeries={article.type === 'series-entry'}
+        r18={r18}
+        coverUrl={coverUrl}
+        size="xs"
+      />
+
+      <div className="flex min-w-0 flex-col gap-1">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <WorkStatusBadge kind={kind} chapters={series?.articleIds.length} r18={r18} compact />
+          {position !== null ? (
+            <span className="inline-flex h-[22px] items-center rounded border border-[var(--tpr-accent-border)] bg-[var(--tpr-accent-soft)] px-1.5 text-[11px] font-medium text-[var(--tpr-accent-text)]">
+              第 {position} 话
+            </span>
+          ) : null}
+          <Link
+            to={target}
+            onClick={(event) => event.stopPropagation()}
+            className="tpr-font-display tpr-truncate text-[15.5px] font-bold text-[var(--tpr-fg)] hover:text-[var(--tpr-accent-text)]"
+          >
+            {article.title}
+          </Link>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[12.5px] text-[var(--tpr-muted)]">
+          {creators ? <span className="tpr-truncate">{creators}</span> : null}
+          <WordCount ids={[article.id]} className="tpr-font-mono-num" />
+          <span className="tpr-font-mono-num">{article.updatedAt.slice(0, 10)}</span>
+        </div>
+      </div>
+
+      {/* Progress column */}
+      <div className="tpr-list-col-progress flex flex-col gap-1">
+        <div className="flex items-center justify-between text-[11.5px] text-[var(--tpr-muted)]">
+          <span>{pct >= 99 ? '已读完' : pct > 0 ? '阅读中' : '未读'}</span>
+          <span className="tpr-font-mono-num">{pct}%</span>
+        </div>
+        <div className="tpr-progress-track">
+          <div
+            className={`tpr-progress-fill ${pct >= 99 ? 'is-done' : ''}`}
+            style={{ width: `${Math.min(100, pct)}%` }}
+          />
+        </div>
+      </div>
+
+      <div className="flex items-center gap-1">
+        <FavButton active={isFav} onToggle={() => void favorites.toggle('article', article.id)} />
+      </div>
+    </article>
+  );
+}
+
+function LibrarySeriesGroup({
   row,
   snapshot,
-  toUrl,
+  databaseDir,
+  viewMode,
   expanded,
   onToggle,
 }: {
   row: Extract<ArticleListRow, { kind: 'group' }>;
   snapshot: DBSnapshot;
-  toUrl: (image: ImageAsset) => string;
+  databaseDir: string | undefined;
+  viewMode: ViewMode;
   expanded: boolean;
   onToggle(): void;
 }) {
+  const services = useServices();
+  const favorites = useFavorites();
   const panelId = `library-series-${row.series.id}`;
+  const coverUrl = resolveCoverUrl(
+    services.platform,
+    databaseDir,
+    snapshot,
+    row.series.coverImageId,
+  );
+  const tags = resolveTags(snapshot, [...row.series.characterTagIds, ...row.series.plotTagIds]);
+  const r18 = hasR18PlotTag(snapshot, row.series.plotTagIds);
+  const creators = formatCreators(snapshot, row.series.authorIds);
+  const authorShort = firstAuthorName(snapshot, row.series.authorIds);
+  const isFav = favorites.isFavorite('series', row.series.id);
 
   return (
-    <section className="flex flex-col gap-3 rounded-xl border border-border bg-surface/60 p-3 shadow-sm backdrop-blur-sm">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="rounded-full bg-violet-500/10 px-2 py-0.5 text-[0.68rem] font-medium text-violet-700 dark:text-violet-300">
-          系列
-        </span>
-        <span className="rounded-full border border-border px-2 py-0.5 text-[0.68rem] text-muted-foreground">
-          {STATUS_LABEL[row.series.status] ?? row.series.status}
-        </span>
-        {hasR18PlotTag(snapshot, row.series.plotTagIds) ? <R18Badge /> : null}
-        <Link
-          to={`/series/${row.series.id}`}
-          className="truncate text-sm font-medium hover:text-accent"
-        >
-          {row.series.title}
-        </Link>
-        <span className="text-xs text-muted-foreground">共 {row.items.length} 篇</span>
-        <WordCount
-          ids={row.items.map((item) => item.article.id)}
-          className="text-xs text-muted-foreground"
+    <section className="tpr-paper-card flex flex-col overflow-hidden">
+      <div className="flex flex-wrap items-start gap-4 p-5">
+        <BookCover
+          title={row.series.title}
+          author={authorShort}
+          isSeries
+          r18={r18}
+          coverUrl={coverUrl}
+          size={viewMode === 'list' ? 'sm' : 'md'}
         />
-        <Button
-          size="sm"
-          variant="secondary"
-          className="ml-auto shrink-0"
-          aria-expanded={expanded}
-          aria-controls={panelId}
-          onClick={onToggle}
-        >
-          {expanded ? '收起' : `展开 ${row.items.length} 篇`}
-        </Button>
+
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <WorkStatusBadge
+                kind={row.series.status === 'completed' ? 'completed' : 'ongoing'}
+                chapters={row.items.length}
+                r18={r18}
+              />
+              <WordCount
+                ids={row.items.map((item) => item.article.id)}
+                className="tpr-font-mono-num text-[12px] text-[var(--tpr-muted)]"
+              />
+            </div>
+
+            <div className="flex items-center gap-2">
+              <FavButton
+                active={isFav}
+                onToggle={() => void favorites.toggle('series', row.series.id)}
+              />
+              <button
+                type="button"
+                aria-expanded={expanded}
+                aria-controls={panelId}
+                onClick={onToggle}
+                className="tpr-btn-ghost min-h-[32px] px-3 text-[12.5px]"
+              >
+                <span>{expanded ? '收起章节' : `展开 ${row.items.length} 篇`}</span>
+                <svg
+                  className={`h-3.5 w-3.5 transition-transform ${expanded ? 'rotate-180' : ''}`}
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <polyline points="6 9 12 15 18 9" />
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <h3 className="tpr-font-display m-0 text-[18.5px] font-bold leading-snug text-[var(--tpr-fg)]">
+            <Link to={`/series/${row.series.id}`} className="hover:text-[var(--tpr-accent-text)]">
+              {row.series.title}
+            </Link>
+          </h3>
+
+          {creators ? <p className="m-0 text-[13px] text-[var(--tpr-muted)]">{creators}</p> : null}
+
+          {row.series.summary ? (
+            <R18Summary summary={row.series.summary} r18={r18} clampClass="tpr-clamp-2" />
+          ) : null}
+
+          <DualTagList tags={tags} maxVisible={5} className="mt-1" />
+        </div>
       </div>
 
-      <ul
-        id={panelId}
-        hidden={!expanded}
-        className="tpr-stagger grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
-      >
-        {row.items.map((item) => (
-          <ArticleCard
-            key={item.article.id}
-            article={item.article}
-            position={item.position}
-            snapshot={snapshot}
-            toUrl={toUrl}
-          />
-        ))}
-      </ul>
+      {expanded ? (
+        <div
+          id={panelId}
+          className="border-t border-[var(--tpr-border-soft)] bg-[var(--tpr-bg)] p-4"
+        >
+          {viewMode === 'card' ? (
+            <div className="tpr-library-card-grid">
+              {row.items.map((item) => (
+                <LibraryArticleCard
+                  key={item.article.id}
+                  article={item.article}
+                  position={item.position}
+                  snapshot={snapshot}
+                  databaseDir={databaseDir}
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="tpr-paper-card overflow-hidden">
+              {row.items.map((item) => (
+                <LibraryArticleListRow
+                  key={item.article.id}
+                  article={item.article}
+                  position={item.position}
+                  snapshot={snapshot}
+                  databaseDir={databaseDir}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      ) : null}
     </section>
   );
 }
@@ -184,35 +416,116 @@ function ArticleSeriesGroup({
 export function ArticlesPage() {
   const services = useServices();
   const { snapshot, status } = useLibraryContext();
+  const reading = useReading();
+
   const [query, setQuery] = useState('');
-  const [type, setType] = useState<TypeFilter>('all');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [progressFilter, setProgressFilter] = useState<ProgressFilter>('all');
+  const [onlyTranslated, setOnlyTranslated] = useState(false);
+  const [showR18, setShowR18] = useState(true);
+  const [sortMode, setSortMode] = useState<SortMode>('updated');
+  const [viewMode, setViewMode] = useState<ViewMode>('card');
+  const [pageSize, setPageSize] = useState<number>(12);
+  const [page, setPage] = useState<number>(1);
   const [expandedSeries, setExpandedSeries] = useState<ReadonlySet<string>>(() => new Set());
 
   const loaded = services.library.current();
-  const toUrl = (image: ImageAsset): string =>
-    loaded ? imageSource(services.platform, loaded.dir, image) : '';
+  const databaseDir = loaded?.dir;
+
+  const stats = useMemo(() => {
+    if (!snapshot) return { total: 0, shorts: 0, seriesCount: 0 };
+    const shorts = snapshot.articles.filter((a) => a.type === 'short').length;
+    return {
+      total: snapshot.articles.length,
+      shorts,
+      seriesCount: snapshot.series.length,
+    };
+  }, [snapshot]);
 
   const articles = useMemo(() => {
     if (!snapshot) return [];
     const needle = query.trim().toLowerCase();
-    return snapshot.articles
-      .filter((article) => (type === 'all' ? true : article.type === type))
+
+    const filtered = snapshot.articles
+      .filter((article) => {
+        if (statusFilter === 'short') return article.type === 'short';
+        if (statusFilter === 'ongoing' || statusFilter === 'completed') {
+          if (article.type !== 'series-entry') return false;
+          const series = article.seriesId ? snapshot.maps.series.get(article.seriesId) : undefined;
+          return (series?.status ?? 'ongoing') === statusFilter;
+        }
+        return true;
+      })
+      .filter((article) => {
+        if (!showR18 && hasR18PlotTag(snapshot, article.plotTagIds)) return false;
+        if (onlyTranslated && article.translatorIds.length === 0) return false;
+        return true;
+      })
+      .filter((article) => {
+        if (progressFilter === 'all') return true;
+        const mark = reading.article(article.id);
+        const pct = mark ? Math.round(mark.progress * 100) : 0;
+        if (progressFilter === 'unread') return pct === 0;
+        if (progressFilter === 'done') return pct >= 99;
+        return pct > 0 && pct < 99;
+      })
       .filter((article) => {
         if (!needle) return true;
         if (article.title.toLowerCase().includes(needle)) return true;
         if (article.summary.toLowerCase().includes(needle)) return true;
-        return resolveTags(snapshot, [...article.characterTagIds, ...article.plotTagIds]).some((tag) =>
-          tag.name.toLowerCase().includes(needle),
+        if (
+          formatCreators(snapshot, article.authorIds, article.translatorIds)
+            .toLowerCase()
+            .includes(needle)
+        ) {
+          return true;
+        }
+        return resolveTags(snapshot, [...article.characterTagIds, ...article.plotTagIds]).some(
+          (tag) => tag.name.toLowerCase().includes(needle),
         );
-      })
-      .slice()
-      .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : a.id.localeCompare(b.id)));
-  }, [snapshot, query, type]);
+      });
+
+    return filtered.slice().sort((a, b) => {
+      if (sortMode === 'title-asc') return a.title.localeCompare(b.title, 'zh-CN');
+      if (sortMode === 'recent') {
+        const ra = reading.article(a.id)?.lastReadAt ?? '';
+        const rb = reading.article(b.id)?.lastReadAt ?? '';
+        if (ra !== rb) return ra < rb ? 1 : -1;
+      }
+      return a.updatedAt < b.updatedAt
+        ? 1
+        : a.updatedAt > b.updatedAt
+          ? -1
+          : a.id.localeCompare(b.id);
+    });
+  }, [snapshot, query, statusFilter, progressFilter, onlyTranslated, showR18, sortMode, reading]);
 
   const rows = useMemo(
     () => (snapshot ? groupArticlesBySeries(snapshot, articles) : []),
     [snapshot, articles],
   );
+
+  const totalRows = rows.length;
+  const totalPages = pageSize >= 999 ? 1 : Math.max(1, Math.ceil(totalRows / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const startIndex = pageSize >= 999 ? 0 : (safePage - 1) * pageSize;
+  const visibleRows = pageSize >= 999 ? rows : rows.slice(startIndex, startIndex + pageSize);
+
+  const hasActiveFilters =
+    query.trim().length > 0 ||
+    statusFilter !== 'all' ||
+    progressFilter !== 'all' ||
+    onlyTranslated ||
+    !showR18;
+
+  const resetFilters = () => {
+    setQuery('');
+    setStatusFilter('all');
+    setProgressFilter('all');
+    setOnlyTranslated(false);
+    setShowR18(true);
+    setPage(1);
+  };
 
   const toggleSeries = (id: string): void => {
     setExpandedSeries((prev) => {
@@ -225,85 +538,527 @@ export function ArticlesPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader
-        title="文章库"
-        description={`共 ${snapshot?.articles.length ?? 0} 篇；同一系列 ≥2 篇会自动折叠，可展开；点标签可按该标签搜索，点击封面或标题进入详情。`}
-      />
-
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-        <input
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="按标题、简介、标签过滤…"
-          aria-label="过滤文章"
-          className="w-full rounded-lg border border-border bg-surface/60 px-4 py-2 text-sm outline-none transition-colors placeholder:text-muted-foreground focus:border-accent focus:ring-2 focus:ring-[var(--ring)]"
-        />
-        <div className="flex shrink-0 flex-wrap gap-2">
-          {TYPE_FILTERS.map((item) => (
-            <Button
-              key={item.value}
-              size="sm"
-              variant={type === item.value ? 'primary' : 'secondary'}
-              aria-pressed={type === item.value}
-              onClick={() => setType(item.value)}
-            >
-              {item.label}
-            </Button>
-          ))}
-        </div>
-      </div>
-
-      {status === 'loading' && <p className="text-sm text-muted-foreground">载入中…</p>}
-
-      {status === 'ready' && !snapshot && (
-        <EmptyState
-          title="还没有导入数据库"
-          description="先去首页拖入一个 .tpr，或从 GitHub 下载。"
-          action={
-            <Link to="/import">
-              <Button size="sm">去导入</Button>
-            </Link>
-          }
-        />
-      )}
-
-      {status === 'ready' && snapshot && articles.length === 0 && (
-        <EmptyState
-          icon="🔍"
-          title={query.trim() ? '没有匹配的文章' : '这个数据库还没有文章'}
-          description={query.trim() ? '换个关键词，或清空过滤条件。' : '可以在编辑器里新建一篇。'}
-        />
-      )}
-
-      {/* 切换筛选时重建列表，让入场动画重新触发；输入关键词时不重建，避免每敲一个字都闪 */}
-      <ul
-        key={type}
-        className="tpr-stagger grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
+      {/* ==================== 区块一：页头与馆藏概览 ==================== */}
+      <section
+        aria-labelledby="libraryHeading"
+        className="flex flex-wrap items-end justify-between gap-4"
       >
-        {snapshot
-          ? rows.map((row) =>
-              row.kind === 'article' ? (
-                <ArticleCard
-                  key={row.item.article.id}
-                  article={row.item.article}
-                  position={row.item.position}
-                  snapshot={snapshot}
-                  toUrl={toUrl}
-                />
-              ) : (
-                <li key={`series:${row.series.id}`} className="col-span-full">
-                  <ArticleSeriesGroup
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-baseline gap-3">
+            <h1
+              id="libraryHeading"
+              className="tpr-font-display m-0 text-[26px] font-bold leading-tight text-[var(--tpr-fg)]"
+            >
+              文章库
+            </h1>
+            <span className="tpr-font-mono-num rounded-md border border-[var(--tpr-border-soft)] bg-[var(--tpr-surface-warm)] px-2 py-0.5 text-[12.5px] text-[var(--tpr-fg-2)]">
+              命中 {articles.length} 篇
+            </span>
+          </div>
+          <p className="tpr-font-mono-num mt-1.5 mb-0 text-[13.5px] text-[var(--tpr-muted)]">
+            共 {stats.total} 篇馆藏 · 短篇 {stats.shorts} · 系列 {stats.seriesCount}（同系列 ≥2
+            篇自动折叠）
+          </p>
+        </div>
+
+        {/* Sort & View Switcher */}
+        <div className="flex shrink-0 flex-wrap items-center gap-2.5">
+          <div className="relative flex items-center">
+            <label htmlFor="library-sort" className="sr-only">
+              排序方式
+            </label>
+            <select
+              id="library-sort"
+              value={sortMode}
+              onChange={(event) => {
+                setSortMode(event.target.value as SortMode);
+                setPage(1);
+              }}
+              aria-label="排序方式"
+              className="tpr-paper-select"
+            >
+              <option value="updated">按最近更新</option>
+              <option value="recent">按最近阅读</option>
+              <option value="title-asc">按题名排序</option>
+            </select>
+            <svg
+              className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-[var(--tpr-muted)]"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <polyline points="6 9 12 15 18 9" />
+            </svg>
+          </div>
+
+          <div className="tpr-seg-group" role="tablist" aria-label="展示视图切换">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'card'}
+              onClick={() => setViewMode('card')}
+              className={`tpr-seg-btn flex items-center gap-1.5 ${viewMode === 'card' ? 'is-active' : ''}`}
+              title="卡片视图"
+            >
+              <svg
+                className="h-3.5 w-3.5"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <rect x="3" y="3" width="8" height="8" rx="1.5" />
+                <rect x="13" y="3" width="8" height="8" rx="1.5" />
+                <rect x="3" y="13" width="8" height="8" rx="1.5" />
+                <rect x="13" y="13" width="8" height="8" rx="1.5" />
+              </svg>
+              <span>卡片</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'list'}
+              onClick={() => setViewMode('list')}
+              className={`tpr-seg-btn flex items-center gap-1.5 ${viewMode === 'list' ? 'is-active' : ''}`}
+              title="紧凑列表视图"
+            >
+              <svg
+                className="h-3.5 w-3.5"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <line x1="8" y1="6" x2="21" y2="6" />
+                <line x1="8" y1="12" x2="21" y2="12" />
+                <line x1="8" y1="18" x2="21" y2="18" />
+                <circle cx="4" cy="6" r="1" />
+                <circle cx="4" cy="12" r="1" />
+                <circle cx="4" cy="18" r="1" />
+              </svg>
+              <span>列表</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* ==================== 区块二：多维实色筛选区 ==================== */}
+      <section
+        aria-label="文章库多维筛选"
+        className="tpr-paper-card flex flex-col gap-4 p-4 sm:p-5"
+      >
+        {/* Local quick filter input */}
+        <div className="relative flex items-center">
+          <svg
+            className="pointer-events-none absolute left-3.5 h-4 w-4 text-[var(--tpr-muted)]"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <circle cx="11" cy="11" r="7.5" />
+            <path d="M20 20l-3.8-3.8" />
+          </svg>
+          <input
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setPage(1);
+            }}
+            placeholder="按标题、简介、作者或标签快速过滤当前书库…"
+            aria-label="过滤文章"
+            className="h-[38px] w-full rounded-lg border border-[var(--tpr-border)] bg-[var(--tpr-bg)] py-0 pr-9 pl-10 text-[13.5px] text-[var(--tpr-fg)] outline-none placeholder:text-[var(--tpr-muted)] focus:border-[var(--tpr-accent)]"
+          />
+          {query ? (
+            <button
+              type="button"
+              onClick={() => {
+                setQuery('');
+                setPage(1);
+              }}
+              aria-label="清空过滤词"
+              className="absolute right-2 flex h-6 w-6 items-center justify-center rounded text-[var(--tpr-muted)] hover:bg-[var(--tpr-surface-hover)] hover:text-[var(--tpr-fg)]"
+            >
+              ×
+            </button>
+          ) : null}
+        </div>
+
+        {/* Row 1: 形态 + 进度 + 快捷开关 */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2">
+              <span className="whitespace-nowrap text-[12px] font-medium text-[var(--tpr-muted)]">
+                形态
+              </span>
+              <div className="tpr-seg-group" role="tablist" aria-label="按作品形态筛选">
+                {STATUS_FILTERS.map((item) => (
+                  <button
+                    key={item.value}
+                    type="button"
+                    role="tab"
+                    aria-selected={statusFilter === item.value}
+                    onClick={() => {
+                      setStatusFilter(item.value);
+                      setPage(1);
+                    }}
+                    className={`tpr-seg-btn ${statusFilter === item.value ? 'is-active' : ''}`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span className="whitespace-nowrap text-[12px] font-medium text-[var(--tpr-muted)]">
+                进度
+              </span>
+              <div className="tpr-seg-group" role="tablist" aria-label="按阅读进度筛选">
+                {PROGRESS_FILTERS.map((item) => (
+                  <button
+                    key={item.value}
+                    type="button"
+                    role="tab"
+                    aria-selected={progressFilter === item.value}
+                    onClick={() => {
+                      setProgressFilter(item.value);
+                      setPage(1);
+                    }}
+                    className={`tpr-seg-btn ${progressFilter === item.value ? 'is-active' : ''}`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              aria-pressed={onlyTranslated}
+              onClick={() => {
+                setOnlyTranslated((v) => !v);
+                setPage(1);
+              }}
+              className={`tpr-filter-toggle ${onlyTranslated ? 'is-active' : ''}`}
+            >
+              <span className="tpr-filter-toggle-dot" aria-hidden="true" />
+              <span>仅看译文</span>
+            </button>
+
+            <button
+              type="button"
+              aria-pressed={showR18}
+              onClick={() => {
+                setShowR18((v) => !v);
+                setPage(1);
+              }}
+              className={`tpr-filter-toggle ${showR18 ? 'is-active' : ''}`}
+              title="控制是否在列表中展示 R18 分级作品"
+            >
+              <span className="tpr-filter-toggle-dot" aria-hidden="true" />
+              <span>显示 R18</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Active filter pills */}
+        {hasActiveFilters ? (
+          <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-[var(--tpr-border-soft)] pt-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {query.trim() ? (
+                <span className="tpr-active-pill">
+                  <span>关键词：{query.trim()}</span>
+                  <button
+                    type="button"
+                    aria-label="移除关键词筛选"
+                    onClick={() => setQuery('')}
+                    className="tpr-active-pill-remove"
+                  >
+                    ×
+                  </button>
+                </span>
+              ) : null}
+              {statusFilter !== 'all' ? (
+                <span className="tpr-active-pill">
+                  <span>形态：{STATUS_FILTERS.find((f) => f.value === statusFilter)?.label}</span>
+                  <button
+                    type="button"
+                    aria-label="移除形态筛选"
+                    onClick={() => setStatusFilter('all')}
+                    className="tpr-active-pill-remove"
+                  >
+                    ×
+                  </button>
+                </span>
+              ) : null}
+              {progressFilter !== 'all' ? (
+                <span className="tpr-active-pill">
+                  <span>
+                    进度：{PROGRESS_FILTERS.find((f) => f.value === progressFilter)?.label}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="移除进度筛选"
+                    onClick={() => setProgressFilter('all')}
+                    className="tpr-active-pill-remove"
+                  >
+                    ×
+                  </button>
+                </span>
+              ) : null}
+              {onlyTranslated ? (
+                <span className="tpr-active-pill">
+                  <span>仅看译文</span>
+                  <button
+                    type="button"
+                    aria-label="移除仅看译文筛选"
+                    onClick={() => setOnlyTranslated(false)}
+                    className="tpr-active-pill-remove"
+                  >
+                    ×
+                  </button>
+                </span>
+              ) : null}
+              {!showR18 ? (
+                <span className="tpr-active-pill">
+                  <span>已隐藏 R18</span>
+                  <button
+                    type="button"
+                    aria-label="恢复显示 R18"
+                    onClick={() => setShowR18(true)}
+                    className="tpr-active-pill-remove"
+                  >
+                    ×
+                  </button>
+                </span>
+              ) : null}
+            </div>
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="whitespace-nowrap border-0 bg-transparent p-0 text-[12.5px] font-medium text-[var(--tpr-accent-text)] hover:underline"
+            >
+              清空全部筛选
+            </button>
+          </div>
+        ) : null}
+      </section>
+
+      {/* ==================== 区块三：双视图书库列表 ==================== */}
+      {status === 'loading' ? (
+        <div className="tpr-paper-card p-8 text-center text-[13.5px] text-[var(--tpr-muted)]">
+          书库载入中…
+        </div>
+      ) : null}
+
+      {status === 'ready' && !snapshot ? (
+        <div className="tpr-paper-card flex flex-col items-center gap-3 p-10 text-center">
+          <div className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--tpr-border)] bg-[var(--tpr-surface-warm)] text-[var(--tpr-muted)]">
+            <svg
+              className="h-5 w-5"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.7"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
+            </svg>
+          </div>
+          <div>
+            <h2 className="tpr-font-display m-0 text-[18px] font-bold text-[var(--tpr-fg)]">
+              还没有导入数据库
+            </h2>
+            <p className="mt-1 mb-0 text-[13.5px] text-[var(--tpr-muted)]">
+              先去首页拖入一个 .tpr 数据库包，或从 GitHub 下载书库。
+            </p>
+          </div>
+          <Link to="/import" className="tpr-btn-primary mt-1 min-h-[36px] px-4 text-[13px]">
+            前往导入数据库
+          </Link>
+        </div>
+      ) : null}
+
+      {status === 'ready' && snapshot && articles.length === 0 ? (
+        <div className="tpr-paper-card flex flex-col items-center gap-3 p-10 text-center">
+          <div className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--tpr-border)] bg-[var(--tpr-surface-warm)] text-[var(--tpr-muted)]">
+            <svg
+              className="h-5 w-5"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.7"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
+              <line x1="9" y1="10" x2="15" y2="10" />
+            </svg>
+          </div>
+          <div>
+            <h2 className="tpr-font-display m-0 text-[18px] font-bold text-[var(--tpr-fg)]">
+              {hasActiveFilters ? '未找到匹配的馆藏作品' : '这个数据库还没有文章'}
+            </h2>
+            <p className="mt-1 mb-0 text-[13.5px] text-[var(--tpr-muted)]">
+              {hasActiveFilters
+                ? '当前筛选或过滤条件过严，没有符合全部条件的作品。'
+                : '可以在内置编辑器里新建一篇短篇或系列。'}
+            </p>
+          </div>
+          {hasActiveFilters ? (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="tpr-btn-secondary-accent mt-1 min-h-[36px] px-4 text-[13px]"
+            >
+              重置全部筛选
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {snapshot && visibleRows.length > 0 ? (
+        <section aria-label="馆藏作品列表" aria-live="polite" className="flex flex-col gap-4">
+          {viewMode === 'card' ? (
+            <div className="tpr-library-card-grid">
+              {visibleRows.map((row) =>
+                row.kind === 'article' ? (
+                  <LibraryArticleCard
+                    key={row.item.article.id}
+                    article={row.item.article}
+                    position={row.item.position}
+                    snapshot={snapshot}
+                    databaseDir={databaseDir}
+                  />
+                ) : (
+                  <div key={`series:${row.series.id}`} className="col-span-full">
+                    <LibrarySeriesGroup
+                      row={row}
+                      snapshot={snapshot}
+                      databaseDir={databaseDir}
+                      viewMode="card"
+                      expanded={expandedSeries.has(row.series.id)}
+                      onToggle={() => toggleSeries(row.series.id)}
+                    />
+                  </div>
+                ),
+              )}
+            </div>
+          ) : (
+            <div className="flex flex-col gap-3">
+              {visibleRows.map((row) =>
+                row.kind === 'article' ? (
+                  <div key={row.item.article.id} className="tpr-paper-card overflow-hidden">
+                    <LibraryArticleListRow
+                      article={row.item.article}
+                      position={row.item.position}
+                      snapshot={snapshot}
+                      databaseDir={databaseDir}
+                    />
+                  </div>
+                ) : (
+                  <LibrarySeriesGroup
+                    key={`series:${row.series.id}`}
                     row={row}
                     snapshot={snapshot}
-                    toUrl={toUrl}
+                    databaseDir={databaseDir}
+                    viewMode="list"
                     expanded={expandedSeries.has(row.series.id)}
                     onToggle={() => toggleSeries(row.series.id)}
                   />
-                </li>
-              ),
-            )
-          : null}
-      </ul>
+                ),
+              )}
+            </div>
+          )}
+
+          {/* ==================== 区块四：分页控制栏 ==================== */}
+          <nav
+            aria-label="文章库分页"
+            className="flex flex-wrap items-center justify-between gap-4 border-t border-[var(--tpr-border-soft)] pt-3"
+          >
+            <div className="flex flex-wrap items-center gap-3 text-[13px] text-[var(--tpr-muted)]">
+              <span className="tpr-font-mono-num">
+                显示第 {startIndex + 1}–{Math.min(startIndex + visibleRows.length, totalRows)}{' '}
+                项，共 {totalRows} 项
+              </span>
+              <div className="relative flex items-center">
+                <label htmlFor="library-page-size" className="sr-only">
+                  每页显示条数
+                </label>
+                <select
+                  id="library-page-size"
+                  value={pageSize}
+                  onChange={(event) => {
+                    setPageSize(Number(event.target.value));
+                    setPage(1);
+                  }}
+                  aria-label="每页显示条数"
+                  className="tpr-paper-select min-h-[32px] text-[12.5px]"
+                >
+                  <option value={12}>每页 12 项</option>
+                  <option value={24}>每页 24 项</option>
+                  <option value={999}>全部展开</option>
+                </select>
+                <svg
+                  className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-[var(--tpr-muted)]"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <polyline points="6 9 12 15 18 9" />
+                </svg>
+              </div>
+            </div>
+
+            {totalPages > 1 ? (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className="tpr-page-btn"
+                >
+                  上一页
+                </button>
+                <span className="tpr-font-mono-num px-2 text-[12.5px] text-[var(--tpr-muted)]">
+                  {safePage} / {totalPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  className="tpr-page-btn"
+                >
+                  下一页
+                </button>
+              </div>
+            ) : null}
+          </nav>
+        </section>
+      ) : null}
     </div>
   );
 }

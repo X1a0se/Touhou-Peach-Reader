@@ -30,7 +30,11 @@ export interface FeaturedCard {
   kindLabel: string | null;
 }
 
-export function getFeaturedCards(snapshot: DBSnapshot, opts: ViewOptions, page: FeaturedPage): FeaturedCard[] {
+export function getFeaturedCards(
+  snapshot: DBSnapshot,
+  opts: ViewOptions,
+  page: FeaturedPage,
+): FeaturedCard[] {
   const cards: FeaturedCard[] = [];
 
   for (const entry of snapshot.featured) {
@@ -69,7 +73,9 @@ export function getFeaturedCards(snapshot: DBSnapshot, opts: ViewOptions, page: 
           reason: '这篇文章属于某个系列，请到精选系列中查看',
           title: article.title,
           summary: article.summary,
-          cover: article.coverImageId ? resolveImageRef(snapshot, opts, article.coverImageId) : null,
+          cover: article.coverImageId
+            ? resolveImageRef(snapshot, opts, article.coverImageId)
+            : null,
           tags: resolveTags(snapshot, [...article.characterTagIds, ...article.plotTagIds]),
           r18: hasR18PlotTag(snapshot, article.plotTagIds),
           to: `/article/${article.id}`,

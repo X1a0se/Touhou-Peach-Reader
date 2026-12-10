@@ -1,19 +1,11 @@
 import type { AppSettings, Services, SettingsPatch } from '@tpr/core';
 import { DEFAULT_SETTINGS } from '@tpr/core';
-import {
-  createContext,
-  type ReactNode,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-} from 'react';
+import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from 'react';
 import { useServices } from '../context.js';
-import { READING_FONT_STACKS, fontStack, syncFontFaces } from '../fonts/fonts.js';
+import { fontStack, READING_FONT_STACKS, syncFontFaces } from '../fonts/fonts.js';
 import { applyAppearance, applyReadingTypography, resolveDark } from './appearance.js';
 
-export { READING_FONT_STACKS };
-export { resolveDark };
+export { READING_FONT_STACKS, resolveDark };
 
 export interface SettingsState {
   settings: AppSettings;
@@ -86,17 +78,10 @@ export function SettingsProvider({
     };
   }, [services, settings.fonts]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: fontRevision 变化表示自定义字体已加载，需重新应用排版变量
   useEffect(() => {
     applyReadingTypography(settings.reading, fontStack(settings.reading));
-  }, [
-    settings.reading.fontFamily,
-    settings.reading.customFontId,
-    settings.reading.fontSize,
-    settings.reading.lineHeight,
-    settings.reading.paragraphSpacing,
-    settings.fonts,
-    fontRevision,
-  ]);
+  }, [settings.reading, fontRevision]);
 
   const save = async (patch: SettingsPatch): Promise<void> => {
     const next = await services.settings.save(patch);

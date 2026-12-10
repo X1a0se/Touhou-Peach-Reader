@@ -1,7 +1,7 @@
 import { makeArticle, makeDatabase, makeSeries } from '@tpr/schema/testing';
 import { describe, expect, it } from 'vitest';
 import { toSnapshot } from '../src/db/snapshot.js';
-import { randomOne, tenPull, type Rng } from '../src/random/index.js';
+import { type Rng, randomOne, tenPull } from '../src/random/index.js';
 
 /** 固定序列 rng，循环使用。 */
 const seq = (values: number[]): Rng => {
@@ -20,7 +20,11 @@ function seriesDb(seriesCount: number, each: number, shorts: number) {
     const id = `s_${String(s).padStart(16, '0')}`;
     const ids = [];
     for (let a = 0; a < each; a += 1) {
-      const article = makeArticle({ id: `a_${s}${String(a).padStart(15, '0')}`, type: 'series-entry', seriesId: id });
+      const article = makeArticle({
+        id: `a_${s}${String(a).padStart(15, '0')}`,
+        type: 'series-entry',
+        seriesId: id,
+      });
       articles.push(article);
       ids.push(article.id);
     }
@@ -37,7 +41,9 @@ describe('randomOne', () => {
     const empty = toSnapshot(makeDatabase({ articles: [] }));
     expect(randomOne(empty)).toBeNull();
 
-    const single = toSnapshot(makeDatabase({ articles: [makeArticle({ id: 'a_0000000000000001' })] }));
+    const single = toSnapshot(
+      makeDatabase({ articles: [makeArticle({ id: 'a_0000000000000001' })] }),
+    );
     expect(randomOne(single)?.id).toBe('a_0000000000000001');
 
     const many = seriesDb(2, 2, 3);
@@ -53,7 +59,9 @@ describe('tenPull', () => {
     const rng = Math.random;
     for (let i = 0; i < 1000; i += 1) {
       const { picks } = tenPull(snapshot, rng, 10);
-      const seriesIds = picks.map((article) => article.seriesId).filter((id): id is string => Boolean(id));
+      const seriesIds = picks
+        .map((article) => article.seriesId)
+        .filter((id): id is string => Boolean(id));
       expect(new Set(seriesIds).size).toBe(seriesIds.length);
       const ids = picks.map((article) => article.id);
       expect(new Set(ids).size).toBe(ids.length);

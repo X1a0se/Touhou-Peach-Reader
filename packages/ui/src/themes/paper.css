@@ -1,9 +1,9 @@
 /* 纸本书斋（paper）：安静、像在翻书 */
 
-[data-style='paper'] {
+[data-style="paper"] {
   --radius: 0.25rem;
   --border-width: 1px;
-  --font-heading: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'STSong', 'SimSun', serif;
+  --font-heading: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", serif;
   --dur-fast: 120ms;
   --dur-base: 220ms;
   --dur-slow: 320ms;
@@ -20,7 +20,7 @@
   --shadow-card: none;
 }
 
-[data-style='paper'].dark {
+[data-style="paper"].dark {
   --background: #1c1815;
   --foreground: #ebe7df;
   --surface: #24201d;
@@ -34,7 +34,7 @@
 
 /* 桃夭 */
 
-[data-style='paper'][data-palette='peach'] {
+[data-style="paper"][data-palette="peach"] {
   --primary: #a93146;
   --primary-foreground: #fefdfc;
   --accent: #ba4254;
@@ -42,7 +42,7 @@
   --ring: #ba42548c;
 }
 
-[data-style='paper'][data-palette='peach'].dark {
+[data-style="paper"][data-palette="peach"].dark {
   --primary: #ff9daa;
   --primary-foreground: #171310;
   --accent: #f57785;
@@ -52,7 +52,7 @@
 
 /* 竹青 */
 
-[data-style='paper'][data-palette='bamboo'] {
+[data-style="paper"][data-palette="bamboo"] {
   --primary: #247448;
   --primary-foreground: #fefdfc;
   --accent: #358356;
@@ -60,7 +60,7 @@
   --ring: #3583568c;
 }
 
-[data-style='paper'][data-palette='bamboo'].dark {
+[data-style="paper"][data-palette="bamboo"].dark {
   --primary: #91dfad;
   --primary-foreground: #171310;
   --accent: #6bb888;
@@ -70,7 +70,7 @@
 
 /* 月白 */
 
-[data-style='paper'][data-palette='moon'] {
+[data-style="paper"][data-palette="moon"] {
   --primary: #2e6896;
   --primary-foreground: #fefdfc;
   --accent: #3d77a5;
@@ -78,7 +78,7 @@
   --ring: #3d77a58c;
 }
 
-[data-style='paper'][data-palette='moon'].dark {
+[data-style="paper"][data-palette="moon"].dark {
   --primary: #95d2ff;
   --primary-foreground: #171310;
   --accent: #70abdc;
@@ -88,7 +88,7 @@
 
 /* 绯红 */
 
-[data-style='paper'][data-palette='scarlet'] {
+[data-style="paper"][data-palette="scarlet"] {
   --primary: #b51f1f;
   --primary-foreground: #fefdfc;
   --accent: #c7332f;
@@ -96,7 +96,7 @@
   --ring: #c7332f8c;
 }
 
-[data-style='paper'][data-palette='scarlet'].dark {
+[data-style="paper"][data-palette="scarlet"].dark {
   --primary: #ff9587;
   --primary-foreground: #171310;
   --accent: #ff6d62;
@@ -106,7 +106,7 @@
 
 /* 墨染 */
 
-[data-style='paper'][data-palette='ink'] {
+[data-style="paper"][data-palette="ink"] {
   --primary: #262e3d;
   --primary-foreground: #fefdfc;
   --accent: #454d5e;
@@ -114,7 +114,7 @@
   --ring: #454d5e8c;
 }
 
-[data-style='paper'][data-palette='ink'].dark {
+[data-style="paper"][data-palette="ink"].dark {
   --primary: #c7d1e5;
   --primary-foreground: #171310;
   --accent: #959fb2;

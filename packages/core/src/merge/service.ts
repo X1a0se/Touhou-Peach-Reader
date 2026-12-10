@@ -177,7 +177,10 @@ export function createMergeService(platform: Platform, library: Library): MergeS
       for (const article of db.articles) {
         let text = markdown.get(article.id);
         if (text === undefined) {
-          const file = typeof article.content === 'object' && article.content !== null ? article.content.file : '';
+          const file =
+            typeof article.content === 'object' && article.content !== null
+              ? article.content.file
+              : '';
           if (file) {
             try {
               text = await platform.fs.readText(io.join(dir, file));
@@ -215,13 +218,15 @@ export function createMergeService(platform: Platform, library: Library): MergeS
       const baseSide: MergeSide = {
         snapshot: baseSnapshot,
         hashImage: (imageId) => Promise.resolve(baseHashes.get(imageId) ?? null),
-        hashArticleContent: (articleId) => Promise.resolve(baseContentHashes.get(articleId) ?? null),
+        hashArticleContent: (articleId) =>
+          Promise.resolve(baseContentHashes.get(articleId) ?? null),
         warnings: [],
       };
       const incomingSide: MergeSide = {
         snapshot,
         hashImage: (imageId) => Promise.resolve(incomingHashes.get(imageId) ?? null),
-        hashArticleContent: (articleId) => Promise.resolve(incomingContentHashes.get(articleId) ?? null),
+        hashArticleContent: (articleId) =>
+          Promise.resolve(incomingContentHashes.get(articleId) ?? null),
         content: incomingContents,
         warnings,
       };
@@ -252,7 +257,10 @@ export function createMergeService(platform: Platform, library: Library): MergeS
       if (!library.current()) await library.restore();
       const current = library.current();
       if (!current) throw new Error('尚未打开数据库，无法合并');
-      if (current.databaseId !== preview.target.databaseId || library.revision !== preview.target.revision) {
+      if (
+        current.databaseId !== preview.target.databaseId ||
+        library.revision !== preview.target.revision
+      ) {
         throw new Error('合并预览已过期：当前库已变化（或已切换数据库），请重新选择文件后再合并');
       }
 
@@ -274,7 +282,9 @@ export function createMergeService(platform: Platform, library: Library): MergeS
         run.progress(index + 1, contentIds.length);
       }
       if (missing.length > 0) {
-        throw new Error(`对方数据库里读不到这些文章的正文，无法采用对方版本：${missing.join('、')}`);
+        throw new Error(
+          `对方数据库里读不到这些文章的正文，无法采用对方版本：${missing.join('、')}`,
+        );
       }
 
       // 2. 图片：新增/更新/裁决为采用对方的，直接以文件为来源写进 BLOB
@@ -286,7 +296,9 @@ export function createMergeService(platform: Platform, library: Library): MergeS
         run.progress(index + 1, imageIds.length);
       }
       if (missingImages.length > 0) {
-        throw new Error(`对方数据库里缺少这些图片的文件，无法采用对方版本：${missingImages.join('、')}`);
+        throw new Error(
+          `对方数据库里缺少这些图片的文件，无法采用对方版本：${missingImages.join('、')}`,
+        );
       }
 
       // 3. 一次事务：实体差异 + 正文 UPSERT + 图片 BLOB

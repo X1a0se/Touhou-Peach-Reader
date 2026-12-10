@@ -12,6 +12,7 @@ import type {
   IZip,
   Platform,
   RejectedEntry,
+  SqlBulkOptions,
   SqlBulkResult,
   SqlBulkStatement,
   SqlRow,
@@ -21,7 +22,6 @@ import type {
   ZipCreateResult,
   ZipExtractOptions,
   ZipExtractResult,
-  SqlBulkOptions,
 } from '@tpr/platform';
 import { mapNativeError, PlatformError } from '@tpr/platform';
 

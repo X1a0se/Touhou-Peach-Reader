@@ -14,6 +14,7 @@ export const ZIP_LIMITS: ZipLimits = {
 
 export type PathCheck = { ok: true; path: string } | { ok: false; reason: string };
 
+// biome-ignore lint/suspicious/noControlCharactersInRegex: 刻意拦截路径中的 ASCII 控制字符
 const CONTROL = /[\u0000-\u001f]/;
 
 export function safeEntryPath(entry: string): PathCheck {

@@ -40,7 +40,11 @@ export function CompressImagesSwitch({ compact = false, className }: CompressIma
       )}
     >
       <span className="flex min-w-0 flex-col gap-0.5">
-        <span className={compact ? 'text-xs font-medium text-foreground' : 'text-sm font-medium text-foreground'}>
+        <span
+          className={
+            compact ? 'text-xs font-medium text-foreground' : 'text-sm font-medium text-foreground'
+          }
+        >
           压缩上传图片
         </span>
         <span className="text-xs text-muted-foreground">

@@ -123,9 +123,7 @@ function asPalette(value: unknown): PaletteId {
 }
 
 function asUiStyle(value: unknown): UiStyleId {
-  return (UI_STYLES as readonly string[]).includes(String(value))
-    ? (value as UiStyleId)
-    : 'paper';
+  return (UI_STYLES as readonly string[]).includes(String(value)) ? (value as UiStyleId) : 'paper';
 }
 
 function parseWallpaper(value: unknown): WallpaperSettings {

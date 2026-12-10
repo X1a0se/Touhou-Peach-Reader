@@ -1,5 +1,13 @@
 import type { BlockedTagView } from '@tpr/core';
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 import { useServices } from '../context.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
 
@@ -25,6 +33,7 @@ export function BlocklistProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(() => setVersion((value) => value + 1), []);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: databaseId 变化时需重新加载屏蔽列表
   useEffect(() => {
     let cancelled = false;
     setReady(false);
@@ -70,6 +79,7 @@ export function BlocklistProvider({ children }: { children: ReactNode }) {
     refresh();
   }, [services, refresh]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: version 用于在屏蔽名单变化后重算
   const tags = useMemo(
     () => services.blocklist.list(snapshot),
     // version 用于在屏蔽名单变化后重算

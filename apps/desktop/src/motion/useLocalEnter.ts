@@ -60,7 +60,9 @@ export function useEntryMotion(
  * 只动 opacity 与 transform，不设持久 fill，也不监听动画结束驱动业务；
  * 无 Element.animate 时直接显示，减少动效时传 null 即可（调用方经 resolveEntryMotion 判断）。
  */
-export function useLocalEnter<T extends HTMLElement>(motion: LocalEnter | null): RefObject<T | null> {
+export function useLocalEnter<T extends HTMLElement>(
+  motion: LocalEnter | null,
+): RefObject<T | null> {
   const ref = useRef<T | null>(null);
 
   useEffect(() => {

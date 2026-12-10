@@ -45,9 +45,14 @@ export interface Favorites {
 const EMPTY: FavoritesState = { articles: [], series: [] };
 
 function normalizeState(value: unknown): FavoritesState {
-  const favorites = (value as { favorites?: unknown } | null)?.favorites as Partial<FavoritesState> | null | undefined;
+  const favorites = (value as { favorites?: unknown } | null)?.favorites as
+    | Partial<FavoritesState>
+    | null
+    | undefined;
   const pick = (input: unknown): string[] =>
-    Array.isArray(input) ? [...new Set(input.filter((item): item is string => typeof item === 'string'))] : [];
+    Array.isArray(input)
+      ? [...new Set(input.filter((item): item is string => typeof item === 'string'))]
+      : [];
   return { articles: pick(favorites?.articles), series: pick(favorites?.series) };
 }
 
@@ -88,7 +93,8 @@ export function createFavorites(platform: Platform, databaseId: () => string | n
     }
   }
 
-  const listOf = (kind: FavoriteKind): string[] => (kind === 'article' ? state.articles : state.series);
+  const listOf = (kind: FavoriteKind): string[] =>
+    kind === 'article' ? state.articles : state.series;
 
   return {
     get revision() {
@@ -138,7 +144,10 @@ export function createFavorites(platform: Platform, databaseId: () => string | n
             id,
             title: article?.title ?? id,
             summary: article?.summary ?? '',
-            tags: article && snapshot ? resolveTags(snapshot, [...article.characterTagIds, ...article.plotTagIds]) : [],
+            tags:
+              article && snapshot
+                ? resolveTags(snapshot, [...article.characterTagIds, ...article.plotTagIds])
+                : [],
             r18: article && snapshot ? hasR18PlotTag(snapshot, article.plotTagIds) : false,
             to: article ? `/article/${id}` : null,
             stale: !article,
@@ -150,7 +159,10 @@ export function createFavorites(platform: Platform, databaseId: () => string | n
           id,
           title: series?.title ?? id,
           summary: series?.summary ?? '',
-          tags: series && snapshot ? resolveTags(snapshot, [...series.characterTagIds, ...series.plotTagIds]) : [],
+          tags:
+            series && snapshot
+              ? resolveTags(snapshot, [...series.characterTagIds, ...series.plotTagIds])
+              : [],
           r18: series && snapshot ? hasR18PlotTag(snapshot, series.plotTagIds) : false,
           to: series ? `/series/${id}` : null,
           stale: !series,

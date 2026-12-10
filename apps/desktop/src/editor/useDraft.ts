@@ -2,11 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createDraftEnvelope,
   createDraftStore,
-  newDraftId,
-  stableSerialize,
   type DraftEnvelope,
   type DraftKind,
   type DraftStore,
+  newDraftId,
+  stableSerialize,
 } from './drafts.js';
 
 /** 每个面板一个 store；databaseId 变了自动换桶 */
@@ -116,6 +116,7 @@ export function useDraftAutosave(options: DraftAutosaveOptions): { error: string
   const timerRef = useRef<number | null>(null);
 
   // 换草稿时重置「已保存」标记
+  // biome-ignore lint/correctness/useExhaustiveDependencies: draftId 变化时需重置已保存标记
   useEffect(() => {
     savedRef.current = null;
   }, [draftId]);
@@ -128,7 +129,8 @@ export function useDraftAutosave(options: DraftAutosaveOptions): { error: string
     // 回到编辑前状态：删除已存在的编辑草稿，不再写入
     if (current.baseline !== null && current.serialized === current.baseline) {
       const exists =
-        savedRef.current !== null || current.store.list().some((draft) => draft.id === current.draftId);
+        savedRef.current !== null ||
+        current.store.list().some((draft) => draft.id === current.draftId);
       savedRef.current = current.serialized;
       if (exists) {
         try {
@@ -161,6 +163,7 @@ export function useDraftAutosave(options: DraftAutosaveOptions): { error: string
     }
   }, []);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: baselineKey 变化时需重新评估是否自动保存
   useEffect(() => {
     if (!enabled || !store || !draftId || serialized === null) return;
     if (serialized === savedRef.current) return;

@@ -1,11 +1,11 @@
 import type { Platform } from '@tpr/platform';
+import { type BlocklistService, createBlocklist } from './blocklist.js';
 import { createLibrary, type Library } from './db/library.js';
 import { createEditor, type Editor } from './editor/index.js';
-import { createBlocklist, type BlocklistService } from './blocklist.js';
 import { createFavorites, type Favorites } from './favorites.js';
 import { createGitHubService, type GitHubService } from './github/client.js';
-import { createReading, type ReadingService } from './reading.js';
 import { createMergeService, type MergeService } from './merge/service.js';
+import { createReading, type ReadingService } from './reading.js';
 import { createSearchService, type SearchService } from './search/service.js';
 import { createSettings, type SettingsService } from './settings/index.js';
 import { getName, getVersion } from './version.js';

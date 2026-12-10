@@ -4,8 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { createServices } from '../src/create.js';
 import { createContentStore } from '../src/db/content-store.js';
 import { normalizeDatabase } from '../src/db/normalize.js';
-import { databasePathOf, writeSqliteDatabase } from '../src/db/sql/store.js';
 import { toSnapshot } from '../src/db/snapshot.js';
+import { databasePathOf, writeSqliteDatabase } from '../src/db/sql/store.js';
 import { ioFor } from '../src/db/workspace.js';
 import { serializeDatabase, writeDatabaseDir } from '../src/db/write.js';
 import { buildSearchIndex } from '../src/search/build.js';
@@ -359,7 +359,9 @@ describe('search service（导入后的真实数据流）', () => {
       true,
     );
     expect(
-      byAuthor.items.every((item) => item.matchedPeople?.some((person) => person.role === 'author')),
+      byAuthor.items.every((item) =>
+        item.matchedPeople?.some((person) => person.role === 'author'),
+      ),
     ).toBe(true);
 
     const byTranslator = await services.search.search('译者乙', { filter: 'translator' });

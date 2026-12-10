@@ -20,7 +20,16 @@ import type {
 } from '@tpr/schema';
 import { isR18Tag, normalizeName } from '@tpr/schema';
 import { R18Badge } from '@tpr/ui';
-import { type Dispatch, type SetStateAction, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type Dispatch,
+  type SetStateAction,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { Link, useSearchParams } from 'react-router';
 import { ArticleOrderPicker } from '../components/ArticleOrderPicker.js';
 import { AuthorPicker } from '../components/AuthorPicker.js';
 import { CompressImagesSwitch } from '../components/CompressImagesSwitch.js';
@@ -28,34 +37,31 @@ import { DraftList } from '../components/DraftList.js';
 import { FeaturedTargetPicker } from '../components/FeaturedTargetPicker.js';
 import { ImageFilePicker } from '../components/ImageFilePicker.js';
 import { ListSearchInput } from '../components/ListSearchInput.js';
-import { RecommendationList } from '../components/Recommendation.js';
 import { R18Field } from '../components/R18Field.js';
+import { RecommendationList } from '../components/Recommendation.js';
 import { ScrollToBottomButton } from '../components/ScrollToBottomButton.js';
-import { SeriesAutoFillFieldPicker, SeriesMetaSyncDialog } from '../components/SeriesMetaSyncDialog.js';
+import {
+  SeriesAutoFillFieldPicker,
+  SeriesMetaSyncDialog,
+} from '../components/SeriesMetaSyncDialog.js';
 import { SeriesPicker } from '../components/SeriesPicker.js';
 import { TagPicker } from '../components/TagPicker.js';
 import { useServices } from '../context.js';
-import { imageSource } from '../lib/images.js';
-import { RecentProvider, useRecent } from '../editor/RecentProvider.js';
-import { articleUsage, seriesUsage } from '../editor/recent.js';
-import { editDraftId, findDraftForTarget, type DraftStore } from '../editor/drafts.js';
-import { formatBytes, prepareImageUpload, uploadNotice } from '../editor/image-upload.js';
+import { type DraftStore, editDraftId, findDraftForTarget } from '../editor/drafts.js';
 import { filterByQuery, joinSearchParts, matchesQuery } from '../editor/filter.js';
+import { formatBytes, prepareImageUpload, uploadNotice } from '../editor/image-upload.js';
 import { IMAGE_ACCEPT, validateImageFile } from '../editor/images.js';
 import {
   computeMetaSyncCandidates,
   groupMetaSyncCandidates,
-  mergeAutoFillFields,
   META_SYNC_FIELD_LABEL,
   type MetaSyncBefore,
   type MetaSyncGroup,
+  mergeAutoFillFields,
   triggeredMetaSyncFields,
 } from '../editor/meta-sync.js';
-import {
-  prefillFromSeries,
-  type SeriesPrefillResult,
-  type SeriesPrefillTrace,
-} from '../editor/series-prefill.js';
+import { RecentProvider, useRecent } from '../editor/RecentProvider.js';
+import { articleUsage, seriesUsage } from '../editor/recent.js';
 import {
   EDITOR_KIND_LABEL,
   EDITOR_KINDS,
@@ -64,13 +70,18 @@ import {
   searchEditor,
   TAG_CATEGORY_LABEL,
 } from '../editor/search.js';
+import {
+  prefillFromSeries,
+  type SeriesPrefillResult,
+  type SeriesPrefillTrace,
+} from '../editor/series-prefill.js';
 import { useDraftAutosave, useDraftBox, useDraftStore } from '../editor/useDraft.js';
+import { imageSource } from '../lib/images.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
-import { editorEnter, type EditorEnter, type EditorEnterKind } from '../motion/editorMotion.js';
+import { type EditorEnter, type EditorEnterKind, editorEnter } from '../motion/editorMotion.js';
 import { useEditorEnter } from '../motion/useEditorEnter.js';
 import { useReducedMotion } from '../motion/useReducedMotion.js';
 import { useSettingsContext } from '../settings/SettingsProvider.js';
-import { useSearchParams } from 'react-router';
 
 type Tab = 'articles' | 'series' | 'authors' | 'tags' | 'images' | 'featured' | 'credits';
 
@@ -84,13 +95,10 @@ const TABS: { key: Tab; label: string }[] = [
   { key: 'credits', label: '鸣谢' },
 ];
 
-const inputClass =
-  'w-full rounded-lg border border-border bg-surface/60 px-3 py-2 text-sm outline-none transition-colors focus:border-accent focus:ring-2 focus:ring-[var(--ring)]';
-const labelClass = 'text-xs font-medium text-muted-foreground';
-const buttonClass =
-  'tpr-pressable rounded-lg border border-border px-3 py-1.5 text-sm transition-colors hover:bg-surface-strong disabled:cursor-not-allowed disabled:opacity-50';
-const primaryClass =
-  'tpr-pressable rounded-lg bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50';
+const inputClass = 'tpr-paper-input';
+const labelClass = 'text-[12px] font-semibold text-[var(--tpr-fg-2)]';
+const buttonClass = 'tpr-btn-ghost min-h-[34px] px-3 text-[13px]';
+const primaryClass = 'tpr-btn-primary min-h-[36px] px-4 text-[13.5px]';
 
 function Field({
   label,
@@ -109,7 +117,7 @@ function Field({
     <label ref={containerRef} className="flex flex-col gap-1.5">
       <span className={labelClass}>{label}</span>
       {children}
-      {hint ? <span className="text-xs text-muted-foreground">{hint}</span> : null}
+      {hint ? <span className="text-[12px] text-[var(--tpr-muted)]">{hint}</span> : null}
     </label>
   );
 }
@@ -153,8 +161,7 @@ function CoverField({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const selected = images.find((image) => image.id === value);
   const loaded = services.library.current();
-  const previewUrl =
-    selected && loaded ? imageSource(services.platform, loaded.dir, selected) : '';
+  const previewUrl = selected && loaded ? imageSource(services.platform, loaded.dir, selected) : '';
 
   const upload = async (file: File): Promise<void> => {
     const invalid = validateImageFile(file);
@@ -192,11 +199,11 @@ function CoverField({
           <img
             src={previewUrl}
             alt={selected?.caption ?? '当前封面'}
-            className="h-10 w-10 shrink-0 rounded-md border border-border object-cover"
+            className="h-10 w-10 shrink-0 rounded-md border border-[var(--tpr-border)] object-cover"
           />
         ) : null}
         <select
-          className={`${inputClass} min-w-0 flex-1`}
+          className="tpr-paper-select min-w-0 flex-1"
           value={value}
           onChange={(event) => onChange(event.target.value)}
         >
@@ -211,9 +218,22 @@ function CoverField({
           type="button"
           disabled={busy || !settingsReady}
           onClick={() => inputRef.current?.click()}
-          className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-primary px-3 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+          className="tpr-btn-secondary-accent min-h-[38px] shrink-0 px-3 text-[13px]"
         >
-          <span aria-hidden>🖼️</span>
+          <svg
+            className="h-4 w-4 shrink-0"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <rect x="3" y="3" width="18" height="18" rx="2" />
+            <circle cx="8.5" cy="8.5" r="1.5" />
+            <polyline points="21 15 16 10 5 21" />
+          </svg>
           {busy ? '上传中…' : value === '' ? '选择封面图片' : '更换封面图片'}
         </button>
         <input
@@ -230,7 +250,7 @@ function CoverField({
         />
       </div>
       <CompressImagesSwitch compact />
-      <span className="text-xs text-muted-foreground">
+      <span className="text-[12px] text-[var(--tpr-muted)]">
         {message ??
           '上传的图片会存进数据库的 images/ 目录，并自动选中；也可在「图片」标签页统一管理。'}
       </span>
@@ -292,12 +312,27 @@ function IllustrationUpload({
           type="button"
           disabled={busy || !settingsReady}
           onClick={() => inputRef.current?.click()}
-          className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-surface/60 px-3 text-sm font-medium transition-colors hover:bg-surface-strong disabled:cursor-not-allowed disabled:opacity-50"
+          className="tpr-btn-ghost min-h-[36px] shrink-0 px-3 text-[13px]"
         >
-          <span aria-hidden>🖼️</span>
+          <svg
+            className="h-4 w-4 shrink-0"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <rect x="3" y="3" width="18" height="18" rx="2" />
+            <circle cx="8.5" cy="8.5" r="1.5" />
+            <polyline points="21 15 16 10 5 21" />
+          </svg>
           {busy ? '上传中…' : '从本机上传插图'}
         </button>
-        <span className="text-xs text-muted-foreground">当前 {value.length} 张</span>
+        <span className="tpr-font-mono-num text-[12px] text-[var(--tpr-muted)]">
+          当前 {value.length} 张
+        </span>
         <input
           ref={inputRef}
           type="file"
@@ -315,7 +350,7 @@ function IllustrationUpload({
         />
       </div>
       <CompressImagesSwitch compact />
-      <span className="text-xs text-muted-foreground">
+      <span className="text-[12px] text-[var(--tpr-muted)]">
         {message ?? '上传的插图会追加到下方「插图」选择中，也可在「图片」标签页统一管理。'}
       </span>
     </div>
@@ -384,7 +419,20 @@ function EditorPageBody() {
 
   if (!snapshot) {
     return (
-      <p className="text-sm text-muted-foreground">还没有导入数据库，先在首页拖入一个 .tpr。</p>
+      <div className="tpr-paper-stage flex flex-wrap items-center justify-between gap-4 p-6">
+        <div className="min-w-0">
+          <h2 className="tpr-font-display m-0 text-[18px] font-bold text-[var(--tpr-fg)]">
+            还没有导入数据库
+          </h2>
+          <p className="mt-1 mb-0 text-[13.5px] text-[var(--tpr-fg-2)]">
+            请先前往「导入数据库」拖入或下载一个 <code className="tpr-inline-code-pill">.tpr</code>{' '}
+            书库包，再使用内置编辑器管理作品与元数据。
+          </p>
+        </div>
+        <Link to="/import" className="tpr-btn-primary shrink-0 no-underline">
+          前往导入书库
+        </Link>
+      </div>
     );
   }
 
@@ -465,137 +513,220 @@ function EditorPageBody() {
     setFocus({ kind: 'articles', id, token: Date.now() });
   };
 
+  const tabCount = (key: Tab): number => {
+    switch (key) {
+      case 'articles':
+        return snapshot.articles.length;
+      case 'series':
+        return snapshot.series.length;
+      case 'authors':
+        return snapshot.authors.length;
+      case 'tags':
+        return snapshot.tags.length;
+      case 'images':
+        return snapshot.images.length;
+      case 'featured':
+        return snapshot.featured.length;
+      case 'credits':
+        return snapshot.credits.length;
+    }
+  };
+
   return (
     <section className="flex flex-col gap-5">
-      <header className="flex flex-col gap-1">
-        <p className="text-[0.68rem] font-semibold tracking-[0.2em] text-accent uppercase">写作</p>
-        <h2 className="text-2xl font-semibold tracking-tight">编辑器</h2>
-        <p className="text-xs text-muted-foreground">
-          所有改动立即写入 workspace/{'{databaseId'}/，重启后保留；每次保存前都会跑一遍校验。
-        </p>
-      </header>
+      {/* Editor Header Bar (matches editor.html) */}
+      <div className="tpr-paper-card flex flex-col gap-4 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="min-w-0">
+            <div className="mb-1 flex items-center gap-2">
+              <span className="tpr-font-mono-num text-[11px] font-semibold tracking-wider text-[var(--tpr-meta)] uppercase">
+                DATABASE EDITOR
+              </span>
+              <span className="text-[var(--tpr-border)]" aria-hidden="true">
+                ·
+              </span>
+              <span className="text-[12px] text-[var(--tpr-muted)]">实时校验写入 · 重启后保留</span>
+            </div>
+            <h1 className="tpr-font-display m-0 text-[24px] leading-tight font-bold text-[var(--tpr-fg)]">
+              数据库编辑器
+            </h1>
+            <p className="mt-1 mb-0 text-[12.5px] text-[var(--tpr-muted)]">
+              管理本地 <code className="tpr-inline-code-pill">.tpr</code>{' '}
+              书库全部实体与关联元数据；所有改动立即写入{' '}
+              <code className="tpr-font-mono-num">workspace/{'{databaseId}'}/</code>。
+            </p>
+          </div>
 
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <Link to="/export" className="tpr-btn-secondary-accent min-h-[36px] no-underline">
+              <svg
+                className="h-4 w-4 shrink-0"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="17 8 12 3 7 8" />
+                <line x1="12" y1="3" x2="12" y2="15" />
+              </svg>
+              <span>导出数据库</span>
+            </Link>
+          </div>
+        </div>
+
+        {/* Global Cross-Tab Search Combobox */}
+        <div className="relative z-20">
+          <div className="relative flex items-center">
+            <svg
+              className="pointer-events-none absolute left-3 h-4 w-4 text-[var(--tpr-muted)]"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="11" cy="11" r="7.5" />
+              <path d="M20 20l-3.8-3.8" />
+            </svg>
+            <input
+              type="text"
+              role="combobox"
+              aria-label="搜索编辑器内容"
+              aria-expanded={searchOpen && Boolean(search)}
+              aria-controls="editor-search-results"
+              aria-activedescendant={
+                searchOpen && hits[activeHit]
+                  ? `editor-hit-${hits[activeHit].kind}-${hits[activeHit].id}`
+                  : undefined
+              }
+              placeholder="搜索文章、系列、作者、标签、图片、推荐语、鸣谢…（不含正文）"
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setSearchOpen(true);
+                setActiveHit(0);
+              }}
+              onFocus={() => setSearchOpen(true)}
+              onBlur={() => setTimeout(() => setSearchOpen(false), 120)}
+              onKeyDown={onSearchKeyDown}
+              className="tpr-paper-input pl-9 text-[13.5px]"
+            />
+          </div>
+          {search && searchOpen ? (
+            <div className="tpr-search-dropdown max-h-[26rem] overflow-auto p-2">
+              <div
+                id="editor-search-results"
+                role="listbox"
+                aria-label="编辑器搜索结果"
+                className="flex flex-col gap-2"
+              >
+                {hits.length === 0 ? (
+                  <p className="m-0 px-3 py-6 text-center text-sm text-[var(--tpr-muted)]">
+                    没有匹配项。
+                  </p>
+                ) : null}
+                {EDITOR_KINDS.map((kind) => {
+                  const group = hits.filter((hit) => hit.kind === kind);
+                  if (group.length === 0) return null;
+                  return (
+                    <div key={kind}>
+                      <p className="m-0 px-2 pb-1 text-[11px] font-semibold tracking-[0.14em] text-[var(--tpr-muted)] uppercase">
+                        {EDITOR_KIND_LABEL[kind]} · {search.totals[kind]}
+                      </p>
+                      <div className="flex flex-col">
+                        {group.map((hit) => {
+                          const index = hits.indexOf(hit);
+                          return (
+                            <div key={`${hit.kind}:${hit.id}`}>
+                              <button
+                                type="button"
+                                role="option"
+                                id={`editor-hit-${hit.kind}-${hit.id}`}
+                                aria-selected={index === activeHit}
+                                aria-label={`打开${EDITOR_KIND_LABEL[hit.kind]}《${hit.label}》`}
+                                onMouseDown={(event) => event.preventDefault()}
+                                onClick={() => pickHit(hit)}
+                                onMouseEnter={() => setActiveHit(index)}
+                                className={`tpr-entity-row py-1.5 ${
+                                  index === activeHit ? 'is-active' : ''
+                                }`}
+                              >
+                                <span className="truncate">{hit.label}</span>
+                                {hit.detail ? (
+                                  <span className="shrink-0 text-xs text-[var(--tpr-muted)]">
+                                    {hit.detail}
+                                  </span>
+                                ) : null}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <p className="m-0 mt-1 border-t border-[var(--tpr-border-soft)] px-2 pt-2 text-xs text-[var(--tpr-muted)]">
+                共 {matched} 项匹配 · ↑↓ 选择，Enter 打开 · 只搜实体字段，不含正文
+              </p>
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      {/* Unified Top Error / Notice Banner */}
       {error ? (
-        <p className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-          {error}
-        </p>
+        <div className="tpr-status-banner tpr-status-banner--danger" role="alert">
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => setError(null)}
+            className="tpr-btn-icon-only h-6 w-6 shrink-0 text-current"
+            aria-label="关闭错误提示"
+          >
+            ✕
+          </button>
+        </div>
       ) : null}
       {notice ? (
         <p
           ref={noticeRef}
           role="status"
-          className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-700 dark:text-emerald-300"
+          className="tpr-status-banner tpr-status-banner--success m-0"
         >
-          {notice}
+          <span>{notice}</span>
         </p>
       ) : null}
 
-      <div className="relative z-20">
-        <input
-          type="text"
-          role="combobox"
-          aria-label="搜索编辑器内容"
-          aria-expanded={searchOpen && Boolean(search)}
-          aria-controls="editor-search-results"
-          aria-activedescendant={
-            searchOpen && hits[activeHit]
-              ? `editor-hit-${hits[activeHit].kind}-${hits[activeHit].id}`
-              : undefined
-          }
-          placeholder="搜索文章、系列、作者、标签、图片、推荐语、鸣谢…（不含正文）"
-          value={query}
-          onChange={(event) => {
-            setQuery(event.target.value);
-            setSearchOpen(true);
-            setActiveHit(0);
-          }}
-          onFocus={() => setSearchOpen(true)}
-          onBlur={() => setTimeout(() => setSearchOpen(false), 120)}
-          onKeyDown={onSearchKeyDown}
-          className={inputClass}
-        />
-        {search && searchOpen ? (
-          <div className="absolute inset-x-0 top-full mt-2 max-h-[26rem] overflow-auto rounded-xl border border-border bg-background p-2 shadow-xl">
-            <div
-              id="editor-search-results"
-              role="listbox"
-              aria-label="编辑器搜索结果"
-              className="flex flex-col gap-2"
+      {/* 7 Entity Workspace Tabs (matches editor.html) */}
+      <div className="tpr-editor-tabs-bar" role="tablist" aria-label="编辑器工作分区">
+        <div className="flex items-center gap-1">
+          {TABS.map((item) => (
+            <button
+              key={item.key}
+              ref={tab === item.key && tabToken > 0 ? activeTabRef : null}
+              type="button"
+              role="tab"
+              aria-selected={tab === item.key}
+              onClick={() => {
+                if (item.key !== tab) setTabToken((value) => value + 1);
+                setTab(item.key);
+                setError(null);
+                setNotice(null);
+              }}
+              className={`tpr-editor-tab-btn ${tab === item.key ? 'is-active' : ''}`}
             >
-              {hits.length === 0 ? (
-                <p className="px-3 py-6 text-center text-sm text-muted-foreground">没有匹配项。</p>
-              ) : null}
-              {EDITOR_KINDS.map((kind) => {
-                const group = hits.filter((hit) => hit.kind === kind);
-                if (group.length === 0) return null;
-                return (
-                  <div key={kind}>
-                    <p className="px-2 pb-1 text-[0.68rem] font-semibold tracking-[0.16em] text-muted-foreground uppercase">
-                      {EDITOR_KIND_LABEL[kind]} · {search.totals[kind]}
-                    </p>
-                    <div className="flex flex-col">
-                      {group.map((hit) => {
-                        const index = hits.indexOf(hit);
-                        return (
-                          <div key={`${hit.kind}:${hit.id}`}>
-                            <button
-                              type="button"
-                              role="option"
-                              id={`editor-hit-${hit.kind}-${hit.id}`}
-                              aria-selected={index === activeHit}
-                              aria-label={`打开${EDITOR_KIND_LABEL[hit.kind]}《${hit.label}》`}
-                              onMouseDown={(event) => event.preventDefault()}
-                              onClick={() => pickHit(hit)}
-                              onMouseEnter={() => setActiveHit(index)}
-                              className={`flex w-full items-center justify-between gap-3 rounded-md px-3 py-1.5 text-left text-sm ${
-                                index === activeHit
-                                  ? 'bg-accent-soft text-accent'
-                                  : 'hover:bg-surface-strong'
-                              }`}
-                            >
-                              <span className="truncate">{hit.label}</span>
-                              {hit.detail ? (
-                                <span className="shrink-0 text-xs text-muted-foreground">
-                                  {hit.detail}
-                                </span>
-                              ) : null}
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-            <p className="border-t border-border px-2 pt-2 text-xs text-muted-foreground">
-              共 {matched} 项匹配 · ↑↓ 选择，Enter 打开 · 只搜实体字段，不含正文
-            </p>
-          </div>
-        ) : null}
-      </div>
-
-      <div className="flex flex-wrap gap-1.5">
-        {TABS.map((item) => (
-          <button
-            key={item.key}
-            ref={tab === item.key && tabToken > 0 ? activeTabRef : null}
-            type="button"
-            onClick={() => {
-              if (item.key !== tab) setTabToken((value) => value + 1);
-              setTab(item.key);
-              setError(null);
-              setNotice(null);
-            }}
-            className={`rounded-full px-3 py-1.5 text-sm transition-colors ${
-              tab === item.key
-                ? 'bg-accent-soft font-medium text-accent ring-1 ring-[var(--ring)]'
-                : 'text-muted-foreground hover:bg-surface-strong hover:text-foreground'
-            }`}
-          >
-            {item.label}
-          </button>
-        ))}
+              <span>{item.label}</span>
+              <span className="tpr-tab-count-pill">{tabCount(item.key)}</span>
+            </button>
+          ))}
+        </div>
       </div>
 
       {tab === 'articles' ? (
@@ -715,20 +846,20 @@ function PanelList<T>({
   empty?: string;
 }) {
   return (
-    <ul className="flex max-h-[28rem] flex-col divide-y divide-border overflow-auto rounded-xl border border-border bg-surface/60">
+    <ul className="tpr-paper-card m-0 flex max-h-[30rem] flex-col gap-0.5 overflow-auto p-1.5">
       {items.length === 0 && empty ? (
-        <li className="px-3 py-6 text-center text-sm text-muted-foreground">{empty}</li>
+        <li className="list-none px-3 py-8 text-center text-[13px] text-[var(--tpr-muted)]">
+          {empty}
+        </li>
       ) : null}
       {items.map((item) => {
         const id = (item as { id: string }).id;
         return (
-          <li key={id}>
+          <li key={id} className="list-none">
             <button
               type="button"
               onClick={() => onSelect(item)}
-              className={`flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm hover:bg-surface-strong ${
-                selectedId === id ? 'bg-muted' : ''
-              }`}
+              className={`tpr-entity-row ${selectedId === id ? 'is-active' : ''}`}
             >
               {render(item)}
             </button>
@@ -768,16 +899,20 @@ function PickerRow({
         ariaLabel={`搜索${title}`}
         placeholder={`搜索${title}…`}
       />
-      <div className="flex max-h-40 flex-wrap gap-x-4 gap-y-1 overflow-auto rounded-md border border-border p-2">
+      <div className="flex max-h-40 flex-wrap gap-x-4 gap-y-1.5 overflow-auto rounded-lg border border-[var(--tpr-border)] bg-[var(--tpr-bg)] p-2.5">
         {options.length === 0 ? (
-          <span className="text-xs text-muted-foreground">还没有可选条目</span>
+          <span className="text-xs text-[var(--tpr-muted)]">还没有可选条目</span>
         ) : visibleOptions.length === 0 ? (
-          <span className="text-xs text-muted-foreground">没有匹配的条目</span>
+          <span className="text-xs text-[var(--tpr-muted)]">没有匹配的条目</span>
         ) : null}
         {visibleOptions.map((option) => (
-          <label key={option.id} className="flex items-center gap-1.5 text-sm">
+          <label
+            key={option.id}
+            className="flex cursor-pointer items-center gap-1.5 text-[13px] text-[var(--tpr-fg)]"
+          >
             <input
               type="checkbox"
+              className="tpr-checkbox h-4 w-4"
               checked={value.includes(option.id)}
               onChange={(event) =>
                 onChange(
@@ -879,7 +1014,9 @@ function ArticlesPanel({
   };
 
   const visible = sortByUpdatedAtDesc(
-    visibleIds ? snapshot.articles.filter((article) => visibleIds.has(article.id)) : snapshot.articles,
+    visibleIds
+      ? snapshot.articles.filter((article) => visibleIds.has(article.id))
+      : snapshot.articles,
   );
 
   const exportMatchedIds = new Set(
@@ -908,7 +1045,7 @@ function ArticlesPanel({
           新建文章
         </button>
         {draftNotice ? (
-          <p className="rounded-md border border-destructive/30 bg-destructive/5 px-2 py-1 text-xs text-destructive">
+          <p className="tpr-status-banner tpr-status-banner--danger px-2.5 py-1.5 text-xs">
             {draftNotice}
           </p>
         ) : null}
@@ -922,8 +1059,8 @@ function ArticlesPanel({
             if (wasOpen) closeForm();
           }}
         />
-        <details className="rounded-md border border-border px-3 py-2 text-sm">
-          <summary className="cursor-pointer select-none text-muted-foreground">
+        <details className="tpr-paper-card tpr-details px-3.5 py-2.5 text-sm">
+          <summary className="cursor-pointer select-none text-[13px] font-medium text-[var(--tpr-fg-2)]">
             多选导出（已选 {picked.size}）
           </summary>
           <div className="mt-2 flex flex-col gap-1.5">
@@ -935,7 +1072,7 @@ function ArticlesPanel({
             />
             <div className="flex max-h-48 flex-col gap-1 overflow-auto">
               {exportVisible.length === 0 ? (
-                <span className="text-xs text-muted-foreground">没有匹配的文章。</span>
+                <span className="text-xs text-[var(--tpr-muted)]">没有匹配的文章。</span>
               ) : null}
               {exportVisible.map((article) => (
                 <label key={article.id} className="flex items-center gap-2">
@@ -969,7 +1106,7 @@ function ArticlesPanel({
               <>
                 <span className="truncate">{article.title}</span>
                 {hasR18PlotTag(snapshot, article.plotTagIds) ? <R18Badge /> : null}
-                <span className="shrink-0 text-xs text-muted-foreground">
+                <span className="shrink-0 text-xs text-[var(--tpr-muted)]">
                   {article.type === 'short'
                     ? '短篇'
                     : position
@@ -994,11 +1131,15 @@ function ArticlesPanel({
           onDraftSaved={box.refresh}
           isDraftDiscarded={box.wasDiscarded}
           onSubmit={async (draft) => {
-            const ok = await run(async () => {
-              await editor.saveArticle(draft);
-              // 保存成功才算「用过」：作者/译者/系列/标签/图片提到各列表最前
-              recent.touchUsage(articleUsage(draft));
-            }, '文章已保存', { kind: 'notice', id: editing?.id ?? 'new' });
+            const ok = await run(
+              async () => {
+                await editor.saveArticle(draft);
+                // 保存成功才算「用过」：作者/译者/系列/标签/图片提到各列表最前
+                recent.touchUsage(articleUsage(draft));
+              },
+              '文章已保存',
+              { kind: 'notice', id: editing?.id ?? 'new' },
+            );
             if (!ok) return;
             if (box.draftId) box.discard(box.draftId);
             closeForm();
@@ -1012,9 +1153,13 @@ function ArticlesPanel({
                   if (!window.confirm(`删除《${editing.title}》？该操作会同时更新系列目录与精选。`))
                     return;
                   const deletedId = editing.id;
-                  const ok = await run(async () => {
-                    await editor.deleteArticle(deletedId);
-                  }, '文章已删除', { kind: 'notice', id: deletedId });
+                  const ok = await run(
+                    async () => {
+                      await editor.deleteArticle(deletedId);
+                    },
+                    '文章已删除',
+                    { kind: 'notice', id: deletedId },
+                  );
                   if (!ok) return;
                   box.discard(editDraftId('article', deletedId));
                   closeForm();
@@ -1023,7 +1168,7 @@ function ArticlesPanel({
           }
         />
       ) : (
-        <p className="rounded-md border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground">
+        <p className="m-0 rounded-xl border border-dashed border-[var(--tpr-border)] bg-[var(--tpr-surface-warm)] px-4 py-10 text-center text-[13.5px] text-[var(--tpr-muted)]">
           从左侧选择一篇文章，或新建一篇。
         </p>
       )}
@@ -1298,7 +1443,7 @@ function ArticleForm({
    * 不会二次覆盖。换系列或选回「不属于系列」时，只撤回「当初是我填的、且用户没改过」的值。
    */
   const changeSeries = (nextId: string): void => {
-    const host = nextId ? snapshot.series.find((series) => series.id === nextId) ?? null : null;
+    const host = nextId ? (snapshot.series.find((series) => series.id === nextId) ?? null) : null;
     const result = prefillFromSeries(
       host,
       { authorIds, translatorIds, coverImageId, sourceUrl },
@@ -1332,7 +1477,7 @@ function ArticleForm({
 
   return (
     <form
-      className="flex flex-col gap-4 rounded-xl border border-border bg-surface/60 p-4"
+      className="tpr-paper-card flex flex-col gap-4 p-5"
       onSubmit={(event) => {
         event.preventDefault();
         setBusy(true);
@@ -1360,7 +1505,7 @@ function ArticleForm({
         </p>
       ) : null}
       {draft ? (
-        <p className="rounded-lg border border-accent/30 bg-accent-soft/20 px-3 py-2 text-xs text-accent">
+        <p className="m-0 rounded-lg border border-[var(--tpr-accent-border)] bg-[var(--tpr-accent-soft)] px-3 py-2 text-xs text-[var(--tpr-accent-text)]">
           已恢复未保存的草稿；保存或取消前，改动会继续自动保留。
         </p>
       ) : null}
@@ -1391,7 +1536,20 @@ function ArticleForm({
             disabled={importBusy || (content === null && !contentLoadFailed)}
             onClick={() => documentInputRef.current?.click()}
           >
-            <span aria-hidden>📄</span> {importBusy ? '导入中…' : '导入 .txt / .docx'}
+            <svg
+              className="h-3.5 w-3.5 shrink-0"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+              <polyline points="14 2 14 8 20 8" />
+            </svg>{' '}
+            {importBusy ? '导入中…' : '导入 .txt / .docx'}
           </button>
           <input
             ref={documentInputRef}
@@ -1420,7 +1578,7 @@ function ArticleForm({
               : '# 标题\n\n正文…'
           }
         />
-        <span className="text-xs text-muted-foreground">
+        <span className="text-xs text-[var(--tpr-muted)]">
           {importNotice ??
             (contentLoadFailed && content === null
               ? '正文读取失败；未修改正文时保存不会覆盖原正文。'
@@ -1432,7 +1590,7 @@ function ArticleForm({
         <div className="flex flex-col gap-1.5">
           <span className={labelClass}>系列</span>
           <SeriesPicker series={seriesOptions} value={seriesId} onChange={changeSeries} />
-          <span className="text-xs text-muted-foreground">
+          <span className="text-xs text-[var(--tpr-muted)]">
             {selectedSeries
               ? position && position.series.id === selectedSeries.id
                 ? `当前为《${selectedSeries.title}》第 ${position.index} 篇（保存不会改变位置）`
@@ -1440,7 +1598,7 @@ function ArticleForm({
               : '不属于系列的文章会保存为短篇'}
           </span>
           {prefillNotice ? (
-            <span className="text-xs text-muted-foreground">{prefillNotice}</span>
+            <span className="text-xs text-[var(--tpr-muted)]">{prefillNotice}</span>
           ) : null}
         </div>
         <Field label="原出处">
@@ -1512,7 +1670,7 @@ function ArticleForm({
         {onDelete ? (
           <button
             type="button"
-            className={`${buttonClass} ml-auto border-destructive/40 text-destructive`}
+            className="tpr-btn-danger ml-auto min-h-[34px] px-3 text-[13px]"
             onClick={() => void onDelete()}
           >
             删除
@@ -1643,7 +1801,7 @@ function SeriesPanel({
           新建系列
         </button>
         {draftNotice ? (
-          <p className="rounded-md border border-destructive/30 bg-destructive/5 px-2 py-1 text-xs text-destructive">
+          <p className="tpr-status-banner tpr-status-banner--danger px-2.5 py-1.5 text-xs">
             {draftNotice}
           </p>
         ) : null}
@@ -1666,7 +1824,7 @@ function SeriesPanel({
             <>
               <span className="truncate">{series.title}</span>
               {hasR18PlotTag(snapshot, series.plotTagIds) ? <R18Badge /> : null}
-              <span className="shrink-0 text-xs text-muted-foreground">
+              <span className="shrink-0 text-xs text-[var(--tpr-muted)]">
                 {series.articleIds.length} 篇
               </span>
             </>
@@ -1688,11 +1846,15 @@ function SeriesPanel({
           isDraftDiscarded={box.wasDiscarded}
           onSubmit={async (draft, items) => {
             let seriesId = '';
-            const ok = await run(async () => {
-              seriesId = await editor.saveSeries(draft);
-              // 保存成功才算「用过」：作者/译者/标签/图片提到各列表最前
-              recent.touchUsage(seriesUsage(draft));
-            }, '系列已保存', { kind: 'notice', id: editing?.id ?? 'new' });
+            const ok = await run(
+              async () => {
+                seriesId = await editor.saveSeries(draft);
+                // 保存成功才算「用过」：作者/译者/标签/图片提到各列表最前
+                recent.touchUsage(seriesUsage(draft));
+              },
+              '系列已保存',
+              { kind: 'notice', id: editing?.id ?? 'new' },
+            );
             if (!ok) return;
             if (box.draftId) box.discard(box.draftId);
             closeForm();
@@ -1715,10 +1877,14 @@ function SeriesPanel({
               ? async () => {
                   if (!window.confirm(`删除《${editing.title}》？系列内文章会变成短篇。`)) return;
                   const deletedId = editing.id;
-                  const ok = await run(async () => {
-                    await editor.deleteSeries(deletedId);
-                    recent.forget([deletedId]);
-                  }, '系列已删除', { kind: 'notice', id: deletedId });
+                  const ok = await run(
+                    async () => {
+                      await editor.deleteSeries(deletedId);
+                      recent.forget([deletedId]);
+                    },
+                    '系列已删除',
+                    { kind: 'notice', id: deletedId },
+                  );
                   if (!ok) return;
                   box.discard(editDraftId('series', deletedId));
                   closeForm();
@@ -1727,7 +1893,7 @@ function SeriesPanel({
           }
         />
       ) : (
-        <p className="rounded-md border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground">
+        <p className="m-0 rounded-xl border border-dashed border-[var(--tpr-border)] bg-[var(--tpr-surface-warm)] px-4 py-10 text-center text-[13.5px] text-[var(--tpr-muted)]">
           从左侧选择一个系列，或新建一个。
         </p>
       )}
@@ -1911,7 +2077,7 @@ function SeriesForm({
 
   return (
     <form
-      className="flex flex-col gap-4 rounded-xl border border-border bg-surface/60 p-4"
+      className="tpr-paper-card flex flex-col gap-4 p-5"
       onSubmit={(event) => {
         event.preventDefault();
         if (pending) return;
@@ -1965,7 +2131,7 @@ function SeriesForm({
         </p>
       ) : null}
       {draft ? (
-        <p className="rounded-lg border border-accent/30 bg-accent/5 px-3 py-2 text-xs text-foreground/80">
+        <p className="m-0 rounded-lg border border-[var(--tpr-accent-border)] bg-[var(--tpr-accent-soft)] px-3 py-2 text-xs text-[var(--tpr-fg-2)]">
           已恢复未保存的草稿；保存或取消前，改动会继续自动保留。
         </p>
       ) : null}
@@ -2008,12 +2174,7 @@ function SeriesForm({
         onOpenArticle={onOpenArticle}
       />
 
-      <AuthorPicker
-        title="作者"
-        authors={authors}
-        value={authorIds}
-        onChange={setAuthorIds}
-      />
+      <AuthorPicker title="作者" authors={authors} value={authorIds} onChange={setAuthorIds} />
       <AuthorPicker
         title="译者"
         authors={translators}
@@ -2054,14 +2215,14 @@ function SeriesForm({
         </Field>
       </div>
 
-      <div className="flex flex-col gap-1.5 rounded-lg border border-border px-3 py-2">
+      <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--tpr-border)] bg-[var(--tpr-bg)] px-3.5 py-2.5">
         <span className={labelClass}>未来加入本系列的文章自动填上</span>
         <SeriesAutoFillFieldPicker
           idPrefix="series-form"
           value={autoFillFields}
           onChange={setAutoFillFields}
         />
-        <p className="text-xs text-muted-foreground">
+        <p className="m-0 text-xs text-[var(--tpr-muted)]">
           只填空字段，不会覆盖文章里已有的值。改动系列字段并保存时会问你现有文章怎么处理。
         </p>
       </div>
@@ -2087,7 +2248,7 @@ function SeriesForm({
         {onDelete ? (
           <button
             type="button"
-            className={`${buttonClass} ml-auto border-destructive/40 text-destructive`}
+            className="tpr-btn-danger ml-auto min-h-[34px] px-3 text-[13px]"
             onClick={() => void onDelete()}
           >
             删除
@@ -2156,12 +2317,15 @@ function AuthorsPanel({
     reduced,
   );
 
-  const authorToPayload = (author: (typeof snapshot.authors)[number]): AuthorDraftPayload => ({
-    canonicalName: author.canonicalName,
-    aliases: author.aliases.join('，'),
-    notes: author.notes ?? '',
-    sourceUrl: author.sourceUrl ?? '',
-  });
+  const authorToPayload = useCallback(
+    (author: (typeof snapshot.authors)[number]): AuthorDraftPayload => ({
+      canonicalName: author.canonicalName,
+      aliases: author.aliases.join('，'),
+      notes: author.notes ?? '',
+      sourceUrl: author.sourceUrl ?? '',
+    }),
+    [],
+  );
 
   const startNew = () => {
     box.start();
@@ -2205,7 +2369,8 @@ function AuthorsPanel({
     setOpenToken((value) => value + 1);
     const existing = findDraftForTarget(store.list(), 'author', author.id);
     box.activate(existing?.id ?? editDraftId('author', author.id));
-    const payload = (existing?.payload as AuthorDraftPayload | undefined) ?? authorToPayload(author);
+    const payload =
+      (existing?.payload as AuthorDraftPayload | undefined) ?? authorToPayload(author);
     setEditing({ ...payload, id: author.id });
     setDraftNotice(null);
   };
@@ -2225,8 +2390,10 @@ function AuthorsPanel({
   const baselinePayload = useMemo<AuthorDraftPayload>(() => {
     if (!editing?.id) return { canonicalName: '', aliases: '', notes: '', sourceUrl: '' };
     const author = snapshot.authors.find((item) => item.id === editing.id);
-    return author ? authorToPayload(author) : { canonicalName: '', aliases: '', notes: '', sourceUrl: '' };
-  }, [editing?.id, snapshot.authors]);
+    return author
+      ? authorToPayload(author)
+      : { canonicalName: '', aliases: '', notes: '', sourceUrl: '' };
+  }, [editing?.id, snapshot.authors, authorToPayload]);
 
   const closeForm = () => {
     setEditing(null);
@@ -2255,7 +2422,7 @@ function AuthorsPanel({
           新建作者
         </button>
         {draftNotice ? (
-          <p className="rounded-md border border-destructive/30 bg-destructive/5 px-2 py-1 text-xs text-destructive">
+          <p className="tpr-status-banner tpr-status-banner--danger px-2.5 py-1.5 text-xs">
             {draftNotice}
           </p>
         ) : null}
@@ -2277,7 +2444,7 @@ function AuthorsPanel({
           render={(author) => (
             <>
               <span className="truncate">{author.canonicalName}</span>
-              <span className="shrink-0 text-xs text-muted-foreground">
+              <span className="shrink-0 text-xs text-[var(--tpr-muted)]">
                 {author.aliases.length} 别名
               </span>
             </>
@@ -2287,22 +2454,26 @@ function AuthorsPanel({
 
       {editing ? (
         <form
-          className="flex flex-col gap-4 rounded-xl border border-border bg-surface/60 p-4"
+          className="tpr-paper-card flex flex-col gap-4 p-5"
           onSubmit={(event) => {
             event.preventDefault();
             void (async () => {
-              const ok = await run(async () => {
-                await editor.saveAuthor({
-                  ...(editing.id ? { id: editing.id } : {}),
-                  canonicalName: editing.canonicalName,
-                  aliases: editing.aliases
-                    .split(/[，,、\n]/)
-                    .map((item) => item.trim())
-                    .filter(Boolean),
-                  notes: editing.notes,
-                  sourceUrl: editing.sourceUrl,
-                });
-              }, '作者已保存', { kind: 'notice', id: editing.id ?? 'new' });
+              const ok = await run(
+                async () => {
+                  await editor.saveAuthor({
+                    ...(editing.id ? { id: editing.id } : {}),
+                    canonicalName: editing.canonicalName,
+                    aliases: editing.aliases
+                      .split(/[，,、\n]/)
+                      .map((item) => item.trim())
+                      .filter(Boolean),
+                    notes: editing.notes,
+                    sourceUrl: editing.sourceUrl,
+                  });
+                },
+                '作者已保存',
+                { kind: 'notice', id: editing.id ?? 'new' },
+              );
               if (!ok) return;
               if (box.draftId) box.discard(box.draftId);
               closeForm();
@@ -2355,16 +2526,20 @@ function AuthorsPanel({
             {editing.id ? (
               <button
                 type="button"
-                className={`${buttonClass} ml-auto border-destructive/40 text-destructive`}
+                className="tpr-btn-danger ml-auto min-h-[34px] px-3 text-[13px]"
                 onClick={() => {
                   if (!window.confirm('删除作者会从所有文章/系列中移除引用，继续？')) return;
                   const deletedId = editing.id;
                   if (!deletedId) return;
                   void (async () => {
-                    const ok = await run(async () => {
-                      await editor.deleteAuthor(deletedId);
-                      recent.forget([deletedId]);
-                    }, '作者已删除', { kind: 'notice', id: deletedId });
+                    const ok = await run(
+                      async () => {
+                        await editor.deleteAuthor(deletedId);
+                        recent.forget([deletedId]);
+                      },
+                      '作者已删除',
+                      { kind: 'notice', id: deletedId },
+                    );
                     if (!ok) return;
                     box.discard(editDraftId('author', deletedId));
                     closeForm();
@@ -2377,7 +2552,7 @@ function AuthorsPanel({
           </div>
         </form>
       ) : (
-        <p className="rounded-md border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground">
+        <p className="m-0 rounded-xl border border-dashed border-[var(--tpr-border)] bg-[var(--tpr-surface-warm)] px-4 py-10 text-center text-[13.5px] text-[var(--tpr-muted)]">
           从左侧选择作者，或新建。
         </p>
       )}
@@ -2431,11 +2606,14 @@ function TagsPanel({
       : snapshot.tags.filter((tag) => filter === 'all' || tag.category === filter),
   );
 
-  const tagToPayload = (tag: Tag): TagDraftPayload => ({
-    category: tag.category,
-    name: tag.name,
-    aliases: tag.aliases?.join('，') ?? '',
-  });
+  const tagToPayload = useCallback(
+    (tag: Tag): TagDraftPayload => ({
+      category: tag.category,
+      name: tag.name,
+      aliases: tag.aliases?.join('，') ?? '',
+    }),
+    [],
+  );
 
   const startNew = () => {
     box.start();
@@ -2489,16 +2667,14 @@ function TagsPanel({
 
   const draftPayload = useMemo<TagDraftPayload | null>(
     () =>
-      editing
-        ? { category: editing.category, name: editing.name, aliases: editing.aliases }
-        : null,
+      editing ? { category: editing.category, name: editing.name, aliases: editing.aliases } : null,
     [editing],
   );
   const baselinePayload = useMemo<TagDraftPayload>(() => {
     if (!editing?.id) return { category: 'character', name: '', aliases: '' };
     const tag = snapshot.tags.find((item) => item.id === editing.id);
     return tag ? tagToPayload(tag) : { category: 'character', name: '', aliases: '' };
-  }, [editing?.id, snapshot.tags]);
+  }, [editing?.id, snapshot.tags, tagToPayload]);
 
   useFocusJump(focus, openExisting);
 
@@ -2534,7 +2710,7 @@ function TagsPanel({
           合并标签…
         </button>
         {draftNotice ? (
-          <p className="rounded-md border border-destructive/30 bg-destructive/5 px-2 py-1 text-xs text-destructive">
+          <p className="tpr-status-banner tpr-status-banner--danger px-2.5 py-1.5 text-xs">
             {draftNotice}
           </p>
         ) : null}
@@ -2568,7 +2744,7 @@ function TagsPanel({
             <>
               <span className="truncate">{tag.name}</span>
               {tag.category === 'plot' && isR18Tag(tag) ? <R18Badge /> : null}
-              <span className="shrink-0 text-xs text-muted-foreground">
+              <span className="shrink-0 text-xs text-[var(--tpr-muted)]">
                 {TAG_CATEGORY_LABEL[tag.category]}
               </span>
             </>
@@ -2585,21 +2761,25 @@ function TagsPanel({
         />
       ) : editing ? (
         <form
-          className="flex flex-col gap-4 rounded-xl border border-border bg-surface/60 p-4"
+          className="tpr-paper-card flex flex-col gap-4 p-5"
           onSubmit={(event) => {
             event.preventDefault();
             void (async () => {
-              const ok = await run(async () => {
-                await editor.saveTag({
-                  ...(editing.id ? { id: editing.id } : {}),
-                  category: editing.category,
-                  name: editing.name,
-                  aliases: editing.aliases
-                    .split(/[，,、\n]/)
-                    .map((item) => item.trim())
-                    .filter(Boolean),
-                });
-              }, '标签已保存', { kind: 'notice', id: editing.id ?? 'new' });
+              const ok = await run(
+                async () => {
+                  await editor.saveTag({
+                    ...(editing.id ? { id: editing.id } : {}),
+                    category: editing.category,
+                    name: editing.name,
+                    aliases: editing.aliases
+                      .split(/[，,、\n]/)
+                      .map((item) => item.trim())
+                      .filter(Boolean),
+                  });
+                },
+                '标签已保存',
+                { kind: 'notice', id: editing.id ?? 'new' },
+              );
               if (!ok) return;
               if (box.draftId) box.discard(box.draftId);
               closeForm();
@@ -2651,16 +2831,20 @@ function TagsPanel({
             {editing.id ? (
               <button
                 type="button"
-                className={`${buttonClass} ml-auto border-destructive/40 text-destructive`}
+                className="tpr-btn-danger ml-auto min-h-[34px] px-3 text-[13px]"
                 onClick={() => {
                   if (!window.confirm('删除标签会从所有文章/系列中移除引用，继续？')) return;
                   const deletedId = editing.id;
                   if (!deletedId) return;
                   void (async () => {
-                    const ok = await run(async () => {
-                      await editor.deleteTag(deletedId);
-                      recent.forget([deletedId]);
-                    }, '标签已删除', { kind: 'notice', id: deletedId });
+                    const ok = await run(
+                      async () => {
+                        await editor.deleteTag(deletedId);
+                        recent.forget([deletedId]);
+                      },
+                      '标签已删除',
+                      { kind: 'notice', id: deletedId },
+                    );
                     if (!ok) return;
                     box.discard(editDraftId('tag', deletedId));
                     closeForm();
@@ -2673,7 +2857,7 @@ function TagsPanel({
           </div>
         </form>
       ) : (
-        <p className="rounded-md border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground">
+        <p className="m-0 rounded-xl border border-dashed border-[var(--tpr-border)] bg-[var(--tpr-surface-warm)] px-4 py-10 text-center text-[13.5px] text-[var(--tpr-muted)]">
           从左侧选择标签，或新建。
         </p>
       )}
@@ -2709,7 +2893,11 @@ function MergeTagsForm({
     : [];
   const selected = candidates.filter((tag) => sourceIds.includes(tag.id));
   const tagHaystack = (tag: Tag): string =>
-    joinSearchParts([tag.name, ...(tag.aliases ?? []), TAG_CATEGORY_LABEL[tag.category] ?? tag.category]);
+    joinSearchParts([
+      tag.name,
+      ...(tag.aliases ?? []),
+      TAG_CATEGORY_LABEL[tag.category] ?? tag.category,
+    ]);
   const targetMatched = snapshot.tags.filter(
     (tag) => tag.id === targetId || matchesQuery(tagHaystack(tag), query),
   );
@@ -2729,17 +2917,21 @@ function MergeTagsForm({
     }
     setBusy(true);
     try {
-      const ok = await run(async () => {
-        await editor.mergeTags(
-          selected.map((tag) => tag.id),
-          target.id,
-        );
-        // 源标签已被删除：从所有「最近使用」桶里清掉，避免悬空 id 占着前排
-        recent.forget(selected.map((tag) => tag.id));
-      }, `已合并 ${selected.length} 个标签到「${target.name}」`, {
-        kind: 'notice',
-        id: target.id,
-      });
+      const ok = await run(
+        async () => {
+          await editor.mergeTags(
+            selected.map((tag) => tag.id),
+            target.id,
+          );
+          // 源标签已被删除：从所有「最近使用」桶里清掉，避免悬空 id 占着前排
+          recent.forget(selected.map((tag) => tag.id));
+        },
+        `已合并 ${selected.length} 个标签到「${target.name}」`,
+        {
+          kind: 'notice',
+          id: target.id,
+        },
+      );
       if (ok) onDone();
     } finally {
       setBusy(false);
@@ -2747,10 +2939,10 @@ function MergeTagsForm({
   };
 
   return (
-    <div className="flex flex-col gap-4 rounded-xl border border-border bg-surface/60 p-4">
+    <div className="tpr-paper-card flex flex-col gap-4 p-5">
       <div className="flex flex-col gap-1">
         <h3 className="text-sm font-medium">合并标签</h3>
-        <p className="text-xs text-muted-foreground">
+        <p className="m-0 text-xs text-[var(--tpr-muted)]">
           把同一类别的多个标签合并到一个目标标签：名称与别名并入目标，文章/系列的引用改指目标，源标签随后删除。操作不可撤销。
         </p>
       </div>
@@ -2793,13 +2985,15 @@ function MergeTagsForm({
       <div className="flex flex-col gap-1.5">
         <span className={labelClass}>要合并到目标的标签</span>
         {target === null ? (
-          <p className="text-xs text-muted-foreground">先选择目标标签。</p>
+          <p className="m-0 text-xs text-[var(--tpr-muted)]">先选择目标标签。</p>
         ) : candidates.length === 0 ? (
-          <p className="text-xs text-muted-foreground">该类别没有其他标签可合并。</p>
+          <p className="m-0 text-xs text-[var(--tpr-muted)]">该类别没有其他标签可合并。</p>
         ) : visibleCandidates.length === 0 ? (
-          <p className="text-xs text-muted-foreground">没有匹配的标签；已勾选的标签仍会保留。</p>
+          <p className="m-0 text-xs text-[var(--tpr-muted)]">
+            没有匹配的标签；已勾选的标签仍会保留。
+          </p>
         ) : (
-          <div className="flex max-h-56 flex-col gap-1 overflow-auto rounded-lg border border-border bg-surface/40 p-2">
+          <div className="flex max-h-56 flex-col gap-1 overflow-auto rounded-lg border border-[var(--tpr-border)] bg-[var(--tpr-bg)] p-2.5">
             {visibleCandidates.map((tag) => (
               <label key={tag.id} className="flex items-center gap-2 text-sm">
                 <input
@@ -2814,7 +3008,7 @@ function MergeTagsForm({
                 />
                 <span className="min-w-0 truncate">{tag.name}</span>
                 {tag.aliases && tag.aliases.length > 0 ? (
-                  <span className="truncate text-[11px] text-muted-foreground">
+                  <span className="truncate text-[11px] text-[var(--tpr-muted)]">
                     （{tag.aliases.join('、')}）
                   </span>
                 ) : null}
@@ -2885,7 +3079,7 @@ function ImagesPanel({
   return (
     <div className="flex flex-col gap-5">
       <form
-        className="grid gap-4 rounded-xl border border-accent/30 bg-accent-soft/20 p-4"
+        className="tpr-paper-stage grid gap-4 p-5"
         onSubmit={(event) => {
           event.preventDefault();
           if (!file) return;
@@ -2913,7 +3107,7 @@ function ImagesPanel({
       >
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h3 className="text-sm font-semibold text-foreground">新增图片</h3>
-          <span className="text-xs text-muted-foreground">
+          <span className="text-xs text-[var(--tpr-muted)]">
             上传后会出现在下方列表，可继续修改类型与配文。
           </span>
         </div>
@@ -2953,27 +3147,23 @@ function ImagesPanel({
 
       <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {visibleImages.length === 0 ? (
-          <li className="col-span-full px-4 py-8 text-center text-sm text-muted-foreground">
+          <li className="col-span-full list-none px-4 py-8 text-center text-sm text-[var(--tpr-muted)]">
             没有匹配的图片。
           </li>
         ) : null}
         {visibleImages.map((image) => {
           const draft = drafts[image.id] ?? { kind: image.kind, caption: image.caption ?? '' };
           return (
-            <li
-              key={image.id}
-              data-image-id={image.id}
-              className="flex gap-3 rounded-xl border border-border bg-surface/60 p-3"
-            >
+            <li key={image.id} data-image-id={image.id} className="tpr-paper-card flex gap-3 p-3.5">
               <img
                 src={toUrl(image)}
                 alt={image.caption ?? image.id}
                 className="h-24 w-16 shrink-0 rounded object-cover"
               />
               <div className="flex min-w-0 flex-1 flex-col gap-2">
-                <span className="truncate text-xs text-muted-foreground">{image.file}</span>
+                <span className="truncate text-xs text-[var(--tpr-muted)]">{image.file}</span>
                 <select
-                  className="rounded-md border border-border bg-background px-2 py-1 text-xs"
+                  className="tpr-paper-input h-[30px] px-2 text-xs"
                   value={draft.kind}
                   onChange={(event) =>
                     setDrafts({
@@ -2989,7 +3179,7 @@ function ImagesPanel({
                   ))}
                 </select>
                 <input
-                  className="rounded-md border border-border bg-background px-2 py-1 text-xs"
+                  className="tpr-paper-input h-[30px] px-2 text-xs"
                   value={draft.caption}
                   placeholder="配文"
                   onChange={(event) =>
@@ -2999,28 +3189,36 @@ function ImagesPanel({
                 <div className="flex gap-2">
                   <button
                     type="button"
-                    className="rounded border border-border px-2 py-1 text-xs hover:bg-surface-strong"
+                    className="tpr-btn-ghost min-h-[28px] px-2.5 text-xs"
                     onClick={() =>
-                      void run(async () => {
-                        await editor.updateImage(image.id, {
-                          kind: draft.kind,
-                          caption: draft.caption,
-                        });
-                        recent.touch('image', [image.id]);
-                      }, '图片已更新', { kind: 'notice', id: image.id })
+                      void run(
+                        async () => {
+                          await editor.updateImage(image.id, {
+                            kind: draft.kind,
+                            caption: draft.caption,
+                          });
+                          recent.touch('image', [image.id]);
+                        },
+                        '图片已更新',
+                        { kind: 'notice', id: image.id },
+                      )
                     }
                   >
                     保存
                   </button>
                   <button
                     type="button"
-                    className="rounded border border-destructive/40 px-2 py-1 text-xs text-destructive hover:bg-surface-strong"
+                    className="tpr-btn-danger min-h-[28px] px-2.5 text-xs"
                     onClick={() => {
                       if (!window.confirm('删除图片会同时清掉引用它的封面/插图，继续？')) return;
-                      void run(async () => {
-                        await editor.deleteImage(image.id);
-                        recent.forget([image.id]);
-                      }, '图片已删除', { kind: 'notice', id: image.id });
+                      void run(
+                        async () => {
+                          await editor.deleteImage(image.id);
+                          recent.forget([image.id]);
+                        },
+                        '图片已删除',
+                        { kind: 'notice', id: image.id },
+                      );
                     }}
                   >
                     删除
@@ -3165,8 +3363,8 @@ function FeaturedPanel({
             key={draft.id}
             className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs ${
               box.draftId === draft.id
-                ? 'border-accent bg-accent-soft text-accent'
-                : 'border-border'
+                ? 'border-[var(--tpr-accent-border)] bg-[var(--tpr-accent-soft)] text-[var(--tpr-accent-text)]'
+                : 'border-[var(--tpr-border)]'
             }`}
           >
             <button type="button" onClick={() => openDraft(draft.id)}>
@@ -3187,9 +3385,9 @@ function FeaturedPanel({
           草稿未保存：{draftError}
         </p>
       ) : null}
-      <ul className="flex flex-col divide-y divide-border rounded-xl border border-border bg-surface/60">
+      <ul className="tpr-paper-card m-0 flex flex-col divide-y divide-[var(--tpr-border-soft)] p-0">
         {visibleFeatured.length === 0 ? (
-          <li className="px-4 py-8 text-center text-sm text-muted-foreground">
+          <li className="list-none px-4 py-8 text-center text-sm text-[var(--tpr-muted)]">
             {visibleIds ? '没有匹配的推荐语。' : '还没有推荐语。'}
           </li>
         ) : null}
@@ -3205,7 +3403,7 @@ function FeaturedPanel({
             >
               <div className="min-w-0 flex-1">
                 <p className="truncate font-medium">{title ?? `${entry.targetId}（目标缺失）`}</p>
-                <p className="text-xs text-muted-foreground">
+                <p className="m-0 text-xs text-[var(--tpr-muted)]">
                   {entry.targetType === 'article' ? '文章' : '系列'} ·{' '}
                   {entry.recommendations.length} 条推荐语
                 </p>
@@ -3219,11 +3417,15 @@ function FeaturedPanel({
               </button>
               <button
                 type="button"
-                className={`${buttonClass} text-destructive`}
+                className="tpr-btn-danger min-h-[32px] px-3 text-[12.5px]"
                 onClick={() =>
-                  void run(async () => {
-                    await editor.deleteFeatured(entry.targetType, entry.targetId);
-                  }, '推荐语已删除', { kind: 'notice', id: entry.targetId })
+                  void run(
+                    async () => {
+                      await editor.deleteFeatured(entry.targetType, entry.targetId);
+                    },
+                    '推荐语已删除',
+                    { kind: 'notice', id: entry.targetId },
+                  )
                 }
               >
                 删除
@@ -3234,7 +3436,7 @@ function FeaturedPanel({
       </ul>
 
       <form
-        className="flex flex-col gap-3 rounded-xl border border-border bg-surface/60 p-4"
+        className="tpr-paper-card flex flex-col gap-3 p-5"
         onSubmit={(event) => {
           event.preventDefault();
           const cleaned = rows
@@ -3245,9 +3447,13 @@ function FeaturedPanel({
             );
           if (!targetId || cleaned.length === 0) return;
           const draftId = box.draftId;
-          void run(async () => {
-            await editor.saveFeatured(targetType, targetId, cleaned);
-          }, '推荐语已保存', { kind: 'notice', id: targetId }).then((ok) => {
+          void run(
+            async () => {
+              await editor.saveFeatured(targetType, targetId, cleaned);
+            },
+            '推荐语已保存',
+            { kind: 'notice', id: targetId },
+          ).then((ok) => {
             if (ok && draftId) box.discard(draftId);
           });
         }}
@@ -3266,14 +3472,14 @@ function FeaturedPanel({
 
         <div className="flex flex-col gap-2">
           <span className={labelClass}>推荐语（可多条，支持 Markdown）</span>
-          <p className="text-xs text-muted-foreground">
+          <p className="m-0 text-xs text-[var(--tpr-muted)]">
             支持 **粗体**、*斜体*、`代码`、[链接](url)、- 列表、&gt; 引用，空行分段。
           </p>
           {rows.map((row, index) => (
             <div
               // biome-ignore lint/suspicious/noArrayIndexKey: 推荐语行按顺序编辑，只追加/删除
               key={index}
-              className="flex flex-col gap-2 rounded-lg border border-border bg-surface/60 p-3"
+              className="flex flex-col gap-2 rounded-lg border border-[var(--tpr-border)] bg-[var(--tpr-bg)] p-3"
             >
               <div className="flex items-center gap-2">
                 <input
@@ -3289,7 +3495,7 @@ function FeaturedPanel({
                     )
                   }
                 />
-                <span className="shrink-0 text-xs text-muted-foreground">
+                <span className="shrink-0 text-xs text-[var(--tpr-muted)]">
                   {row.text.length}/4000
                 </span>
                 <button
@@ -3332,7 +3538,7 @@ function FeaturedPanel({
             <p className="text-xs text-red-600 dark:text-red-300">打开链接失败：{linkError}</p>
           ) : null}
           {previewRows.length === 0 ? (
-            <p className="text-xs text-muted-foreground">填好推荐语后这里会显示预览。</p>
+            <p className="m-0 text-xs text-[var(--tpr-muted)]">填好推荐语后这里会显示预览。</p>
           ) : (
             <RecommendationList recommendations={previewRows} onLink={openLink} />
           )}
@@ -3413,7 +3619,7 @@ function CreditsPanel({
 
   return (
     <form
-      className="flex flex-col gap-3 rounded-xl border border-border bg-surface/60 p-4"
+      className="tpr-paper-card flex flex-col gap-3 p-5"
       onSubmit={(event) => {
         event.preventDefault();
         const cleaned = rows
@@ -3425,9 +3631,13 @@ function CreditsPanel({
           }))
           .filter((row) => row.name.length > 0);
         const draftId = box.draftId;
-        void run(async () => {
-          await editor.saveCredits(cleaned);
-        }, '鸣谢已保存', { kind: 'notice', id: 'credits' }).then((ok) => {
+        void run(
+          async () => {
+            await editor.saveCredits(cleaned);
+          },
+          '鸣谢已保存',
+          { kind: 'notice', id: 'credits' },
+        ).then((ok) => {
           if (ok && draftId) box.discard(draftId);
         });
       }}
@@ -3448,8 +3658,8 @@ function CreditsPanel({
             key={draft.id}
             className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs ${
               box.draftId === draft.id
-                ? 'border-accent bg-accent-soft text-accent'
-                : 'border-border'
+                ? 'border-[var(--tpr-accent-border)] bg-[var(--tpr-accent-soft)] text-[var(--tpr-accent-text)]'
+                : 'border-[var(--tpr-border)]'
             }`}
           >
             <button type="button" onClick={() => openDraft(draft.id)}>
@@ -3470,9 +3680,9 @@ function CreditsPanel({
           草稿未保存：{draftError}
         </p>
       ) : null}
-      <p className="text-xs text-muted-foreground">顺序即展示顺序，用 ↑↓ 调整。</p>
+      <p className="m-0 text-xs text-[var(--tpr-muted)]">顺序即展示顺序，用 ↑↓ 调整。</p>
       {visibleIds ? (
-        <p className="text-xs text-muted-foreground">
+        <p className="m-0 text-xs text-[var(--tpr-muted)]">
           搜索中：仅高亮匹配的鸣谢行；鸣谢是整表编辑，保存仍会写入全部行。
         </p>
       ) : null}
@@ -3543,7 +3753,7 @@ function CreditsPanel({
             </button>
             <button
               type="button"
-              className={`${buttonClass} text-destructive`}
+              className="tpr-btn-danger min-h-[32px] px-3 text-[12.5px]"
               onClick={() => setRows(rows.filter((_, i) => i !== index))}
               aria-label="删除"
             >
