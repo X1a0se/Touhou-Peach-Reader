@@ -31,14 +31,14 @@ export function SeriesAutoFillFieldPicker({
   };
 
   return (
-    <div className="flex flex-wrap gap-x-4 gap-y-2">
+    <div className="flex flex-wrap gap-2.5">
       {SERIES_AUTO_FILL_FIELDS.map((field) => {
         const id = `${idPrefix}-${field}`;
         return (
           <label
             key={field}
             htmlFor={id}
-            className="flex cursor-pointer items-center gap-2 text-[13.5px] text-[var(--tpr-fg)]"
+            className="inline-flex cursor-pointer select-none items-center gap-2 rounded-lg border border-[var(--tpr-border)] bg-[var(--tpr-bg)] px-3 py-1.5 text-[13px] text-[var(--tpr-fg)] transition-colors hover:bg-[var(--tpr-surface-warm)]"
           >
             <input
               id={id}
@@ -90,6 +90,8 @@ interface MetaSyncSectionProps {
   title: string;
   /** 区块默认展开与否；补全展开、替换折叠 */
   open: boolean;
+  /** 是否为谨慎替换区块（琥珀色警示样式） */
+  warn?: boolean;
   groups: readonly MetaSyncGroup[];
   articleTitles: ReadonlyMap<string, string>;
   selected: ReadonlySet<string>;
@@ -173,6 +175,7 @@ function MetaSyncGroupBlock({
 function MetaSyncSection({
   title,
   open,
+  warn = false,
   groups,
   articleTitles,
   selected,
@@ -183,23 +186,51 @@ function MetaSyncSection({
   const total = groups.reduce((sum, group) => sum + group.items.length, 0);
 
   return (
-    <section className="flex flex-col gap-2">
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="m-0 text-[13.5px] font-semibold text-[var(--tpr-fg)]">
-          {title}
-          <span className="tpr-tab-count-pill ml-2">{total} 篇</span>
+    <section
+      className={`tpr-paper-card overflow-hidden ${warn ? 'border-[var(--tpr-warn-border)]' : ''}`}
+    >
+      <div
+        className={`flex items-center justify-between gap-2 border-b px-4 py-2.5 ${
+          warn
+            ? 'border-[var(--tpr-warn-border)] bg-[var(--tpr-warn-soft)]'
+            : 'border-[var(--tpr-border-soft)] bg-[var(--tpr-surface-warm)]'
+        }`}
+      >
+        <h3
+          className={`m-0 flex items-center text-[13.5px] font-semibold ${
+            warn ? 'text-[var(--tpr-warn-fg)]' : 'text-[var(--tpr-fg)]'
+          }`}
+        >
+          <span>{title}</span>
+          <span
+            className={`ml-2 inline-flex h-[18px] items-center rounded-full px-1.5 font-mono text-[11px] font-semibold ${
+              warn
+                ? 'border border-[var(--tpr-warn-border)] bg-[var(--tpr-surface)] text-[var(--tpr-warn-fg)]'
+                : 'bg-[var(--tpr-surface)] text-[var(--tpr-muted)]'
+            }`}
+          >
+            {total} 篇
+          </span>
         </h3>
         <div className="flex items-center gap-3 text-xs">
           <button
             type="button"
-            className="border-0 bg-transparent p-0 text-[var(--tpr-muted)] underline-offset-2 hover:text-[var(--tpr-fg)] hover:underline"
+            className={`cursor-pointer border-0 bg-transparent p-0 underline-offset-2 hover:underline ${
+              warn
+                ? 'text-[var(--tpr-warn-fg)]'
+                : 'text-[var(--tpr-muted)] hover:text-[var(--tpr-fg)]'
+            }`}
             onClick={() => onToggle(sectionKeys, true)}
           >
             全选
           </button>
           <button
             type="button"
-            className="border-0 bg-transparent p-0 text-[var(--tpr-muted)] underline-offset-2 hover:text-[var(--tpr-fg)] hover:underline"
+            className={`cursor-pointer border-0 bg-transparent p-0 underline-offset-2 hover:underline ${
+              warn
+                ? 'text-[var(--tpr-warn-fg)]'
+                : 'text-[var(--tpr-muted)] hover:text-[var(--tpr-fg)]'
+            }`}
             onClick={() => onToggle(sectionKeys, false)}
           >
             全不选
@@ -207,16 +238,38 @@ function MetaSyncSection({
         </div>
       </div>
 
-      {groups.map((group) => (
-        <MetaSyncGroupBlock
-          key={group.key}
-          group={group}
-          defaultOpen={open}
-          articleTitles={articleTitles}
-          selected={selected}
-          onToggle={onToggle}
-        />
-      ))}
+      {warn ? (
+        <div className="flex items-center gap-2 border-b border-[var(--tpr-border-soft)] bg-[var(--tpr-surface)] px-4 py-2 text-[12px] text-[var(--tpr-warn-fg)]">
+          <svg
+            className="h-[14px] w-[14px] shrink-0"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.9"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+            <line x1="12" y1="9" x2="12" y2="13" />
+            <line x1="12" y1="17" x2="12.01" y2="17" />
+          </svg>
+          <span>以下文章已单独设置过对应字段，勾选后将被系列新值覆盖，请谨慎确认。</span>
+        </div>
+      ) : null}
+
+      <div className="flex flex-col gap-2 bg-[var(--tpr-surface)] p-3">
+        {groups.map((group) => (
+          <MetaSyncGroupBlock
+            key={group.key}
+            group={group}
+            defaultOpen={open}
+            articleTitles={articleTitles}
+            selected={selected}
+            onToggle={onToggle}
+          />
+        ))}
+      </div>
     </section>
   );
 }
@@ -308,19 +361,41 @@ export function SeriesMetaSyncDialog({
         data-state={state}
         className="tpr-dialog-panel tpr-paper-dialog max-w-[640px] outline-none"
       >
-        <div className="flex flex-col gap-1 border-b border-[var(--tpr-border-soft)] bg-[var(--tpr-surface)] px-5 py-4">
-          <p className="tpr-font-mono-num m-0 text-[11px] font-semibold tracking-[0.1em] text-[var(--tpr-meta)] uppercase">
-            SERIES METADATA SYNC
-          </p>
-          <h2
-            id={titleId}
-            className="tpr-font-display m-0 text-[18px] font-bold text-[var(--tpr-fg)]"
+        <div className="flex items-start justify-between gap-3 border-b border-[var(--tpr-border-soft)] bg-[var(--tpr-surface)] px-5 py-4">
+          <div className="flex min-w-0 flex-col gap-1">
+            <p className="tpr-font-mono-num m-0 text-[11px] font-semibold tracking-[0.1em] text-[var(--tpr-meta)] uppercase">
+              SERIES METADATA SYNC
+            </p>
+            <h2
+              id={titleId}
+              className="tpr-font-display m-0 text-[18px] font-bold text-[var(--tpr-fg)]"
+            >
+              同步到《{seriesTitle}》内 {memberCount} 篇文章
+            </h2>
+            <p className="m-0 text-[12.5px] text-[var(--tpr-muted)]">
+              勾选要跟着系列一起改的文章字段；「替换已有值」会覆盖文章原来的内容。
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => leave(onCancel)}
+            className="tpr-btn-icon-only shrink-0"
+            aria-label="关闭同步弹窗"
           >
-            同步到《{seriesTitle}》内 {memberCount} 篇文章
-          </h2>
-          <p className="m-0 text-[12.5px] text-[var(--tpr-muted)]">
-            勾选要跟着系列一起改的文章字段；「替换已有值」会覆盖文章原来的内容。
-          </p>
+            <svg
+              className="h-4 w-4"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto bg-[var(--tpr-bg)] p-5">
@@ -339,6 +414,7 @@ export function SeriesMetaSyncDialog({
           <MetaSyncSection
             title="替换已有值"
             open={false}
+            warn
             groups={replaceGroups}
             articleTitles={articleTitles}
             selected={selected}
