@@ -8,6 +8,7 @@ import {
 import type { ArticleMeta } from '@tpr/schema';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
+import { DelayedSkeleton } from '../components/motion/PaperSkeletons.js';
 import { WordCount } from '../components/WordCount.js';
 import { BookCover } from '../components/work/BookCover.js';
 import { DualTagList } from '../components/work/DualTagList.js';
@@ -862,9 +863,7 @@ export function ArticlesPage() {
 
       {/* ==================== 区块三：双视图书库列表 ==================== */}
       {status === 'loading' ? (
-        <div className="tpr-paper-card p-8 text-center text-[13.5px] text-[var(--tpr-muted)]">
-          书库载入中…
-        </div>
+        <DelayedSkeleton active variant="grid" count={4} showHeader={false} />
       ) : null}
 
       {status === 'ready' && !snapshot ? (

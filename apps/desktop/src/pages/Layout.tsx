@@ -1,14 +1,20 @@
-import { Skeleton } from '@tpr/ui';
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { Outlet, useLocation } from 'react-router';
 import { BackButton } from '../components/BackButton.js';
 import { DatabaseUpdateBanner } from '../components/DatabaseUpdateBanner.js';
+import { PageTransition } from '../components/motion/PageTransition.js';
+import { DelayedSkeleton, type PaperSkeletonVariant } from '../components/motion/PaperSkeletons.js';
+import {
+  RouteLoadingProvider,
+  useReportRouteLoading,
+  useRouteLoadingCount,
+} from '../components/motion/RouteLoadingContext.js';
+import { TopLoadingBar } from '../components/motion/TopLoadingBar.js';
 import { OperationReceiptView } from '../components/OperationReceipt.js';
 import { ProgressOverlay } from '../components/ProgressOverlay.js';
 import { useServices } from '../context.js';
 import { useFavorites } from '../favorites/FavoritesProvider.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
-import { useDelayedFlag } from '../motion/useDelayedFlag.js';
 import { useReducedMotion } from '../motion/useReducedMotion.js';
 import { OnboardingProvider } from '../onboarding/OnboardingProvider.js';
 import { resolveDark, useSettingsContext } from '../settings/SettingsProvider.js';
@@ -45,31 +51,51 @@ function useSidebarCollapse(): { collapsed: boolean; toggle: () => void } {
   return { collapsed, toggle };
 }
 
-/** 路由懒加载的占位：超过 150ms 还没到才显示骨架屏，避免一闪而过。 */
-function RouteFallback() {
-  const show = useDelayedFlag(true);
-  if (!show) return null;
-  return <Skeleton lines={4} />;
+function skeletonVariantForPath(pathname: string): PaperSkeletonVariant {
+  if (pathname.startsWith('/article/')) return 'reader';
+  if (pathname.startsWith('/series/')) return 'detail';
+  return 'grid';
 }
 
-export function Layout() {
+/** 路由懒加载的占位：超过 150ms 还没到才显示对应纸感骨架屏，同时联动顶部极细加载条。 */
+function RouteFallback({ pathname }: { pathname: string }) {
+  useReportRouteLoading(true);
+  return <DelayedSkeleton active variant={skeletonVariantForPath(pathname)} />;
+}
+
+function LayoutInner() {
   const services = useServices();
   const library = useLibraryContext();
   const favorites = useFavorites();
   const location = useLocation();
   const { settings, save } = useSettingsContext();
   const { collapsed, toggle } = useSidebarCollapse();
+  const reportedLoadingCount = useRouteLoadingCount();
+  const workspaceRef = useRef<HTMLElement>(null);
+  const prevPathnameRef = useRef(location.pathname);
+
   const isHome = location.pathname === '/';
   const isReader = location.pathname.startsWith('/article/');
   const isEditor = location.pathname === '/editor';
   const title = findNavItem(location.pathname)?.label ?? services.app.getName();
   const reducedMotion = useReducedMotion(settings.reduceMotion);
   const isDark = resolveDark(settings.theme);
+  const isLoading = library.status === 'loading' || reportedLoadingCount > 0;
 
   const totalFavorites = favorites.entries.articles.length + favorites.entries.series.length;
   const hasSnapshot = Boolean(library.snapshot);
   const dbName = library.snapshot?.manifest.name ?? '尚未导入书库';
   const articleCount = library.snapshot?.articles.length ?? 0;
+
+  // 普通切页时把主内容工作区滚回顶部；带哈希（如 #settings-*）时保留锚点定位
+  useEffect(() => {
+    if (prevPathnameRef.current === location.pathname) return;
+    prevPathnameRef.current = location.pathname;
+    if (location.hash) return;
+    if (workspaceRef.current) {
+      workspaceRef.current.scrollTop = 0;
+    }
+  }, [location.pathname, location.hash]);
 
   const toggleTheme = () => {
     void save({ theme: isDark ? 'light' : 'dark' });
@@ -78,8 +104,15 @@ export function Layout() {
   if (isReader) {
     return (
       <OnboardingProvider>
-        <Suspense fallback={<RouteFallback />}>
-          <Outlet />
+        <TopLoadingBar loading={isLoading} reducedMotion={reducedMotion} fixed />
+        <Suspense fallback={<RouteFallback pathname={location.pathname} />}>
+          <PageTransition
+            transitionKey={location.pathname}
+            reducedMotion={reducedMotion}
+            variant="fade-only"
+          >
+            <Outlet />
+          </PageTransition>
         </Suspense>
         <ProgressOverlay progress={library.progress} />
         <OperationReceiptView
@@ -196,23 +229,36 @@ export function Layout() {
             </div>
           </header>
 
-          {isEditor ? (
-            <main className="tpr-app-workspace--editor">
-              <DatabaseUpdateBanner />
-              <Suspense fallback={<RouteFallback />}>
-                <Outlet />
-              </Suspense>
-            </main>
-          ) : (
-            <main className="tpr-app-workspace">
-              <div className="tpr-workspace-inner flex flex-col gap-8">
+          {/* 主内容舞台：顶缘挂载 2.5px 极细加载条，仅 <Outlet /> 执行页面切换过渡 */}
+          <div className="tpr-main-stage-shell">
+            <TopLoadingBar loading={isLoading} reducedMotion={reducedMotion} />
+
+            {isEditor ? (
+              <main ref={workspaceRef} className="tpr-app-workspace--editor">
                 <DatabaseUpdateBanner />
-                <Suspense fallback={<RouteFallback />}>
-                  <Outlet />
+                <Suspense fallback={<RouteFallback pathname={location.pathname} />}>
+                  <PageTransition
+                    transitionKey={location.pathname}
+                    reducedMotion={reducedMotion}
+                    className="flex min-h-0 flex-1 flex-col"
+                  >
+                    <Outlet />
+                  </PageTransition>
                 </Suspense>
-              </div>
-            </main>
-          )}
+              </main>
+            ) : (
+              <main ref={workspaceRef} className="tpr-app-workspace">
+                <div className="tpr-workspace-inner flex flex-col gap-8">
+                  <DatabaseUpdateBanner />
+                  <Suspense fallback={<RouteFallback pathname={location.pathname} />}>
+                    <PageTransition transitionKey={location.pathname} reducedMotion={reducedMotion}>
+                      <Outlet />
+                    </PageTransition>
+                  </Suspense>
+                </div>
+              </main>
+            )}
+          </div>
         </div>
 
         <ProgressOverlay progress={library.progress} />
@@ -223,5 +269,13 @@ export function Layout() {
         />
       </div>
     </OnboardingProvider>
+  );
+}
+
+export function Layout() {
+  return (
+    <RouteLoadingProvider>
+      <LayoutInner />
+    </RouteLoadingProvider>
   );
 }

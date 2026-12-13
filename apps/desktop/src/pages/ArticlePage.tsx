@@ -11,6 +11,8 @@ import {
 import { Markdown } from '@tpr/ui';
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
+import { DelayedSkeleton } from '../components/motion/PaperSkeletons.js';
+import { useReportRouteLoading } from '../components/motion/RouteLoadingContext.js';
 import { BookCover } from '../components/work/BookCover.js';
 import { DualTagList } from '../components/work/DualTagList.js';
 import { firstAuthorName } from '../components/work/helpers.js';
@@ -124,6 +126,8 @@ export function ArticlePage() {
   const currentBody = bodyFor === id ? body : null;
   const currentError = errorFor === id ? bodyError : null;
   const isDark = resolveDark(settings.theme);
+
+  useReportRouteLoading(hasView && currentBody === null && currentError === null);
 
   const neighbors = useMemo(
     () => (snapshot && view ? getArticleNeighbors(snapshot, view.article.id) : null),
@@ -389,8 +393,8 @@ export function ArticlePage() {
 
   if (status === 'loading') {
     return (
-      <div className="tpr-reader-shell flex items-center justify-center">
-        <p className="text-[14px] text-[var(--tpr-muted)]">正文载入中…</p>
+      <div className="tpr-reader-shell px-6">
+        <DelayedSkeleton active variant="reader" />
       </div>
     );
   }
@@ -930,7 +934,7 @@ export function ArticlePage() {
                 正文文件缺失或无法读取：{currentError}
               </p>
             ) : currentBody === null ? (
-              <p className="m-0 text-[14px] text-[var(--tpr-muted)]">正文载入中…</p>
+              <DelayedSkeleton active variant="reader" embedded />
             ) : currentBody.trim() === '' ? (
               <p className="m-0 text-[14px] text-[var(--tpr-muted)]">（正文为空）</p>
             ) : (

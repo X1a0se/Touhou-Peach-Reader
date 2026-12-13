@@ -127,12 +127,24 @@
   --tpr-font-mono: "IBM Plex Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
   --tpr-font-kai: "LXGW WenKai", "Kaiti SC", "STKaiti", "KaiTi", "楷体", serif;
 
-  /* Motion */
+  /* Motion & Page Transition */
   --tpr-motion-fast: 170ms;
   --tpr-motion-base: 260ms;
   --tpr-motion-exit: 130ms;
+  --tpr-motion-page-enter: 180ms;
+  --tpr-motion-page-shift: 6px;
   --tpr-ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+  --tpr-ease-page-enter: cubic-bezier(0.22, 1, 0.36, 1);
   --tpr-ease-exit: cubic-bezier(0.4, 0, 1, 1);
+
+  /* Loading Bar & Solid Paper Skeleton (Light: Paper-Peach) */
+  --tpr-loading-delay: 150ms;
+  --tpr-loading-bar-height: 2.5px;
+  --tpr-loading-bar-color: var(--tpr-accent);
+  --tpr-skeleton-bg: #efe7dc;
+  --tpr-skeleton-pulse: #e5dacb;
+  --tpr-skeleton-border: #e8dfd3;
+  --tpr-skeleton-duration: 1.8s;
 }
 
 /* ==========================================================================
@@ -230,6 +242,111 @@
   --tpr-tour-scrim: rgba(8, 7, 6, 0.68);
   --tpr-elev-card: 0 1px 2px rgba(0, 0, 0, 0.28);
   --tpr-elev-pop: 0 16px 40px rgba(0, 0, 0, 0.48);
+
+  /* Solid Paper Skeleton (Dark: Ink-Night) */
+  --tpr-skeleton-bg: #272320;
+  --tpr-skeleton-pulse: #322d28;
+  --tpr-skeleton-border: #302a26;
+}
+
+/* ==========================================================================
+   5-Palette Accent Overrides (peach is default above; bamboo / moon / scarlet / ink)
+   Ensures all --tpr-accent* tokens adapt naturally across light & dark modes.
+   ========================================================================== */
+[data-palette="bamboo"] {
+  --tpr-accent: #2d7a4f;
+  --tpr-accent-hover: #246640;
+  --tpr-accent-active: #1c5334;
+  --tpr-accent-text: #256b44;
+  --tpr-accent-soft: #e8f3ec;
+  --tpr-accent-border: #b6d8c3;
+  --tpr-meta: #256b44;
+  --tpr-focus-ring: 0 0 0 3px rgba(45, 122, 79, 0.28);
+}
+
+:root.dark[data-palette="bamboo"],
+[data-theme="ink-night"][data-palette="bamboo"],
+[data-mode="dark"][data-palette="bamboo"] {
+  --tpr-accent: #3d8e5f;
+  --tpr-accent-hover: #337c52;
+  --tpr-accent-active: #2a6945;
+  --tpr-accent-text: #86d2a4;
+  --tpr-accent-soft: #1d2e24;
+  --tpr-accent-border: #32543f;
+  --tpr-meta: #86d2a4;
+  --tpr-focus-ring: 0 0 0 3px rgba(134, 210, 164, 0.34);
+}
+
+[data-palette="moon"] {
+  --tpr-accent: #2e6896;
+  --tpr-accent-hover: #25577f;
+  --tpr-accent-active: #1e4768;
+  --tpr-accent-text: #295f8a;
+  --tpr-accent-soft: #e8f1f8;
+  --tpr-accent-border: #b6d1e6;
+  --tpr-meta: #295f8a;
+  --tpr-focus-ring: 0 0 0 3px rgba(46, 104, 150, 0.28);
+}
+
+:root.dark[data-palette="moon"],
+[data-theme="ink-night"][data-palette="moon"],
+[data-mode="dark"][data-palette="moon"] {
+  --tpr-accent: #3d7aa8;
+  --tpr-accent-hover: #346a94;
+  --tpr-accent-active: #2c5b80;
+  --tpr-accent-text: #89c4f2;
+  --tpr-accent-soft: #1c2935;
+  --tpr-accent-border: #314b61;
+  --tpr-meta: #89c4f2;
+  --tpr-focus-ring: 0 0 0 3px rgba(137, 196, 242, 0.34);
+}
+
+[data-palette="scarlet"] {
+  --tpr-accent: #b52b2b;
+  --tpr-accent-hover: #9c2323;
+  --tpr-accent-active: #841c1c;
+  --tpr-accent-text: #a52626;
+  --tpr-accent-soft: #faeaea;
+  --tpr-accent-border: #e7b8b8;
+  --tpr-meta: #a52626;
+  --tpr-focus-ring: 0 0 0 3px rgba(181, 43, 43, 0.28);
+}
+
+:root.dark[data-palette="scarlet"],
+[data-theme="ink-night"][data-palette="scarlet"],
+[data-mode="dark"][data-palette="scarlet"] {
+  --tpr-accent: #c43d39;
+  --tpr-accent-hover: #af3330;
+  --tpr-accent-active: #992a27;
+  --tpr-accent-text: #f29188;
+  --tpr-accent-soft: #331e1e;
+  --tpr-accent-border: #633333;
+  --tpr-meta: #f29188;
+  --tpr-focus-ring: 0 0 0 3px rgba(242, 145, 136, 0.34);
+}
+
+[data-palette="ink"] {
+  --tpr-accent: #384254;
+  --tpr-accent-hover: #2c3545;
+  --tpr-accent-active: #222936;
+  --tpr-accent-text: #343e50;
+  --tpr-accent-soft: #eceff4;
+  --tpr-accent-border: #c5ccd8;
+  --tpr-meta: #343e50;
+  --tpr-focus-ring: 0 0 0 3px rgba(56, 66, 84, 0.28);
+}
+
+:root.dark[data-palette="ink"],
+[data-theme="ink-night"][data-palette="ink"],
+[data-mode="dark"][data-palette="ink"] {
+  --tpr-accent: #525e73;
+  --tpr-accent-hover: #475266;
+  --tpr-accent-active: #3c4657;
+  --tpr-accent-text: #b7c3d9;
+  --tpr-accent-soft: #232730;
+  --tpr-accent-border: #3e4656;
+  --tpr-meta: #b7c3d9;
+  --tpr-focus-ring: 0 0 0 3px rgba(183, 195, 217, 0.34);
 }
 
 /* Reduced Motion Contract */
