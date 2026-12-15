@@ -7,6 +7,7 @@ import {
 import type { Recommendation } from '@tpr/schema';
 import { useCallback, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
+import { DelayedSkeleton } from '../components/motion/PaperSkeletons.js';
 import { RecommendationBody } from '../components/Recommendation.js';
 import { WordCount } from '../components/WordCount.js';
 import { BookCover } from '../components/work/BookCover.js';
@@ -872,7 +873,9 @@ export function FeaturedPage({ page }: { page: FeaturedPageKind }) {
       ) : null}
 
       {/* Loading */}
-      {status === 'loading' ? <p className="text-sm text-[var(--tpr-muted)]">载入中…</p> : null}
+      {status === 'loading' ? (
+        <DelayedSkeleton active variant="grid" count={4} showHeader={false} />
+      ) : null}
 
       {/* Empty Database Featured */}
       {status === 'ready' && cards.length === 0 ? (

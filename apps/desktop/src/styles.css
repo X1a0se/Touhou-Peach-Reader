@@ -5,6 +5,8 @@
 @import "./styles/reader.css";
 @import "./styles/tools.css";
 @import "./styles/editor.css";
+@import "./styles/transitions.css";
+@import "./styles/series.css";
 
 @source "../../../packages/ui/src";
 

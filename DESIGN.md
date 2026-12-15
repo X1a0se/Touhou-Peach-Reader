@@ -368,6 +368,40 @@ Touhou-Peach-Reader 面向需要长时间沉浸阅读中文同人长文与系列
   - 退出：`cubic-bezier(0.4, 0, 1, 1)`（时长为进入的 65%）
 - **无障碍降级与手动动效开关**：同时遵循 `@media (prefers-reduced-motion: reduce)` 与设置中心的手动开关 `[data-reduce-motion="true"]`（持久化于 `tpr_appearance_prefs.reduceMotion`），开启后关闭位移、骨架脉冲与错峰动画，仅保留瞬时状态切换。
 
+### 6.1 页面切换过渡与加载动效规范
+
+面向本地离线阅读器的极速切页特性，页面切换与加载反馈以「轻柔翻页感」为基调，严格限定作用域于主内容区，左侧边栏与顶栏外壳全程保持绝对稳定、不整屏闪烁（交互演示见 `page-transitions.html`）。
+
+- **页面切换微过渡（Page Transition）**：
+  - 作用域：仅主内容区视口容器执行过渡，外壳（`.app-sidebar` / `.app-topbar`）纹丝不动。
+  - 参数：时长 `--motion-page-enter: 180ms`，位移 `--motion-page-shift: 6px`（`translateY(6px) → 0` 叠加 `opacity 0 → 1`），缓动 `--ease-page-enter: cubic-bezier(0.22, 1, 0.36, 1)`（轻柔 `ease-out` 落定）。
+- **防闪烁延迟阈值（Anti-Flicker Threshold）**：
+  - 统一设定 `--loading-delay: 150ms`。本地读取耗时 `< 150ms` 时，**禁止**展示顶部加载条与骨架屏，直接完成 `180ms` 页面翻页过渡，避免秒开页面闪现骨架造成视觉割裂。
+  - 仅当数据读取或解析耗时 `≥ 150ms` 时，才淡入顶部加载条与对应结构的纸感骨架屏。
+- **主内容区顶部极细加载条（Top Loading Bar）**：
+  - 紧贴主内容区顶缘绝对定位（`height: var(--loading-bar-height, 2.5px)`），不挤压下方内容布局。
+  - 填充色使用主强调色 `--loading-bar-color`（绯桃朱红），仅通过 `transform: scaleX()` 与 `opacity` 实现平滑推进与加载完成后的柔和淡出（`200ms`）。
+- **3 套结构对齐的纸感骨架屏（Solid Paper Skeletons）**：
+  - 采用低对比柔和呼吸动画（`--skeleton-duration: 1.8s`，在 `--skeleton-bg` 与 `--skeleton-pulse` 间平缓切换），严禁刺眼高光扫光（Shimmer）。
+  - **卡片网格骨架屏**（首页 / 文章库 / 收藏夹）：`3:4` 封面占位 + 状态徽章与字数行 + 标题/作者行 + 双行摘要 + 标签胶囊占位。
+  - **详情页骨架屏**（系列详情页）：`3:4` 头图占位 + 标题与元数据行 + 简介与标签胶囊 + 章节列表行占位。
+  - **长文阅读器骨架屏**（正文阅读器）：居中版心（`--reader-max-width`）+ 标题与作者行 + 含首行缩进（`2em`）且长短错落的中文段落占位。
+- **骨架屏双主题色值 Token**：
+
+| 语义 Token | 用途说明 | 日间宣纸 (`paper-peach`) | 夜间墨韵 (`ink-night`) |
+| :--- | :--- | :--- | :--- |
+| `--skeleton-bg` | 纸感骨架静态底色（基准面） | `#EFE7DC` | `#272320` |
+| `--skeleton-pulse` | 柔和呼吸峰值色（低对比） | `#E5DACB` | `#322D28` |
+| `--skeleton-border` | 封面/卡片骨架细描边 | `#E8DFD3` | `#302A26` |
+| `--skeleton-duration` | 柔和呼吸周期 | `1.8s` | `1.8s` |
+| `--loading-delay` | 防闪烁延迟显示阈值 | `150ms` | `150ms` |
+| `--loading-bar-height` | 主区顶部加载条高度 | `2.5px` | `2.5px` |
+
+- **`reduceMotion` 降级规则**（响应 `[data-reduce-motion="true"]` 与 `@media (prefers-reduced-motion: reduce)`）：
+  - **切页**：取消 `6px` 位移与淡入动画，改为零位移即时切换（`0ms`）。
+  - **骨架屏**：完全停止呼吸动画（`animation: none`），保持安静的静态实色纸块（`--skeleton-bg`）。
+  - **顶部加载条**：取消推进与淡出过渡，以静态加载提示色条呈现。
+
 ---
 
 ## 七、东方 Project 同人数据与 React 19 拆分契约

@@ -1,0 +1,366 @@
+/* ==========================================================================
+   Page Transitions, Top Loading Bar & Solid Paper Skeletons (DESIGN.md §6.1)
+   Pure solid paper & ink surfaces — NO glassmorphism, NO neon shimmer.
+   ========================================================================== */
+
+/* Main stage shell wraps the scrollable workspace so TopLoadingBar anchors
+   to the top edge of the main content area without touching sidebar/topbar. */
+.tpr-main-stage-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--tpr-bg);
+}
+
+.tpr-main-stage-shell > .tpr-app-workspace,
+.tpr-main-stage-shell > .tpr-app-workspace--editor {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+/* 1. Top Loading Bar (2.5px, anchored to top edge of main content area) */
+.tpr-top-loading-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--tpr-loading-bar-height, 2.5px);
+  z-index: 35;
+  pointer-events: none;
+  background-color: transparent;
+  opacity: 0;
+  transition: opacity 200ms var(--tpr-ease-standard);
+}
+
+.tpr-top-loading-bar--fixed {
+  position: fixed;
+  z-index: 55;
+}
+
+.tpr-top-loading-bar.is-visible {
+  opacity: 1;
+}
+
+.tpr-top-loading-bar-fill {
+  width: 100%;
+  height: 100%;
+  background-color: var(--tpr-loading-bar-color, var(--tpr-accent));
+  transform-origin: left center;
+  transform: scaleX(0);
+  transition: transform 240ms var(--tpr-ease-standard);
+}
+
+/* 2. Page Transition Micro-Motion: 180ms fade-in + 6px gentle upward settle */
+@keyframes tpr-page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(var(--tpr-motion-page-shift, 6px));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes tpr-page-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.tpr-page-transition-stage.is-entering {
+  animation: tpr-page-enter var(--tpr-motion-page-enter, 180ms)
+    var(--tpr-ease-page-enter, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+.tpr-page-transition-stage.is-entering-fade {
+  animation: tpr-page-fade-in var(--tpr-motion-page-enter, 180ms)
+    var(--tpr-ease-page-enter, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+/* 3. Solid Paper Skeleton System (3 Structural Sets)
+   Low-contrast gentle breathing — NO bright shimmer sweep. */
+@keyframes tpr-paper-breathe {
+  0%,
+  100% {
+    background-color: var(--tpr-skeleton-bg);
+  }
+  50% {
+    background-color: var(--tpr-skeleton-pulse);
+  }
+}
+
+.tpr-skel-block {
+  border-radius: 5px;
+  background-color: var(--tpr-skeleton-bg);
+  animation: tpr-paper-breathe var(--tpr-skeleton-duration, 1.8s) ease-in-out infinite;
+}
+
+.tpr-skel-block--framed {
+  border: 1px solid var(--tpr-skeleton-border);
+}
+
+.tpr-skel-pill {
+  border-radius: 9999px;
+  background-color: var(--tpr-skeleton-bg);
+  animation: tpr-paper-breathe var(--tpr-skeleton-duration, 1.8s) ease-in-out infinite;
+}
+
+.tpr-skel-reader-sheet {
+  max-width: 780px;
+  margin-inline: auto;
+  padding: 40px 48px 48px;
+  border-radius: 12px;
+  border: 1px solid var(--tpr-border);
+  background-color: var(--tpr-surface);
+  box-shadow: var(--tpr-elev-card);
+}
+
+@media (max-width: 768px) {
+  .tpr-skel-reader-sheet {
+    padding: 28px 22px 36px;
+  }
+}
+
+.tpr-skel-reader-para {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  margin-bottom: 26px;
+}
+
+.tpr-skel-reader-para:last-child {
+  margin-bottom: 0;
+}
+
+.tpr-skel-indent {
+  margin-left: 2em;
+}
+
+/* 4. Search Results Loading Skeleton & Local Refresh Motion (search.html & DESIGN.md §6.1) */
+.tpr-search-results-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.tpr-search-results-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+@media (max-width: 1020px) {
+  .tpr-search-results-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.tpr-search-skel-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px;
+  background-color: var(--tpr-surface);
+  border: 1px solid var(--tpr-border);
+  border-radius: 12px;
+  box-shadow: var(--tpr-elev-card);
+}
+
+.tpr-search-skel-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.tpr-search-skel-cover {
+  flex: none;
+  width: 68px;
+  aspect-ratio: 3 / 4;
+  border-radius: 6px;
+  border: 1px solid var(--tpr-skeleton-border);
+  background-color: var(--tpr-skeleton-bg);
+  animation: tpr-paper-breathe var(--tpr-skeleton-duration, 1.8s) ease-in-out infinite;
+}
+
+.tpr-search-results-grid .tpr-search-skel-cover {
+  width: 58px;
+}
+
+.tpr-search-skel-body {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.tpr-search-skel-line {
+  border-radius: 6px;
+  background-color: var(--tpr-skeleton-bg);
+  animation: tpr-paper-breathe var(--tpr-skeleton-duration, 1.8s) ease-in-out infinite;
+}
+
+.tpr-search-skel-line--meta {
+  height: 14px;
+}
+
+.tpr-search-skel-line--title {
+  height: 22px;
+}
+
+.tpr-search-skel-line--author {
+  height: 14px;
+}
+
+.tpr-search-skel-snippet {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background-color: var(--tpr-surface-warm);
+  border: 1px solid var(--tpr-border-soft);
+}
+
+.tpr-search-skel-snippet-line {
+  height: 12px;
+  border-radius: 5px;
+  background-color: var(--tpr-skeleton-bg);
+  animation: tpr-paper-breathe var(--tpr-skeleton-duration, 1.8s) ease-in-out infinite;
+}
+
+.tpr-search-skel-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--tpr-border-soft);
+}
+
+.tpr-search-skel-pill {
+  height: 22px;
+  border-radius: 9999px;
+  background-color: var(--tpr-skeleton-bg);
+  animation: tpr-paper-breathe var(--tpr-skeleton-duration, 1.8s) ease-in-out infinite;
+}
+
+.tpr-search-results-entering {
+  animation: tpr-page-enter var(--tpr-motion-page-enter, 180ms)
+    var(--tpr-ease-page-enter, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+.tpr-search-results-entering .tpr-result-card {
+  animation: tpr-page-enter var(--tpr-motion-page-enter, 180ms)
+    var(--tpr-ease-page-enter, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+.tpr-search-results-entering .tpr-result-card:nth-child(1) {
+  animation-delay: 0ms;
+}
+.tpr-search-results-entering .tpr-result-card:nth-child(2) {
+  animation-delay: 35ms;
+}
+.tpr-search-results-entering .tpr-result-card:nth-child(3) {
+  animation-delay: 70ms;
+}
+.tpr-search-results-entering .tpr-result-card:nth-child(4) {
+  animation-delay: 105ms;
+}
+.tpr-search-results-entering .tpr-result-card:nth-child(5) {
+  animation-delay: 140ms;
+}
+.tpr-search-results-entering .tpr-result-card:nth-child(6) {
+  animation-delay: 175ms;
+}
+
+.tpr-suggest-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 14px 6px;
+  background-color: var(--tpr-surface-warm);
+  border-bottom: 1px solid var(--tpr-border-soft);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--tpr-muted);
+}
+
+/* 5. Reduced Motion Overrides (App toggle + OS prefers-reduced-motion) */
+[data-reduce-motion="true"] .tpr-top-loading-bar,
+[data-reduce-motion="true"] .tpr-top-loading-bar-fill,
+[data-motion="reduced"] .tpr-top-loading-bar,
+[data-motion="reduced"] .tpr-top-loading-bar-fill {
+  transition: none;
+}
+
+[data-reduce-motion="true"] .tpr-top-loading-bar.is-visible,
+[data-motion="reduced"] .tpr-top-loading-bar.is-visible {
+  background-color: var(--tpr-accent-soft);
+}
+
+[data-reduce-motion="true"] .tpr-page-transition-stage.is-entering,
+[data-reduce-motion="true"] .tpr-page-transition-stage.is-entering-fade,
+[data-reduce-motion="true"] .tpr-search-results-entering,
+[data-reduce-motion="true"] .tpr-search-results-entering .tpr-result-card,
+[data-motion="reduced"] .tpr-page-transition-stage.is-entering,
+[data-motion="reduced"] .tpr-page-transition-stage.is-entering-fade,
+[data-motion="reduced"] .tpr-search-results-entering,
+[data-motion="reduced"] .tpr-search-results-entering .tpr-result-card {
+  animation: none;
+  opacity: 1;
+  transform: none;
+}
+
+[data-reduce-motion="true"] .tpr-skel-block,
+[data-reduce-motion="true"] .tpr-skel-pill,
+[data-reduce-motion="true"] .tpr-search-skel-cover,
+[data-reduce-motion="true"] .tpr-search-skel-line,
+[data-reduce-motion="true"] .tpr-search-skel-snippet-line,
+[data-reduce-motion="true"] .tpr-search-skel-pill,
+[data-motion="reduced"] .tpr-skel-block,
+[data-motion="reduced"] .tpr-skel-pill,
+[data-motion="reduced"] .tpr-search-skel-cover,
+[data-motion="reduced"] .tpr-search-skel-line,
+[data-motion="reduced"] .tpr-search-skel-snippet-line,
+[data-motion="reduced"] .tpr-search-skel-pill {
+  animation: none;
+  background-color: var(--tpr-skeleton-bg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tpr-top-loading-bar,
+  .tpr-top-loading-bar-fill {
+    transition: none;
+  }
+
+  .tpr-top-loading-bar.is-visible {
+    background-color: var(--tpr-accent-soft);
+  }
+
+  .tpr-page-transition-stage.is-entering,
+  .tpr-page-transition-stage.is-entering-fade,
+  .tpr-search-results-entering,
+  .tpr-search-results-entering .tpr-result-card {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+
+  .tpr-skel-block,
+  .tpr-skel-pill,
+  .tpr-search-skel-cover,
+  .tpr-search-skel-line,
+  .tpr-search-skel-snippet-line,
+  .tpr-search-skel-pill {
+    animation: none;
+    background-color: var(--tpr-skeleton-bg);
+  }
+}

@@ -2,13 +2,19 @@ import type { FilterKind, SearchPersonRef } from '@tpr/core';
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigationType, useSearchParams } from 'react-router';
 import { useBlocklist } from '../blocklist/BlocklistProvider.js';
+import { useReportRouteLoading } from '../components/motion/RouteLoadingContext.js';
 import { useServices } from '../context.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
 import { canonicalPath } from '../motion/interaction.js';
+import { useDelayedFlag } from '../motion/useDelayedFlag.js';
 import { useLocalFlash } from '../motion/useLocalEnter.js';
 import { useReducedMotion } from '../motion/useReducedMotion.js';
 import { type PersonSearchIntent, readPersonIntent } from '../search/personIntent.js';
 import { SearchResults, type SearchViewMode } from '../search/SearchResults.js';
+import {
+  DelayedSearchResultsSkeleton,
+  SearchResultsSkeleton,
+} from '../search/SearchResultsSkeleton.js';
 import { SearchTagFilter } from '../search/SearchTagFilter.js';
 import {
   applyTagSuggestion,
@@ -163,8 +169,36 @@ export function SearchPage() {
     () => computeTagSuggestions(search.query, caret, snapshot?.tags ?? []),
     [search.query, caret, snapshot],
   );
+  const groupedSuggestions = useMemo(() => {
+    if (!suggestion) return { groups: [], flat: [] as TagSuggestion[] };
+    const chars = suggestion.items.filter((item) => item.category === 'character');
+    const plots = suggestion.items.filter((item) => item.category === 'plot');
+    const others = suggestion.items.filter(
+      (item) => item.category !== 'character' && item.category !== 'plot',
+    );
+    const groups: Array<{
+      key: 'character' | 'plot' | 'other';
+      label: string;
+      items: TagSuggestion[];
+      offset: number;
+    }> = [];
+    let offset = 0;
+    if (chars.length > 0) {
+      groups.push({ key: 'character', label: '角色标签（character）', items: chars, offset });
+      offset += chars.length;
+    }
+    if (plots.length > 0) {
+      groups.push({ key: 'plot', label: '剧情标签（plot）', items: plots, offset });
+      offset += plots.length;
+    }
+    if (others.length > 0) {
+      groups.push({ key: 'other', label: '状态与其他标签', items: others, offset });
+    }
+    return { groups, flat: [...chars, ...plots, ...others] };
+  }, [suggestion]);
   const open = focused && suggestion !== null;
-  const activeIndex = suggestion ? Math.min(active, suggestion.items.length - 1) : 0;
+  const activeIndex =
+    groupedSuggestions.flat.length > 0 ? Math.min(active, groupedSuggestions.flat.length - 1) : 0;
 
   const applySuggestion = (item: TagSuggestion) => {
     if (!suggestion) return;
@@ -226,15 +260,17 @@ export function SearchPage() {
     search.people.length === 0;
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (!open || !suggestion) return;
+    if (!open || !suggestion || groupedSuggestions.flat.length === 0) return;
     if (event.key === 'ArrowDown') {
       event.preventDefault();
-      setActive((value) => (value + 1) % suggestion.items.length);
+      setActive((value) => (value + 1) % groupedSuggestions.flat.length);
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
-      setActive((value) => (value - 1 + suggestion.items.length) % suggestion.items.length);
+      setActive(
+        (value) => (value - 1 + groupedSuggestions.flat.length) % groupedSuggestions.flat.length,
+      );
     } else if (event.key === 'Enter') {
-      const item = suggestion.items[activeIndex];
+      const item = groupedSuggestions.flat[activeIndex];
       if (!item) return;
       event.preventDefault();
       applySuggestion(item);
@@ -249,6 +285,34 @@ export function SearchPage() {
     const plots = allTags.filter((t) => t.category === 'plot').slice(0, 14);
     return { chars, plots };
   }, [snapshot]);
+
+  const hasCriteria = search.query.trim().length > 0 || search.tags.length > 0;
+  const isIndexing = libraryStatus === 'ready' && search.status === 'indexing';
+  const isResultLoading =
+    libraryStatus === 'ready' &&
+    hasCriteria &&
+    (search.status === 'running' || search.status === 'indexing');
+
+  // 超过 150ms 才驱动主区顶部极细加载条与结果骨架屏，避免本地毫秒级检索闪烁
+  useReportRouteLoading(isIndexing || isResultLoading);
+  const showDelayedResultSkeleton = useDelayedFlag(isResultLoading, 150);
+
+  // 仅当新一轮检索完成时，对结果列表施加轻量淡入上浮过渡（不重挂载输入框与筛选栏）
+  const [resultsEntering, setResultsEntering] = useState(false);
+  const lastAnimatedSeqRef = useRef<number | null>(null);
+  const currentSeq = search.request?.seq ?? null;
+
+  useEffect(() => {
+    if (reduced || search.status !== 'done' || currentSeq === null || search.total === 0) {
+      setResultsEntering(false);
+      return;
+    }
+    if (lastAnimatedSeqRef.current === currentSeq) return;
+    lastAnimatedSeqRef.current = currentSeq;
+    setResultsEntering(true);
+    const timer = setTimeout(() => setResultsEntering(false), 420);
+    return () => clearTimeout(timer);
+  }, [reduced, search.status, currentSeq, search.total]);
 
   const isDiscovery =
     search.status === 'idle' &&
@@ -340,7 +404,10 @@ export function SearchPage() {
                 <button
                   type="button"
                   aria-label="清空输入内容"
-                  onClick={() => changeQuery('')}
+                  onClick={() => {
+                    changeQuery('');
+                    inputRef.current?.focus();
+                  }}
                   className="inline-flex h-7 w-7 items-center justify-center rounded-md border-0 bg-transparent text-[var(--tpr-muted)] hover:bg-[var(--tpr-surface-hover)] hover:text-[var(--tpr-fg)]"
                 >
                   <svg
@@ -379,7 +446,12 @@ export function SearchPage() {
               className="tpr-tag-suggest-popover"
             >
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--tpr-border-soft)] bg-[var(--tpr-bg)] px-3.5 py-2 text-[12px] text-[var(--tpr-muted)]">
-                <span>已按角色、剧情与状态标签实时联想</span>
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="tpr-font-mono-num font-semibold text-[var(--tpr-accent-text)]">
+                    #{suggestion.fragment}
+                  </span>
+                  <span>已按角色、剧情与状态标签实时联想</span>
+                </div>
                 <div className="tpr-font-mono-num flex items-center gap-2 text-[11px]">
                   <span className="rounded border border-[var(--tpr-border)] bg-[var(--tpr-surface)] px-1.5 py-0.5">
                     ↑ ↓ 选择
@@ -392,30 +464,99 @@ export function SearchPage() {
                   </span>
                 </div>
               </div>
-              <div className="max-h-[300px] overflow-y-auto">
-                {suggestion.items.map((item, index) => (
-                  <button
-                    key={`${item.category}:${item.name}`}
-                    type="button"
-                    role="option"
-                    aria-selected={index === activeIndex}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => applySuggestion(item)}
-                    className={`tpr-suggest-item ${index === activeIndex ? 'is-highlighted' : ''}`}
-                  >
-                    <span className="flex items-center gap-2">
+              <div className="max-h-[320px] overflow-y-auto">
+                {groupedSuggestions.groups.map((group) => (
+                  <div key={group.key}>
+                    <div className="tpr-suggest-group-head">
                       <span
-                        className={`tpr-tag-chip ${
-                          item.category === 'character'
-                            ? 'tpr-tag-chip--character'
-                            : 'tpr-tag-chip--plot'
+                        className={`inline-flex items-center gap-1.5 ${
+                          group.key === 'character'
+                            ? 'text-[var(--tpr-tag-char-fg)]'
+                            : 'text-[var(--tpr-fg-2)]'
                         }`}
                       >
-                        #{item.name}
+                        {group.key === 'character' ? (
+                          <svg
+                            className="h-[13px] w-[13px] shrink-0"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.9"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            aria-hidden="true"
+                          >
+                            <circle cx="12" cy="8" r="4" />
+                            <path d="M5 20a7 7 0 0 1 14 0" />
+                          </svg>
+                        ) : (
+                          <svg
+                            className="h-[13px] w-[13px] shrink-0"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.9"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            aria-hidden="true"
+                          >
+                            <line x1="4" y1="9" x2="20" y2="9" />
+                            <line x1="4" y1="15" x2="20" y2="15" />
+                            <line x1="10" y1="3" x2="8" y2="21" />
+                            <line x1="16" y1="3" x2="14" y2="21" />
+                          </svg>
+                        )}
+                        <span>{group.label}</span>
                       </span>
-                    </span>
-                    <span className="text-[12px] text-[var(--tpr-muted)]">{item.hint}</span>
-                  </button>
+                      <span className="tpr-font-mono-num">{group.items.length} 项</span>
+                    </div>
+                    {group.items.map((item, localIndex) => {
+                      const flatIndex = group.offset + localIndex;
+                      const isChar = item.category === 'character';
+                      return (
+                        <button
+                          key={`${item.category}:${item.name}`}
+                          type="button"
+                          role="option"
+                          aria-selected={flatIndex === activeIndex}
+                          onMouseDown={(event) => event.preventDefault()}
+                          onMouseEnter={() => setActive(flatIndex)}
+                          onClick={() => applySuggestion(item)}
+                          className={`tpr-suggest-item ${flatIndex === activeIndex ? 'is-highlighted' : ''}`}
+                        >
+                          <span className="flex items-center gap-2">
+                            <span
+                              className={`tpr-tag-chip ${
+                                isChar ? 'tpr-tag-chip--character' : 'tpr-tag-chip--plot'
+                              }`}
+                            >
+                              {isChar ? (
+                                <svg
+                                  className="h-[11px] w-[11px] shrink-0"
+                                  viewBox="0 0 24 24"
+                                  fill="none"
+                                  stroke="currentColor"
+                                  strokeWidth="2"
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                  aria-hidden="true"
+                                >
+                                  <circle cx="12" cy="8" r="4" />
+                                  <path d="M5 20a7 7 0 0 1 14 0" />
+                                </svg>
+                              ) : (
+                                <span className="tpr-tag-hash" aria-hidden="true">
+                                  #
+                                </span>
+                              )}
+                              <span>{item.name}</span>
+                            </span>
+                          </span>
+                          <span className="text-[12px] text-[var(--tpr-muted)]">{item.hint}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 ))}
               </div>
             </div>
@@ -482,8 +623,13 @@ export function SearchPage() {
         </div>
       ) : null}
 
+      {/* Library Loading State (150ms anti-flicker delay) */}
+      {libraryStatus === 'loading' ? (
+        <DelayedSearchResultsSkeleton active viewMode={viewMode} count={3} />
+      ) : null}
+
       {/* No Database State */}
-      {libraryStatus !== 'ready' ? (
+      {libraryStatus === 'empty' ? (
         <div className="tpr-paper-card flex flex-col items-center gap-3 p-10 text-center">
           <h2 className="tpr-font-display m-0 text-[18px] font-bold text-[var(--tpr-fg)]">
             还没有可搜索的数据库
@@ -620,27 +766,37 @@ export function SearchPage() {
         </section>
       ) : null}
 
-      {/* ==================== 状态二：结果区与控制条 ==================== */}
-      {(search.status === 'running' || (search.status === 'idle' && search.tags.length > 0)) &&
-      search.items.length === 0 ? (
-        <div className="tpr-paper-card p-8 text-center text-[13.5px] text-[var(--tpr-muted)]">
-          正在检索全文索引…
-        </div>
-      ) : null}
-
-      {search.status === 'done' && search.total > 0 ? (
+      {/* ==================== 状态二：结果区与控制条（仅刷新下方结果区，顶栏与筛选保持稳定） ==================== */}
+      {showDelayedResultSkeleton ||
+      (libraryStatus === 'ready' &&
+        hasCriteria &&
+        search.items.length > 0 &&
+        (search.status === 'done' || search.status === 'running')) ? (
         <section aria-label="搜索结果区" className="flex flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--tpr-border)] pb-3">
             <div className="flex flex-wrap items-baseline gap-2.5">
-              <span
-                ref={countRef}
-                className="tpr-font-mono-num text-[14.5px] font-semibold text-[var(--tpr-fg)]"
-              >
-                找到 {search.total} 条结果
-              </span>
-              <span className="tpr-font-mono-num text-[12px] text-[var(--tpr-muted)]">
-                {search.tookMs} ms · 索引 {search.indexSize}
-              </span>
+              {showDelayedResultSkeleton ? (
+                <>
+                  <span className="tpr-font-mono-num text-[14.5px] font-semibold text-[var(--tpr-fg)]">
+                    正在检索全文索引…
+                  </span>
+                  <span className="tpr-font-mono-num text-[12px] text-[var(--tpr-muted)]">
+                    {reduced ? '静态加载提示' : '已超过 150ms 阈值'}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span
+                    ref={countRef}
+                    className="tpr-font-mono-num text-[14.5px] font-semibold text-[var(--tpr-fg)]"
+                  >
+                    找到 {search.total} 条结果
+                  </span>
+                  <span className="tpr-font-mono-num text-[12px] text-[var(--tpr-muted)]">
+                    {search.tookMs} ms · 索引 {search.indexSize}
+                  </span>
+                </>
+              )}
             </div>
 
             <fieldset className="tpr-seg-group border-0" aria-label="切换结果视图">
@@ -695,17 +851,33 @@ export function SearchPage() {
             </fieldset>
           </div>
 
-          <SearchResults
-            items={search.items}
-            snapshot={snapshot}
-            viewMode={viewMode}
-            onPersonSelect={selectPerson}
-          />
+          {showDelayedResultSkeleton ? (
+            <SearchResultsSkeleton viewMode={viewMode} count={3} />
+          ) : (
+            <div
+              className={resultsEntering ? 'tpr-search-results-entering' : undefined}
+              onAnimationEnd={(event) => {
+                if (event.target === event.currentTarget) {
+                  setResultsEntering(false);
+                }
+              }}
+            >
+              <SearchResults
+                items={search.items}
+                snapshot={snapshot}
+                viewMode={viewMode}
+                onPersonSelect={selectPerson}
+              />
+            </div>
+          )}
         </section>
       ) : null}
 
       {/* ==================== 状态三：无匹配空状态 ==================== */}
-      {search.status === 'done' && search.total === 0 ? (
+      {!showDelayedResultSkeleton &&
+      libraryStatus === 'ready' &&
+      search.status === 'done' &&
+      search.total === 0 ? (
         <div className="tpr-paper-card flex flex-col items-center gap-4 px-6 py-12 text-center">
           <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-[var(--tpr-border)] bg-[var(--tpr-surface-warm)] text-[var(--tpr-muted)]">
             <svg

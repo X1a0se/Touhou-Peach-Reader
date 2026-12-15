@@ -3,6 +3,7 @@ import { HomeEmptyState } from '../components/HomeEmptyState.js';
 import { ContinueReadingBanner } from '../components/home/ContinueReadingBanner.js';
 import { CuratedPicksGrid } from '../components/home/CuratedPicksGrid.js';
 import { GachaDiscoveryStage } from '../components/home/GachaDiscoveryStage.js';
+import { DelayedSkeleton } from '../components/motion/PaperSkeletons.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
 import { readFileBytes } from '../library/useLibrary.js';
 import { useReading } from '../reading/ReadingProvider.js';
@@ -27,11 +28,7 @@ export function HomePage() {
         </div>
       ) : null}
 
-      {status === 'loading' ? (
-        <div className="tpr-paper-card p-6 text-[14px] text-[var(--tpr-muted)]">
-          正在载入本地数据库…
-        </div>
-      ) : null}
+      {status === 'loading' ? <DelayedSkeleton active variant="grid" count={4} /> : null}
 
       {status === 'empty' ? (
         <HomeEmptyState
