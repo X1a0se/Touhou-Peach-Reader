@@ -10,6 +10,7 @@ import type {
 import {
   DEFAULT_DATABASE_SOURCE,
   DEFAULT_READING_TYPOGRAPHY,
+  formatLogEntry,
   MAX_READING_FONTS,
   READING_FONT_FAMILIES,
   REPOSITORY_URL,
@@ -26,6 +27,7 @@ import {
   validateFontFile,
 } from '../fonts/fonts.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
+import { exportDiagnosticLog } from '../logging/log-capture.js';
 import { prefersReducedMotion } from '../motion/viewTransition.js';
 import { useOnboarding } from '../onboarding/OnboardingProvider.js';
 import { type AppRuntimeInfo, getAppRuntimeInfo, hasTauriInvoke } from '../platform/app-info.js';
@@ -59,6 +61,7 @@ const SECTIONS: readonly { id: string; label: string }[] = [
   { id: 'blocklist', label: '屏蔽标签' },
   { id: 'source', label: '数据库源' },
   { id: 'app-update', label: '程序更新' },
+  { id: 'logs', label: '诊断日志' },
   { id: 'about', label: '关于' },
 ];
 
@@ -168,7 +171,33 @@ export function SettingsPage() {
   const [renaming, setRenaming] = useState(false);
   const [nameError, setNameError] = useState<string | null>(null);
   const [nameNotice, setNameNotice] = useState<string | null>(null);
+  const [logRevision, setLogRevision] = useState(0);
+  const [logExporting, setLogExporting] = useState(false);
+  const [logClearing, setLogClearing] = useState(false);
+  const [logNotice, setLogNotice] = useState<string | null>(null);
+  const [logError, setLogError] = useState<string | null>(null);
+  const [showLogPreview, setShowLogPreview] = useState(false);
   const appVersion = runtime?.version ?? services.app.getVersion();
+
+  useEffect(() => {
+    void services.logger.init();
+    return services.logger.subscribe(() => {
+      setLogRevision((rev) => rev + 1);
+    });
+  }, [services.logger]);
+
+  const logStats = useMemo(() => {
+    void logRevision;
+    return services.logger.getStats();
+  }, [services.logger, logRevision]);
+
+  const recentLogText = useMemo(() => {
+    if (!showLogPreview) return '';
+    void logRevision;
+    const recent = services.logger.getRecent(50);
+    if (recent.length === 0) return '（本次会话暂无日志记录）';
+    return recent.map(formatLogEntry).join('\n');
+  }, [services.logger, showLogPreview, logRevision]);
 
   const availableTags = useMemo(() => {
     const keyword = tagQuery.trim().toLowerCase();
@@ -423,6 +452,90 @@ export function SettingsPage() {
     } finally {
       setRenaming(false);
     }
+  };
+
+  const exportLogs = async (): Promise<void> => {
+    setLogExporting(true);
+    setLogError(null);
+    setLogNotice(null);
+    try {
+      const saved = await exportDiagnosticLog(services.logger, {
+        appName: services.app.getName(),
+        appVersion,
+        platformKind: services.platform.kind,
+        runMode: runtime
+          ? runtime.mode === 'installed'
+            ? '安装版'
+            : '免安装版'
+          : hasTauriInvoke()
+            ? '桌面端 Tauri'
+            : '浏览器预览',
+        userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : undefined,
+        database: snapshot
+          ? {
+              loaded: true,
+              databaseId: snapshot.manifest.databaseId,
+              name: snapshot.manifest.name,
+              version: snapshot.manifest.version,
+              schemaVersion: snapshot.manifest.schemaVersion,
+              articles: snapshot.articles.length,
+              series: snapshot.series.length,
+              tags: snapshot.tags.length,
+            }
+          : { loaded: false },
+        settings: {
+          theme: settings.theme,
+          uiStyle: settings.uiStyle,
+          readingFont: activeFontLabel,
+          fontSize: settings.reading.fontSize,
+          autoCheckDatabaseUpdate: settings.autoCheckDatabaseUpdate,
+        },
+      });
+      if (saved !== null) {
+        setLogNotice(`诊断日志已导出：${saved}`);
+      }
+    } catch (cause) {
+      setLogError(`导出日志失败：${describe(cause)}`);
+    } finally {
+      setLogExporting(false);
+    }
+  };
+
+  const copyRecentLogs = async (): Promise<void> => {
+    setLogError(null);
+    setLogNotice(null);
+    try {
+      if (typeof navigator === 'undefined' || !navigator.clipboard) {
+        setLogError('当前环境不支持剪贴板复制，请使用「导出诊断日志」按钮。');
+        return;
+      }
+      await navigator.clipboard.writeText(recentLogText);
+      setLogNotice('已复制最近日志到剪贴板');
+    } catch (cause) {
+      setLogError(`复制失败：${describe(cause)}`);
+    }
+  };
+
+  const requestClearLogs = (): void => {
+    setConfirmState({
+      title: '清空本地诊断日志？',
+      body: '将清除本会话内存缓冲以及本机保存的历史日志文件（不会影响书库与设置）。',
+      confirmLabel: '清空日志',
+      danger: true,
+      onConfirm: async () => {
+        setLogClearing(true);
+        setLogError(null);
+        setLogNotice(null);
+        try {
+          await services.logger.clear();
+          setLogNotice('本地诊断日志已清空');
+        } catch (cause) {
+          setLogError(`清空日志失败：${describe(cause)}`);
+        } finally {
+          setLogClearing(false);
+        }
+      },
+    });
   };
 
   return (
@@ -1374,6 +1487,140 @@ export function SettingsPage() {
                 </div>
               </div>
             )
+          ) : null}
+        </section>
+
+        {/* ==================== 7. 诊断与日志 (#settings-logs) ==================== */}
+        <section
+          id="settings-logs"
+          className="tpr-paper-card scroll-mt-16 p-6"
+          aria-labelledby="heading-logs"
+        >
+          <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--tpr-border-soft)] pb-4">
+            <div>
+              <h2
+                id="heading-logs"
+                className="tpr-font-display m-0 text-[19px] font-bold text-[var(--tpr-fg)]"
+              >
+                诊断与日志
+              </h2>
+              <p className="mt-1 mb-0 text-[13px] text-[var(--tpr-muted)]">
+                程序会自动记录运行日志与错误堆栈（仅保存在本机，不包含文章正文）。遇到 bug
+                时可导出日志文件发给开发者排查。
+              </p>
+            </div>
+            <span className="tpr-font-mono-num rounded bg-[var(--tpr-surface-warm)] px-2.5 py-1 text-[12px] text-[var(--tpr-fg-2)]">
+              本会话 {logStats.sessionCount} 条 · 错误 {logStats.errorCount} · 警告{' '}
+              {logStats.warnCount}
+            </span>
+          </div>
+
+          <dl className="tpr-info-dl mt-4">
+            <dt>日志目录</dt>
+            <dd className="tpr-font-mono-num text-[12.5px]">{logStats.logDir}</dd>
+
+            <dt>当前体积</dt>
+            <dd className="tpr-font-mono-num text-[12.5px]">
+              {(logStats.currentFileBytes / 1024).toFixed(1)} KB
+              {logStats.hasPreviousFile ? '（含历史轮转日志）' : ''}
+            </dd>
+          </dl>
+
+          <div className="mt-4 flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              disabled={logExporting || logClearing}
+              onClick={() => void exportLogs()}
+              className="tpr-btn-primary min-h-[36px] px-4 text-[13.5px]"
+            >
+              <svg
+                className="h-[15px] w-[15px] shrink-0"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+              <span>{logExporting ? '导出中…' : '导出诊断日志'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowLogPreview((prev) => !prev)}
+              aria-expanded={showLogPreview}
+              className="tpr-btn-ghost min-h-[36px] px-3.5 text-[13px]"
+            >
+              {showLogPreview ? '收起最近日志' : '查看最近日志'}
+            </button>
+
+            <button
+              type="button"
+              disabled={logClearing || logExporting}
+              onClick={requestClearLogs}
+              className="tpr-btn-danger-ghost min-h-[36px] px-3 text-[13px]"
+            >
+              {logClearing ? '清空中…' : '清空日志'}
+            </button>
+          </div>
+
+          {logError !== null ? (
+            <div
+              className="tpr-status-banner tpr-status-banner--danger mt-4 text-[13px]"
+              role="alert"
+            >
+              <span>{logError}</span>
+              <button
+                type="button"
+                className="tpr-btn-icon-only h-7 w-7 shrink-0"
+                aria-label="关闭日志错误提示"
+                onClick={() => setLogError(null)}
+              >
+                ×
+              </button>
+            </div>
+          ) : null}
+
+          {logNotice !== null ? (
+            <div
+              className="tpr-status-banner tpr-status-banner--success mt-4 text-[13px]"
+              role="status"
+            >
+              <span className="break-all">{logNotice}</span>
+              <button
+                type="button"
+                className="tpr-btn-icon-only h-7 w-7 shrink-0"
+                aria-label="关闭日志提示"
+                onClick={() => setLogNotice(null)}
+              >
+                ×
+              </button>
+            </div>
+          ) : null}
+
+          {showLogPreview ? (
+            <div className="tpr-paper-well mt-4 p-3.5">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[12.5px] font-semibold text-[var(--tpr-fg)]">
+                  最近日志预览（最多 50 条）
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void copyRecentLogs()}
+                  className="tpr-btn-ghost min-h-[28px] px-2.5 text-[12px]"
+                >
+                  复制预览内容
+                </button>
+              </div>
+              <pre className="tpr-font-mono-num m-0 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-md border border-[var(--tpr-border-soft)] bg-[var(--tpr-surface)] p-3 text-[11.5px] leading-relaxed text-[var(--tpr-fg-2)]">
+                {recentLogText}
+              </pre>
+            </div>
           ) : null}
         </section>
 

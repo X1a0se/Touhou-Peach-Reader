@@ -4,6 +4,7 @@ export * from './db/index.js';
 export * from './editor/index.js';
 export * from './favorites.js';
 export * from './github/index.js';
+export * from './logger.js';
 export * from './merge/index.js';
 export * from './progress.js';
 export * from './random/index.js';

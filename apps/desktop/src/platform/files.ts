@@ -15,6 +15,8 @@ export const WALLPAPER_FILTER = [
   { name: '图片（PNG / JPEG / WebP）', extensions: ['png', 'jpg', 'jpeg', 'webp'] },
 ];
 
+export const LOG_FILTER = [{ name: '诊断日志文件', extensions: ['log', 'txt'] }];
+
 /** 选一张壁纸；返回绝对路径，取消则 null（Goal 14）。 */
 export async function pickWallpaperFile(): Promise<string | null> {
   if (!isTauri()) return null;
@@ -39,6 +41,36 @@ export async function pickTprSavePath(fileName: string): Promise<string | null> 
 /** 浏览器预览的下载回退；返回下载文件名。 */
 export async function downloadTprFile(fileName: string, bytes: Uint8Array): Promise<string> {
   const blob = new Blob([bytes as unknown as BlobPart], { type: 'application/zip' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = fileName;
+  anchor.click();
+  URL.revokeObjectURL(url);
+  return fileName;
+}
+
+/** 弹保存对话框选择日志导出路径；取消或非 Tauri 环境返回 null。 */
+export async function pickLogSavePath(fileName: string): Promise<string | null> {
+  if (!isTauri()) return null;
+  const target = await save({ defaultPath: fileName, filters: LOG_FILTER });
+  return target === null ? null : target;
+}
+
+/**
+ * 导出纯文本诊断日志：
+ * - Tauri 桌面端：弹原生保存对话框，再通过受限命令 `export_log_text` 原子写入；
+ * - 浏览器预览：直接触发 UTF-8 文本下载。
+ * 用户取消保存返回 null，成功返回保存路径或下载文件名。
+ */
+export async function saveLogFile(fileName: string, text: string): Promise<string | null> {
+  if (isTauri()) {
+    const targetPath = await pickLogSavePath(fileName);
+    if (targetPath === null) return null;
+    await invoke<void>('export_log_text', { targetPath, text });
+    return targetPath;
+  }
+  const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;

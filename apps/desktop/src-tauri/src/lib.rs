@@ -24,10 +24,51 @@ fn configure_webview2_profile() {
     }
 }
 
+use std::io::Write as _;
+use tauri::Manager as _;
+
+/// 安装 Rust 侧 panic 钩子：发生未捕获 panic 时把位置与信息追加写入 `$APPDATA/logs/rust-panic.log`，
+/// 方便用户重启程序后在设置页一键导出诊断日志。
+fn install_panic_log_hook(log_dir: std::path::PathBuf) {
+    let prev = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = std::fs::create_dir_all(&log_dir);
+        let path = log_dir.join("rust-panic.log");
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let location = info
+            .location()
+            .map(|loc| format!("{}:{}:{}", loc.file(), loc.line(), loc.column()))
+            .unwrap_or_else(|| "unknown".to_string());
+        let payload = info
+            .payload()
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| info.payload().downcast_ref::<String>().map(String::as_str))
+            .unwrap_or("non-string panic payload");
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            let _ = writeln!(file, "[unix:{secs}] panic at {location}: {payload}");
+        }
+        prev(info);
+    }));
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     configure_webview2_profile();
     tauri::Builder::default()
+        .setup(|app| {
+            if let Ok(data_dir) = app.path().app_data_dir() {
+                install_panic_log_hook(data_dir.join("logs"));
+            }
+            Ok(())
+        })
         .register_uri_scheme_protocol("peach", |context, request| {
             commands::sql::image_response(context.app_handle(), request.uri())
         })
@@ -45,6 +86,7 @@ pub fn run() {
             commands::fs::fs_remove,
             commands::fs::fs_rename,
             commands::fs::fs_copy,
+            commands::fs::export_log_text,
             commands::zip::zip_extract_all,
             commands::zip::zip_create_from_dir,
             commands::zip::zip_create_from_dir_to,

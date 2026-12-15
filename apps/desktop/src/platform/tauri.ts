@@ -54,12 +54,23 @@ function entryChannel(
   return channel;
 }
 
+export type NativeErrorListener = (command: string, error: PlatformError) => void;
+
+let nativeErrorListener: NativeErrorListener | null = null;
+
+/** 注册 Tauri IPC 失败回调（用于诊断日志记录命令名与错误码，不暴露参数体）。 */
+export function setNativeErrorListener(listener: NativeErrorListener | null): void {
+  nativeErrorListener = listener;
+}
+
 /** 自研命令统一返回 `Err("ECODE: ...")`，这里统一转成 PlatformError。 */
 const call = async <T>(command: string, args: Record<string, unknown> = {}): Promise<T> => {
   try {
     return await invoke<T>(command, args);
   } catch (error) {
-    throw mapNativeError(error);
+    const mapped = mapNativeError(error);
+    nativeErrorListener?.(command, mapped);
+    throw mapped;
   }
 };
 

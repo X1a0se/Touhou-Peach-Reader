@@ -280,3 +280,95 @@ pub async fn stage_import(app: AppHandle, source_path: String) -> Result<String,
         .map(|path| path.to_string_lossy().to_string())
         .map_err(io_err)
 }
+
+const MAX_LOG_EXPORT_BYTES: usize = 10 * 1024 * 1024;
+
+fn resolve_log_export_target(target_path: &str) -> Result<PathBuf, String> {
+    let target = PathBuf::from(target_path);
+    if !target.is_absolute() {
+        return Err("EINVAL: 导出日志路径必须是绝对路径".to_string());
+    }
+    let has_log_ext = target
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("log") || e.eq_ignore_ascii_case("txt"))
+        .unwrap_or(false);
+    if !has_log_ext {
+        return Err("EINVAL: 日志文件仅支持 .log 或 .txt 后缀".to_string());
+    }
+    let name = target
+        .file_name()
+        .ok_or_else(|| "EINVAL: 导出日志路径缺少文件名".to_string())?;
+    let parent = target
+        .parent()
+        .ok_or_else(|| "EINVAL: 导出日志路径缺少父目录".to_string())?;
+    if !parent.is_dir() {
+        return Err(format!("ENOENT: 目标目录不存在：{}", parent.display()));
+    }
+    let canonical_parent = parent.canonicalize().map_err(io_err)?;
+    let resolved = canonical_parent.join(name);
+    if resolved.is_dir() {
+        return Err("EINVAL: 目标路径是目录，无法覆盖写入".to_string());
+    }
+    Ok(resolved)
+}
+
+fn export_log_text_sync(target_path: &str, text: &str) -> Result<(), String> {
+    if text.len() > MAX_LOG_EXPORT_BYTES {
+        return Err("E_TOO_LARGE: 导出日志体积超过 10 MB 上限".to_string());
+    }
+    let resolved = resolve_log_export_target(target_path)?;
+    write_atomic(&resolved, text.as_bytes())
+}
+
+/// 导出诊断日志到用户通过系统保存对话框选中的外部路径。
+///
+/// 显式白名单限制：必须是绝对路径、`.log` 或 `.txt` 后缀、父目录已存在、体积 ≤ 10 MB。
+#[tauri::command]
+pub async fn export_log_text(target_path: String, text: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || export_log_text_sync(&target_path, &text))
+        .await
+        .map_err(|e| format!("EIO: {e}"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_base(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("test-tmp")
+            .join(format!("tpr-fs-{tag}-{}-{nanos}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn export_log_text_writes_log_and_txt_atomically() {
+        let base = temp_base("log-ok");
+        let target = base.join("tpr-log-test.log");
+        export_log_text_sync(&target.to_string_lossy(), "第一行\n第二行\n").unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "第一行\n第二行\n");
+
+        let txt_target = base.join("tpr-log-test.txt");
+        export_log_text_sync(&txt_target.to_string_lossy(), "ok").unwrap();
+        assert_eq!(fs::read_to_string(&txt_target).unwrap(), "ok");
+        fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn export_log_text_rejects_invalid_extension_and_missing_parent() {
+        let base = temp_base("log-reject");
+        assert!(export_log_text_sync(&base.join("bad.exe").to_string_lossy(), "hi").is_err());
+        assert!(export_log_text_sync("relative.log", "hi").is_err());
+        assert!(
+            export_log_text_sync(&base.join("missing/out.log").to_string_lossy(), "hi").is_err()
+        );
+        fs::remove_dir_all(&base).ok();
+    }
+}

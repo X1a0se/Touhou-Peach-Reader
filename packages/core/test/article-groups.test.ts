@@ -4,7 +4,7 @@ import { groupArticlesBySeries } from '../src/db/article-groups.js';
 import { toSnapshot } from '../src/db/snapshot.js';
 
 describe('groupArticlesBySeries（文章库同系列折叠）', () => {
-  it('同一系列 >=2 篇时在首个成员位置成组，组内保持入参顺序与系列序号', () => {
+  it('同一系列 >=2 篇时在首个成员位置成组，组内按系列目录顺序排列', () => {
     const db = makeDatabase();
     const snapshot = toSnapshot(db);
     const short = snapshot.articles.find((article) => article.type === 'short');
@@ -19,10 +19,49 @@ describe('groupArticlesBySeries（文章库同系列折叠）', () => {
     const group = rows[0];
     if (group?.kind !== 'group') throw new Error('expected group');
     expect(group.series.id).toBe(db.series[0]?.id);
-    expect(group.items.map((item) => item.article.id)).toEqual([second.id, first.id]);
-    expect(group.items.map((item) => item.position)).toEqual([2, 1]);
+    expect(group.items.map((item) => item.article.id)).toEqual([first.id, second.id]);
+    expect(group.items.map((item) => item.position)).toEqual([1, 2]);
 
     expect(rows[1]).toEqual({ kind: 'article', item: { article: short, position: null } });
+  });
+
+  it('多篇同系列乱序输入时，组内严格按 series.articleIds 升序排列', () => {
+    const db = makeDatabase();
+    const series = db.series[0];
+    expect(series).toBeTruthy();
+    if (!series) return;
+    const third = makeArticle({
+      id: 'a_0000000000000088',
+      type: 'series-entry',
+      title: '系列第三篇',
+      seriesId: series.id,
+    });
+    const fourth = makeArticle({
+      id: 'a_0000000000000089',
+      type: 'series-entry',
+      title: '系列第四篇',
+      seriesId: series.id,
+    });
+    db.series = [{ ...series, articleIds: [...series.articleIds, third.id, fourth.id] }];
+    db.articles = [...db.articles, third, fourth];
+    const snapshot = toSnapshot(db);
+
+    const short = snapshot.articles.find((article) => article.type === 'short');
+    const first = snapshot.articles.find((article) => article.title === '系列第一篇');
+    const second = snapshot.articles.find((article) => article.title === '系列第二篇');
+    expect(short && first && second).toBeTruthy();
+    if (!short || !first || !second) return;
+
+    const rows = groupArticlesBySeries(snapshot, [fourth, short, second, third, first]);
+    const group = rows[0];
+    if (group?.kind !== 'group') throw new Error('expected group');
+    expect(group.items.map((item) => item.article.id)).toEqual([
+      first.id,
+      second.id,
+      third.id,
+      fourth.id,
+    ]);
+    expect(group.items.map((item) => item.position)).toEqual([1, 2, 3, 4]);
   });
 
   it('当前结果集里只有 1 篇同系列文章时不成组', () => {
@@ -68,9 +107,10 @@ describe('groupArticlesBySeries（文章库同系列折叠）', () => {
     expect(first && second).toBeTruthy();
     if (!first || !second) return;
 
-    const rows = groupArticlesBySeries(snapshot, [first, second]);
+    const rows = groupArticlesBySeries(snapshot, [second, first]);
     const group = rows[0];
     if (group?.kind !== 'group') throw new Error('expected group');
+    expect(group.items.map((item) => item.article.id)).toEqual([first.id, second.id]);
     expect(group.items.map((item) => item.position)).toEqual([1, null]);
   });
 
