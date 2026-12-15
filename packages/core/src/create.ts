@@ -4,6 +4,7 @@ import { createLibrary, type Library } from './db/library.js';
 import { createEditor, type Editor } from './editor/index.js';
 import { createFavorites, type Favorites } from './favorites.js';
 import { createGitHubService, type GitHubService } from './github/client.js';
+import { createLogger, type Logger } from './logger.js';
 import { createMergeService, type MergeService } from './merge/service.js';
 import { createReading, type ReadingService } from './reading.js';
 import { createSearchService, type SearchService } from './search/service.js';
@@ -31,11 +32,13 @@ export interface Services {
   readonly merge: MergeService;
   readonly settings: SettingsService;
   readonly github: GitHubService;
+  readonly logger: Logger;
 }
 
 export function createServices(platform: Platform): Services {
   const library = createLibrary(platform);
   const settings = createSettings(platform);
+  const logger = createLogger(platform);
   return {
     platform,
     app: { getName, getVersion },
@@ -48,5 +51,6 @@ export function createServices(platform: Platform): Services {
     merge: createMergeService(platform, library),
     settings,
     github: createGitHubService(platform),
+    logger,
   };
 }
