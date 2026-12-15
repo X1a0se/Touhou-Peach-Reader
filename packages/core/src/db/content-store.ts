@@ -31,8 +31,14 @@ export function createContentStore(
     async readMany(articleIds: readonly string[]): Promise<Map<string, string>> {
       const ids = [...new Set(articleIds)];
       const result = new Map<string, string>();
-      for (let offset = 0; offset < ids.length; offset += 200) {
-        const chunk = ids.slice(offset, offset + 200);
+      const missing: string[] = [];
+      for (const id of ids) {
+        const hit = cache.get(id);
+        if (hit !== undefined) result.set(id, hit);
+        else missing.push(id);
+      }
+      for (let offset = 0; offset < missing.length; offset += 200) {
+        const chunk = missing.slice(offset, offset + 200);
         const placeholders = chunk.map(() => '?').join(',');
         const rows = await platform.sql.query(
           dbPath,

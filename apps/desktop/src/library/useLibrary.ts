@@ -116,6 +116,34 @@ export function useLibrary(services: Services): LibraryState {
     };
   }, [services]);
 
+  // 书库就绪后在浏览器空闲时预热全文搜索索引，降低首次进入搜索页的冷启动等待。
+  useEffect(() => {
+    if (status !== 'ready' || !snapshot) return;
+    let cancelled = false;
+    const warm = () => {
+      if (cancelled) return;
+      void services.search.ready().catch(() => {
+        // 预热失败不打扰用户；进入搜索页时仍会按需重试并报告错误。
+      });
+    };
+    const idleApi = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof idleApi.requestIdleCallback === 'function') {
+      const id = idleApi.requestIdleCallback(warm, { timeout: 1200 });
+      return () => {
+        cancelled = true;
+        idleApi.cancelIdleCallback?.(id);
+      };
+    }
+    const timer = window.setTimeout(warm, 800);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [status, snapshot, services]);
+
   const importBytes = useCallback(
     async (bytes: Uint8Array): Promise<ImportBytesOutcome> => {
       if (busy) {

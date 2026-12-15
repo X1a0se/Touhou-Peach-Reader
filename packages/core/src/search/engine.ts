@@ -88,7 +88,8 @@ export interface SearchEngine {
   dispose(): void;
 }
 
-const MAX_TOKENS = 64;
+const MAX_QUERY_TOKENS = 64;
+const MAX_DOC_TOKENS = 4096;
 const MAX_TOKEN_LENGTH = 64;
 const DEFAULT_LIMIT = 50;
 
@@ -96,6 +97,20 @@ interface FlexIndex {
   add(id: string, content: string): unknown;
   remove(id: string): unknown;
   search(query: string, options?: { limit?: number }): unknown;
+}
+
+/** 索引内部只留元数据与 O(1) 过滤集合，不保留 `tokens` 数组（design §11.3）。 */
+interface IndexedDoc {
+  rid: string;
+  kind: HitKind;
+  id: string;
+  updatedAt: string;
+  virtual: ReadonlySet<string>;
+  tagNames: ReadonlySet<string>;
+  tagIds: ReadonlySet<string>;
+  authorIds: ReadonlySet<string>;
+  translatorIds: ReadonlySet<string>;
+  category?: TagCategory | undefined;
 }
 
 function createFieldIndex(): FlexIndex {
@@ -111,24 +126,27 @@ function toIds(result: unknown): string[] {
   return ids;
 }
 
-function sanitizeTokens(tokens: readonly string[]): string[] {
-  const out = tokens
-    .filter((token) => token.length > 0 && token.length <= MAX_TOKEN_LENGTH)
-    .slice(0, MAX_TOKENS);
-  return [...new Set(out)];
+function sanitizeTokens(tokens: readonly string[], maxTokens: number): string[] {
+  const seen = new Set<string>();
+  for (const token of tokens) {
+    if (token.length === 0 || token.length > MAX_TOKEN_LENGTH) continue;
+    seen.add(token);
+    if (seen.size >= maxTokens) break;
+  }
+  return [...seen];
 }
 
 export function createSearchEngine(): SearchEngine {
-  const docs = new Map<string, SearchDoc>();
+  const docs = new Map<string, IndexedDoc>();
   const indexes = new Map<FieldName, FlexIndex>();
   for (const field of FIELD_NAMES) indexes.set(field, createFieldIndex());
 
-  const matchesFilter = (doc: SearchDoc, filter: FilterKind): boolean => {
+  const matchesFilter = (doc: IndexedDoc, filter: FilterKind): boolean => {
     switch (filter) {
       case 'all':
         return true;
       case 'short':
-        return doc.kind === 'article' && doc.virtual.includes('v:short');
+        return doc.kind === 'article' && doc.virtual.has('v:short');
       case 'series':
         return doc.kind === 'series';
       case 'author':
@@ -143,28 +161,46 @@ export function createSearchEngine(): SearchEngine {
     }
   };
 
+  const hasOverlap = (left: ReadonlySet<string>, right: ReadonlySet<string>): boolean => {
+    if (left.size === 0 || right.size === 0) return false;
+    const [smaller, larger] = left.size <= right.size ? [left, right] : [right, left];
+    for (const value of smaller) {
+      if (larger.has(value)) return true;
+    }
+    return false;
+  };
+
   const matchesPeople = (
-    doc: SearchDoc,
+    doc: IndexedDoc,
     people: PeopleFilter | undefined,
     ids: ReadonlySet<string>,
   ): boolean => {
     if (!people) return true;
     if (ids.size === 0) return false;
-    const isAuthor = doc.authorIds?.some((id) => ids.has(id)) ?? false;
-    const isTranslator = doc.translatorIds?.some((id) => ids.has(id)) ?? false;
-    if (people.role === 'author') return isAuthor;
-    if (people.role === 'translator') return isTranslator;
-    return isAuthor || isTranslator;
+    if (people.role === 'author') return hasOverlap(doc.authorIds, ids);
+    if (people.role === 'translator') return hasOverlap(doc.translatorIds, ids);
+    return hasOverlap(doc.authorIds, ids) || hasOverlap(doc.translatorIds, ids);
   };
 
   const add = (incoming: readonly SearchDoc[]) => {
     for (const doc of incoming) {
-      docs.set(doc.rid, doc);
+      docs.set(doc.rid, {
+        rid: doc.rid,
+        kind: doc.kind,
+        id: doc.id,
+        updatedAt: doc.updatedAt,
+        virtual: new Set(doc.virtual),
+        tagNames: new Set(doc.tagNames),
+        tagIds: new Set(doc.tagIds ?? []),
+        authorIds: new Set(doc.authorIds ?? []),
+        translatorIds: new Set(doc.translatorIds ?? []),
+        category: doc.category,
+      });
       for (const field of FIELD_NAMES) {
         const tokens = doc.tokens[field];
         if (!tokens || tokens.length === 0) continue;
         const index = indexes.get(field);
-        index?.add(doc.rid, sanitizeTokens(tokens).join(' '));
+        index?.add(doc.rid, sanitizeTokens(tokens, MAX_DOC_TOKENS).join(' '));
       }
     }
   };
@@ -218,20 +254,19 @@ export function createSearchEngine(): SearchEngine {
     );
     const excludeIds = new Set((opts.excludeTagIds ?? []).filter((id) => id.length > 0));
 
-    const isExcluded = (doc: SearchDoc): boolean => {
+    const isExcluded = (doc: IndexedDoc): boolean => {
       if (excludeIds.size === 0 && excludeNames.size === 0) return false;
       if (doc.kind === 'tag' && excludeIds.has(doc.id)) return true;
-      if (doc.tagIds?.some((id) => excludeIds.has(id))) return true;
-      return doc.tagNames.some((name) => excludeNames.has(name));
+      if (hasOverlap(doc.tagIds, excludeIds)) return true;
+      return hasOverlap(doc.tagNames, excludeNames);
     };
 
     const candidates: SearchHit[] = [];
-    const consider = (doc: SearchDoc, score: number) => {
+    const consider = (doc: IndexedDoc, score: number) => {
       if (!matchesFilter(doc, filter)) return;
       if (!matchesPeople(doc, opts.people, peopleIds)) return;
-      if (!requireVirtual.every((tag) => doc.virtual.includes(tag))) return;
-      if (requireTags.length > 0 && !requireTags.every((name) => doc.tagNames.includes(name)))
-        return;
+      if (!requireVirtual.every((tag) => doc.virtual.has(tag))) return;
+      if (requireTags.length > 0 && !requireTags.every((name) => doc.tagNames.has(name))) return;
       if (isExcluded(doc)) return;
       candidates.push({
         kind: doc.kind,
@@ -252,10 +287,10 @@ export function createSearchEngine(): SearchEngine {
 
     candidates.sort((a, b) => {
       if (b.score !== a.score) return b.score - a.score;
-      const aDoc = docs.get(ridOf(a));
-      const bDoc = docs.get(ridOf(b));
-      const byTime = (bDoc?.updatedAt ?? '').localeCompare(aDoc?.updatedAt ?? '');
-      return byTime !== 0 ? byTime : a.id.localeCompare(b.id);
+      const aTime = docs.get(ridOf(a))?.updatedAt ?? '';
+      const bTime = docs.get(ridOf(b))?.updatedAt ?? '';
+      if (bTime !== aTime) return bTime > aTime ? 1 : -1;
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
     });
 
     return candidates.slice(0, limit);
@@ -274,13 +309,13 @@ export function createSearchEngine(): SearchEngine {
       ...parsed.phrases.map((phrase) => phrase.normalize('NFKC').toLowerCase()),
       ...tokenizeZh(parsed.terms.join(' ')),
     ].flatMap((token) => (isCjk(token) && token.length > 2 ? bigramsOf(token) : [token]));
-    const baseTokens = sanitizeTokens(queryTokens);
+    const baseTokens = sanitizeTokens(queryTokens, MAX_QUERY_TOKENS);
 
     const first = run(baseTokens, parsed, opts, explicitTags);
     if (first.length > 0 || parsed.terms.length === 0) return first;
 
     // 第二段：只保留二元组，放宽召回
-    const relaxed = sanitizeTokens(bigramsOnly(baseTokens));
+    const relaxed = sanitizeTokens(bigramsOnly(baseTokens), MAX_QUERY_TOKENS);
     if (relaxed.length === 0) return first;
     return run(relaxed, parsed, opts, explicitTags);
   };

@@ -52,17 +52,19 @@ function seriesEntity(id: string): SearchItem {
 }
 
 describe('groupSearchItems（Goal 25）', () => {
-  it('同一系列命中 >=2 篇时在最高名次处成组，并保持原排名顺序', () => {
-    const a1 = article('a1', 's1', 1);
-    const a2 = article('a2', 's1', 2);
+  it('同一系列命中 >=2 篇时在最高名次处成组，且组内按系列目录顺序排列', () => {
+    const a1 = article('a1', 's1', 1, 3);
+    const a2 = article('a2', 's1', 2, 3);
+    const a3 = article('a3', 's1', 3, 3);
     const entity = seriesEntity('s1');
     const other = short('b1');
-    const rows = groupSearchItems([a1, other, entity, a2]);
+    // 故意按 3 → 1 → 2 的乱序传入，验证展开后仍按系列目录 1 → 2 → 3 排列
+    const rows = groupSearchItems([a3, other, entity, a1, a2]);
     expect(rows.map((row) => row.kind)).toEqual(['group', 'item']);
     const group = rows[0];
     if (group?.kind !== 'group') throw new Error('expected group');
     expect(group.series.id).toBe('s1');
-    expect(group.items.map((item) => item.id)).toEqual(['a1', 'a2']);
+    expect(group.items.map((item) => item.id)).toEqual(['a1', 'a2', 'a3']);
     expect(group.seriesItem?.id).toBe('s1');
     expect(rows[1]).toEqual({ kind: 'item', item: other });
   });

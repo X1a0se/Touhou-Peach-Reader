@@ -3,11 +3,13 @@
 //! 所有路径都先过 `fs::resolve*`，与文件命令一样限制在 app data 目录内。
 //! SQL 查询只返回 null/整数/浮点/文本；图片 BLOB 走专用二进制命令与自定义协议。
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use rusqlite::types::ValueRef;
-use rusqlite::{params_from_iter, Connection, OpenFlags};
+use rusqlite::{params_from_iter, Connection};
 use serde::{Deserialize, Serialize};
 use tauri::http::header::{CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE};
 use tauri::http::StatusCode;
@@ -77,6 +79,15 @@ fn sqlite_path(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
+const MAX_CACHED_CONNECTIONS: usize = 8;
+
+type ConnectionPool = Mutex<HashMap<PathBuf, Arc<Mutex<Connection>>>>;
+
+fn pool() -> &'static ConnectionPool {
+    static POOL: OnceLock<ConnectionPool> = OnceLock::new();
+    POOL.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 fn open_connection(path: &Path, create: bool) -> Result<Connection, String> {
     let path = sqlite_path(path);
     if !create && !path.exists() {
@@ -90,6 +101,69 @@ fn open_connection(path: &Path, create: bool) -> Result<Connection, String> {
         .busy_timeout(Duration::from_secs(5))
         .map_err(sql_err)?;
     Ok(connection)
+}
+
+/// 复用同路径的 SQLite 连接并保留预编译语句缓存；不改动表结构与 `user_version`。
+fn with_connection<T>(
+    path: &Path,
+    create: bool,
+    run: impl FnOnce(&mut Connection) -> Result<T, String>,
+) -> Result<T, String> {
+    let key = sqlite_path(path);
+    if !create && !key.exists() {
+        evict_connections_under(&key);
+        return Err(format!("ENOENT: 数据库不存在：{}", key.display()));
+    }
+
+    let handle = {
+        let mut guard = pool()
+            .lock()
+            .map_err(|_| "EIO: SQLite 连接池锁已损坏".to_string())?;
+        if let Some(existing) = guard.get(&key) {
+            Arc::clone(existing)
+        } else {
+            if guard.len() >= MAX_CACHED_CONNECTIONS {
+                let idle_key = guard
+                    .iter()
+                    .find(|(_, conn)| Arc::strong_count(conn) == 1)
+                    .map(|(k, _)| k.clone());
+                if let Some(evict) = idle_key {
+                    guard.remove(&evict);
+                }
+            }
+            let conn = Arc::new(Mutex::new(open_connection(&key, create)?));
+            guard.insert(key, Arc::clone(&conn));
+            conn
+        }
+    };
+
+    let mut conn = handle
+        .lock()
+        .map_err(|_| "EIO: SQLite 连接锁已损坏".to_string())?;
+    run(&mut conn)
+}
+
+/// 在删除或重命名文件/目录前关闭该路径下所有已缓存的 SQLite 连接，
+/// 避免 Windows 因文件句柄未释放而触发共享冲突。
+pub fn evict_connections_under(path: &Path) {
+    let target = sqlite_path(path);
+    let evicted: Vec<Arc<Mutex<Connection>>> = {
+        let Ok(mut guard) = pool().lock() else {
+            return;
+        };
+        let keys: Vec<PathBuf> = guard
+            .keys()
+            .filter(|cached| *cached == &target || cached.starts_with(&target))
+            .cloned()
+            .collect();
+        keys.into_iter()
+            .filter_map(|key| guard.remove(&key))
+            .collect()
+    };
+    // 等正在执行中的查询释放锁后再 drop，确保返回时 OS 文件句柄已关闭。
+    for handle in evicted {
+        let _guard = handle.lock();
+    }
 }
 
 fn bind_value(value: &serde_json::Value) -> Result<rusqlite::types::Value, String> {
@@ -141,27 +215,28 @@ pub async fn sql_query(
 ) -> Result<Vec<serde_json::Map<String, serde_json::Value>>, String> {
     let path = resolve(&app, &path)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let connection = open_connection(&path, false)?;
-        let mut statement = connection.prepare(&sql).map_err(sql_err)?;
-        let names: Vec<String> = statement
-            .column_names()
-            .into_iter()
-            .map(|name| name.to_string())
-            .collect();
-        let values = bind_params(&params)?;
-        let mut rows = statement.query(params_from_iter(values)).map_err(sql_err)?;
-        let mut out = Vec::new();
-        while let Some(row) = rows.next().map_err(sql_err)? {
-            let mut record = serde_json::Map::with_capacity(names.len());
-            for (index, name) in names.iter().enumerate() {
-                let value = row.get_ref(index).map_err(sql_err)?;
-                let cell = cell_of(value)?;
-                let json = serde_json::to_value(cell).map_err(|e| format!("EIO: {e}"))?;
-                record.insert(name.clone(), json);
+        with_connection(&path, false, |connection| {
+            let mut statement = connection.prepare_cached(&sql).map_err(sql_err)?;
+            let names: Vec<String> = statement
+                .column_names()
+                .into_iter()
+                .map(|name| name.to_string())
+                .collect();
+            let values = bind_params(&params)?;
+            let mut rows = statement.query(params_from_iter(values)).map_err(sql_err)?;
+            let mut out = Vec::new();
+            while let Some(row) = rows.next().map_err(sql_err)? {
+                let mut record = serde_json::Map::with_capacity(names.len());
+                for (index, name) in names.iter().enumerate() {
+                    let value = row.get_ref(index).map_err(sql_err)?;
+                    let cell = cell_of(value)?;
+                    let json = serde_json::to_value(cell).map_err(|e| format!("EIO: {e}"))?;
+                    record.insert(name.clone(), json);
+                }
+                out.push(record);
             }
-            out.push(record);
-        }
-        Ok(out)
+            Ok(out)
+        })
     })
     .await
     .map_err(|e| format!("EIO: {e}"))?
@@ -176,16 +251,17 @@ pub async fn sql_batch(
 ) -> Result<(), String> {
     let path = resolve_for_write(&app, &path)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let mut connection = open_connection(&path, true)?;
-        let transaction = connection.transaction().map_err(sql_err)?;
-        for statement in statements {
-            let values = bind_params(&statement.params)?;
-            let mut prepared = transaction.prepare(&statement.sql).map_err(sql_err)?;
-            prepared
-                .execute(params_from_iter(values))
-                .map_err(sql_err)?;
-        }
-        transaction.commit().map_err(sql_err)
+        with_connection(&path, true, |connection| {
+            let transaction = connection.transaction().map_err(sql_err)?;
+            for statement in statements {
+                let values = bind_params(&statement.params)?;
+                let mut prepared = transaction.prepare_cached(&statement.sql).map_err(sql_err)?;
+                prepared
+                    .execute(params_from_iter(values))
+                    .map_err(sql_err)?;
+            }
+            transaction.commit().map_err(sql_err)
+        })
     })
     .await
     .map_err(|e| format!("EIO: {e}"))?
@@ -239,6 +315,7 @@ fn bulk_write_blocking(
     prepared_sources: Vec<Option<(PathBuf, bool)>>,
     on_progress: Option<&dyn Fn(u64, u64)>,
 ) -> Result<SqlBulkResult, String> {
+    evict_connections_under(&path);
     let mut connection = open_connection(&path, true)?;
     let transaction = connection.transaction().map_err(sql_err)?;
     let mut result = SqlBulkResult::default();
@@ -293,14 +370,15 @@ pub async fn sql_read_blob(
 ) -> Result<tauri::ipc::Response, String> {
     let path = resolve(&app, &path)?;
     let bytes = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<u8>, String> {
-        let connection = open_connection(&path, false)?;
-        let mut statement = connection.prepare(&sql).map_err(sql_err)?;
-        let values = bind_params(&params)?;
-        let mut rows = statement.query(params_from_iter(values)).map_err(sql_err)?;
-        match rows.next().map_err(sql_err)? {
-            Some(row) => Ok(optional_blob_bytes(row).map_err(sql_err)?.unwrap_or_default()),
-            None => Ok(Vec::new()),
-        }
+        with_connection(&path, false, |connection| {
+            let mut statement = connection.prepare_cached(&sql).map_err(sql_err)?;
+            let values = bind_params(&params)?;
+            let mut rows = statement.query(params_from_iter(values)).map_err(sql_err)?;
+            match rows.next().map_err(sql_err)? {
+                Some(row) => Ok(optional_blob_bytes(row).map_err(sql_err)?.unwrap_or_default()),
+                None => Ok(Vec::new()),
+            }
+        })
     })
     .await
     .map_err(|e| format!("EIO: {e}"))??;
@@ -319,21 +397,22 @@ pub async fn sql_read_blob_to_file(
     let path = resolve(&app, &path)?;
     let target = resolve_for_write(&app, &target_path)?;
     tauri::async_runtime::spawn_blocking(move || -> Result<bool, String> {
-        let connection = open_connection(&path, false)?;
-        let mut statement = connection.prepare(&sql).map_err(sql_err)?;
-        let values = bind_params(&params)?;
-        let mut rows = statement.query(params_from_iter(values)).map_err(sql_err)?;
-        let Some(row) = rows.next().map_err(sql_err)? else {
-            return Ok(false);
-        };
-        let Some(bytes) = optional_blob_bytes(row).map_err(sql_err)? else {
-            return Ok(false);
-        };
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| format!("EIO: {e}"))?;
-        }
-        std::fs::write(&target, bytes).map_err(|e| format!("EIO: {e}"))?;
-        Ok(true)
+        with_connection(&path, false, |connection| {
+            let mut statement = connection.prepare_cached(&sql).map_err(sql_err)?;
+            let values = bind_params(&params)?;
+            let mut rows = statement.query(params_from_iter(values)).map_err(sql_err)?;
+            let Some(row) = rows.next().map_err(sql_err)? else {
+                return Ok(false);
+            };
+            let Some(bytes) = optional_blob_bytes(row).map_err(sql_err)? else {
+                return Ok(false);
+            };
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| format!("EIO: {e}"))?;
+            }
+            std::fs::write(&target, bytes).map_err(|e| format!("EIO: {e}"))?;
+            Ok(true)
+        })
     })
     .await
     .map_err(|e| format!("EIO: {e}"))?
@@ -366,26 +445,27 @@ pub async fn sql_write_blob(
         (None, None) => None,
     };
     tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
-        let mut connection = open_connection(&path, true)?;
-        let transaction = connection.transaction().map_err(sql_err)?;
-        let values = bind_params(&params)?;
-        let mut prepared = transaction.prepare(&sql).map_err(sql_err)?;
-        match source {
-            Some(bytes) => {
-                prepared
-                    .execute(rusqlite::params_from_iter(
-                        values.into_iter().chain(std::iter::once(
-                            rusqlite::types::Value::Blob(bytes),
-                        )),
-                    ))
-                    .map_err(sql_err)?;
+        with_connection(&path, true, |connection| {
+            let transaction = connection.transaction().map_err(sql_err)?;
+            let values = bind_params(&params)?;
+            let mut prepared = transaction.prepare_cached(&sql).map_err(sql_err)?;
+            match source {
+                Some(bytes) => {
+                    prepared
+                        .execute(rusqlite::params_from_iter(
+                            values.into_iter().chain(std::iter::once(
+                                rusqlite::types::Value::Blob(bytes),
+                            )),
+                        ))
+                        .map_err(sql_err)?;
+                }
+                None => {
+                    return Err("EINVAL: 缺少 BLOB 来源（base64 或 sourcePath）".to_string());
+                }
             }
-            None => {
-                return Err("EINVAL: 缺少 BLOB 来源（base64 或 sourcePath）".to_string());
-            }
-        }
-        drop(prepared);
-        transaction.commit().map_err(sql_err)
+            drop(prepared);
+            transaction.commit().map_err(sql_err)
+        })
     })
     .await
     .map_err(|e| format!("EIO: {e}"))?
@@ -460,12 +540,9 @@ pub fn image_response<R: tauri::Runtime>(
         Ok(path) => sqlite_path(&path),
         Err(_) => return protocol_error(StatusCode::NOT_FOUND, "图片不存在"),
     };
-    let result = (|| -> Result<(Vec<u8>, String), String> {
-        let connection = Connection::open_with_flags(&db, OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .map_err(sql_err)?;
-        connection.busy_timeout(Duration::from_secs(5)).map_err(sql_err)?;
+    let result = with_connection(&db, false, |connection| -> Result<(Vec<u8>, String), String> {
         let mut statement = connection
-            .prepare("SELECT data, mime FROM images WHERE id = ?1 AND data IS NOT NULL")
+            .prepare_cached("SELECT data, mime FROM images WHERE id = ?1 AND data IS NOT NULL")
             .map_err(sql_err)?;
         let mut rows = statement.query([image_id]).map_err(sql_err)?;
         let Some(row) = rows.next().map_err(sql_err)? else {
@@ -476,7 +553,7 @@ pub fn image_response<R: tauri::Runtime>(
             .ok_or_else(|| "ENOENT: 图片不存在".to_string())?;
         let mime = mime_of(row.get::<_, Option<String>>(1).map_err(sql_err)?);
         Ok((bytes, mime))
-    })();
+    });
 
     match result {
         Ok((bytes, mime)) => tauri::http::Response::builder()
@@ -701,5 +778,34 @@ mod bulk_write_tests {
         let sources = prepared(&statements);
         assert!(bulk_write_blocking(broken_db.clone(), statements, sources, None).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reuses_cached_connection_and_evicts_before_directory_removal() {
+        let dir = temp_dir("pool-evict");
+        let db = dir.join("cached.sqlite");
+
+        super::with_connection(&db, true, |conn| {
+            conn.execute_batch(
+                "CREATE TABLE items(id INTEGER PRIMARY KEY, val TEXT);
+                 INSERT INTO items(id, val) VALUES (1, 'ok');",
+            )
+            .map_err(super::sql_err)
+        })
+        .unwrap();
+
+        let value: String = super::with_connection(&db, false, |conn| {
+            let mut stmt = conn
+                .prepare_cached("SELECT val FROM items WHERE id = ?1")
+                .map_err(super::sql_err)?;
+            stmt.query_row([1], |row| row.get(0))
+                .map_err(super::sql_err)
+        })
+        .unwrap();
+        assert_eq!(value, "ok");
+
+        // 驱逐父目录后，Windows 上可直接删除整个目录而不触发文件占用错误。
+        super::evict_connections_under(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

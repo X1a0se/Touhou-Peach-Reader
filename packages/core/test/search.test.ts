@@ -404,3 +404,186 @@ describe('search service（导入后的真实数据流）', () => {
     expect(text).toContain('魔理沙');
   });
 });
+
+describe('search 性能优化与长文召回', () => {
+  it('buildSearchIndex 走 readMany 分批读取，且能召回长文后半段关键词', async () => {
+    const a0 = makeArticle({ type: 'short', title: '短篇 1', summary: '' });
+    const a1 = makeArticle({ type: 'short', title: '短篇 2', summary: '' });
+    const a2 = makeArticle({ type: 'short', title: '短篇 3', summary: '' });
+    const a3 = makeArticle({ type: 'short', title: '短篇 4', summary: '' });
+    const a4 = makeArticle({ type: 'short', title: '短篇 5', summary: '' });
+    const articles = [a0, a1, a2, a3, a4];
+    const raw = makeDatabase(
+      {
+        authors: [],
+        tags: [],
+        series: [],
+        articles,
+        featured: [],
+        images: [],
+        credits: [],
+      },
+      { withFiles: false },
+    );
+    const snapshot = toSnapshot(raw);
+
+    // 构造一段超过 64 个不同 token 的前缀，再放目标关键词，验证放宽文档上限后的召回。
+    const filler = Array.from(
+      { length: 120 },
+      (_, i) => `${String.fromCharCode(0x4e00 + i)}${String.fromCharCode(0x4f00 + i)}，`,
+    ).join('');
+    const bodyMap = new Map<string, string>([
+      [a0.id, `${filler}深夜的博丽神社传来了幻想乡的钟声。`],
+      [a1.id, '普通正文'],
+      [a2.id, '普通正文'],
+      [a3.id, '普通正文'],
+      // 第 5 篇故意缺正文，验证 missingContent 计数
+    ]);
+
+    let readCalls = 0;
+    let readManyCalls = 0;
+    const spyStore = {
+      async read(id: string) {
+        readCalls += 1;
+        const text = bodyMap.get(id);
+        if (text === undefined) throw new Error('ENOENT');
+        return text;
+      },
+      async readMany(ids: readonly string[]) {
+        readManyCalls += 1;
+        const out = new Map<string, string>();
+        for (const id of ids) {
+          const text = bodyMap.get(id);
+          if (text !== undefined) out.set(id, text);
+        }
+        return out;
+      },
+      async write() {},
+      async has(id: string) {
+        return bodyMap.has(id);
+      },
+      invalidate() {},
+      clear() {},
+    };
+
+    const built = await buildSearchIndex(snapshot, { content: spyStore, chunk: 2 });
+    expect(readCalls).toBe(0);
+    expect(readManyCalls).toBe(3); // 5 篇按 chunk=2 分 3 批
+    expect(built.missingContent).toBe(1);
+
+    const hits = built.engine.search('博丽神社');
+    expect(hits.map((hit) => hit.id)).toContain(a0.id);
+  });
+
+  it('SearchService 批量读取正文片段且在 500 篇规模下保持低耗时', async () => {
+    const platform = createMemoryPlatform();
+    const articles = Array.from({ length: 500 }, (_, i) =>
+      makeArticle({
+        type: 'short',
+        title: `幻想乡故事 ${i + 1}`,
+        summary: '',
+      }),
+    );
+    const raw = makeDatabase(
+      {
+        authors: [],
+        tags: [],
+        series: [],
+        articles,
+        featured: [],
+        images: [],
+        credits: [],
+      },
+      { withFiles: false },
+    );
+
+    const markdown = new Map<string, string>();
+    for (const [index, article] of articles.entries()) {
+      const special = index < 15 ? '绯红恶魔的茶会在洋馆举行。' : '平静的一天过去了。';
+      markdown.set(
+        article.id,
+        `# ${article.title}\n\n${special}风吹过雾之湖，竹林深处一片寂静，众人各自忙着日常琐事。`,
+      );
+    }
+
+    const dir = platform.paths.join(platform.paths.dataDir, 'workspace', raw.manifest.databaseId);
+    await platform.fs.mkdir(dir);
+    await writeSqliteDatabase(platform, databasePathOf(platform, dir), raw, markdown);
+    await platform.fs.writeText(
+      platform.paths.join(platform.paths.dataDir, 'active.json'),
+      JSON.stringify({ databaseId: raw.manifest.databaseId }),
+    );
+
+    const services = createServices(platform);
+    await services.library.restore();
+
+    const indexStart = performance.now();
+    await services.search.ready();
+    const indexMs = performance.now() - indexStart;
+    expect(indexMs).toBeLessThan(3000);
+
+    const res = await services.search.search('绯红恶魔');
+    expect(res.total).toBe(15);
+    expect(res.items.every((item) => item.snippets.length > 0)).toBe(true);
+    expect(res.tookMs).toBeLessThan(200);
+  });
+
+  it('超过 50 篇同标签命中时，传全量 limit 能完整召回同一系列的全部带标签章节', async () => {
+    const platform = createMemoryPlatform();
+    const tag = makeTag({ category: 'character', name: '博丽灵梦' });
+    const series = makeSeries({ title: '长篇测试系列', status: 'ongoing' });
+
+    // 60 篇独立短篇 + 同系列内 10 篇均带同一标签（且系列文章更新时间更早，若限 50 条会被截断）
+    const shorts = Array.from({ length: 60 }, (_, i) =>
+      makeArticle({
+        type: 'short',
+        title: `短篇 ${i + 1}`,
+        characterTagIds: [tag.id],
+        updatedAt: `2026-06-01T00:00:${String(i).padStart(2, '0')}.000Z`,
+      }),
+    );
+    const seriesEntries = Array.from({ length: 10 }, (_, i) =>
+      makeArticle({
+        type: 'series-entry',
+        seriesId: series.id,
+        title: `系列第 ${i + 1} 篇`,
+        characterTagIds: [tag.id],
+        updatedAt: `2026-01-01T00:00:${String(i).padStart(2, '0')}.000Z`,
+      }),
+    );
+    const allArticles = [...shorts, ...seriesEntries];
+    const raw = makeDatabase(
+      {
+        authors: [],
+        tags: [tag],
+        series: [{ ...series, articleIds: seriesEntries.map((a) => a.id) }],
+        articles: allArticles,
+        featured: [],
+        images: [],
+        credits: [],
+      },
+      { withFiles: false },
+    );
+
+    const markdown = new Map(allArticles.map((a) => [a.id, `# ${a.title}\n\n正文内容`]));
+    const dir = platform.paths.join(platform.paths.dataDir, 'workspace', raw.manifest.databaseId);
+    await platform.fs.mkdir(dir);
+    await writeSqliteDatabase(platform, databasePathOf(platform, dir), raw, markdown);
+    await platform.fs.writeText(
+      platform.paths.join(platform.paths.dataDir, 'active.json'),
+      JSON.stringify({ databaseId: raw.manifest.databaseId }),
+    );
+
+    const services = createServices(platform);
+    await services.library.restore();
+
+    const full = await services.search.search('', {
+      tags: ['博丽灵梦'],
+      limit: Number.MAX_SAFE_INTEGER,
+    });
+    const seriesHits = full.items.filter(
+      (item) => item.kind === 'article' && item.series?.id === series.id,
+    );
+    expect(seriesHits).toHaveLength(10);
+  });
+});

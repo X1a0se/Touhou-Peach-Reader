@@ -68,22 +68,33 @@ export function GlobalSearch() {
     return { popularCharTags: charList, popularPlotTags: plotList };
   }, [snapshot]);
 
+  // 预计算顶栏轻量检索串，避免每次按键对全库重复 resolveTags / formatCreators
+  const searchableArticles = useMemo(() => {
+    if (!snapshot) return [];
+    return snapshot.articles.map((article) => {
+      const tags = resolveTags(snapshot, [...article.characterTagIds, ...article.plotTagIds]);
+      const creators = formatCreators(snapshot, article.authorIds, article.translatorIds);
+      const haystack = [article.title, creators, ...tags.map((t) => t.name)]
+        .join(' ')
+        .toLowerCase();
+      return { article, haystack };
+    });
+  }, [snapshot]);
+
   // 实时轻量匹配本地书库
   const matched = useMemo(() => {
     if (!snapshot) return [];
     const cleaned = query.trim().replace(/^#/, '').toLowerCase();
     if (!cleaned) return snapshot.articles.slice(0, 5);
-    return snapshot.articles
-      .filter((article) => {
-        const tags = resolveTags(snapshot, [...article.characterTagIds, ...article.plotTagIds]);
-        const creators = formatCreators(snapshot, article.authorIds, article.translatorIds);
-        const haystack = [article.title, creators, ...tags.map((t) => t.name)]
-          .join(' ')
-          .toLowerCase();
-        return haystack.includes(cleaned);
-      })
-      .slice(0, 6);
-  }, [snapshot, query]);
+    const out: typeof snapshot.articles = [];
+    for (const entry of searchableArticles) {
+      if (entry.haystack.includes(cleaned)) {
+        out.push(entry.article);
+        if (out.length >= 6) break;
+      }
+    }
+    return out;
+  }, [snapshot, searchableArticles, query]);
 
   const submitSearch = () => {
     const trimmed = query.trim();

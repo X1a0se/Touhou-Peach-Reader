@@ -193,6 +193,7 @@ pub async fn fs_mkdir(app: AppHandle, path: String) -> Result<(), String> {
 #[tauri::command]
 pub async fn fs_remove(app: AppHandle, path: String, recursive: bool) -> Result<(), String> {
     let path = resolve(&app, &path)?;
+    super::sql::evict_connections_under(&path);
     let meta = fs::symlink_metadata(&path).map_err(io_err)?;
     if meta.is_dir() {
         if recursive {
@@ -209,6 +210,8 @@ pub async fn fs_remove(app: AppHandle, path: String, recursive: bool) -> Result<
 pub async fn fs_rename(app: AppHandle, from: String, to: String) -> Result<(), String> {
     let from = resolve(&app, &from)?;
     let to = resolve_for_write(&app, &to)?;
+    super::sql::evict_connections_under(&from);
+    super::sql::evict_connections_under(&to);
     if to.exists() {
         let meta = fs::symlink_metadata(&to).map_err(io_err)?;
         if meta.is_dir() {

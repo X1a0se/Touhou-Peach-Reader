@@ -79,6 +79,28 @@ export interface ResolvePeopleOptions {
   match?: 'exact' | 'contains';
 }
 
+interface PeopleIndexEntry {
+  author: Author;
+  names: readonly string[];
+  roles: PersonRole[];
+}
+
+const peopleIndexCache = new WeakMap<DBSnapshot, readonly PeopleIndexEntry[]>();
+
+function getPeopleIndex(snapshot: DBSnapshot): readonly PeopleIndexEntry[] {
+  const cached = peopleIndexCache.get(snapshot);
+  if (cached) return cached;
+
+  const roles = collectRoles(snapshot);
+  const entries: PeopleIndexEntry[] = snapshot.authors.map((author) => ({
+    author,
+    names: normalizedNames(author),
+    roles: orderedRoles(roles.get(author.id)),
+  }));
+  peopleIndexCache.set(snapshot, entries);
+  return entries;
+}
+
 /**
  * 从查询串解析人物。同名不同 id 的实体都会返回，由调用方按角色与作品关系再筛选。
  * 结果按名字（中文排序）稳定排序，便于横幅与 chip 顺序稳定。
@@ -93,10 +115,9 @@ export function resolvePeopleByName(
   const lookup = candidates(parsed.terms, mode);
   if (lookup.length === 0) return [];
 
-  const roles = collectRoles(snapshot);
+  const entries = getPeopleIndex(snapshot);
   const matched: PersonMatch[] = [];
-  for (const author of snapshot.authors) {
-    const names = normalizedNames(author);
+  for (const { author, names, roles } of entries) {
     const hit =
       mode === 'exact'
         ? names.some((name) => lookup.includes(name))
@@ -106,7 +127,7 @@ export function resolvePeopleByName(
       id: author.id,
       name: author.canonicalName,
       aliases: author.aliases,
-      roles: orderedRoles(roles.get(author.id)),
+      roles: [...roles],
     });
   }
   matched.sort((a, b) => a.name.localeCompare(b.name, 'zh') || a.id.localeCompare(b.id));

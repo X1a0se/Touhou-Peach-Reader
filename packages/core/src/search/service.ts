@@ -209,28 +209,6 @@ export function createSearchService(library: Library): SearchService {
     };
   };
 
-  const snippetsFor = async (
-    hit: SearchHit,
-    snap: DBSnapshot,
-    terms: readonly string[],
-  ): Promise<SnippetPart[][]> => {
-    if (hit.kind !== 'article') {
-      const { subtitle } = titleFor(hit, snap);
-      return subtitle ? buildSnippets(subtitle, terms) : [];
-    }
-    const article = snap.maps.articles.get(hit.id);
-    const summary = article?.summary ?? '';
-    const fromSummary = summary ? buildSnippets(summary, terms) : [];
-    if (fromSummary.length > 0) return fromSummary;
-    if (!hit.matchedFields.includes('body')) return [];
-    try {
-      const body = await library.readContent(hit.id);
-      return buildSnippets(body, terms, { max: 2, radius: 40 });
-    } catch {
-      return [];
-    }
-  };
-
   const search = async (
     query: string,
     opts: {
@@ -285,16 +263,58 @@ export function createSearchService(library: Library): SearchService {
     const parsed = parseQuery(query);
     const terms = [...parsed.phrases, ...parsed.terms].filter((term) => term.length > 0);
 
-    const items: SearchItem[] = [];
-    for (const [index, hit] of hits.entries()) {
+    // 先算出非正文片段，收集需要读正文的条目一次性 readMany，避免 20 次串行 IPC。
+    const precomputed = hits.map((hit, index) => {
       const { title, subtitle } = titleFor(hit, snap);
-      const snippets =
-        hit.kind === 'article' && index >= BODY_READ_LIMIT
-          ? []
-          : await snippetsFor(hit, snap, terms);
+      if (hit.kind !== 'article') {
+        return {
+          hit,
+          title,
+          subtitle,
+          snippets: subtitle ? buildSnippets(subtitle, terms) : [],
+          needBody: false,
+        };
+      }
+      if (index >= BODY_READ_LIMIT) {
+        return { hit, title, subtitle, snippets: [] as SnippetPart[][], needBody: false };
+      }
+      const article = snap.maps.articles.get(hit.id);
+      const summary = article?.summary ?? '';
+      const fromSummary = summary ? buildSnippets(summary, terms) : [];
+      if (fromSummary.length > 0) {
+        return { hit, title, subtitle, snippets: fromSummary, needBody: false };
+      }
+      return {
+        hit,
+        title,
+        subtitle,
+        snippets: [] as SnippetPart[][],
+        needBody: hit.matchedFields.includes('body'),
+      };
+    });
+
+    const needBodyIds = precomputed.filter((entry) => entry.needBody).map((entry) => entry.hit.id);
+    let bodies = new Map<string, string>();
+    if (needBodyIds.length > 0) {
+      const loaded = library.current();
+      if (loaded) {
+        try {
+          bodies = await loaded.contents.readMany(needBodyIds);
+        } catch {
+          bodies = new Map();
+        }
+      }
+    }
+
+    const items: SearchItem[] = precomputed.map(({ hit, title, subtitle, snippets, needBody }) => {
+      let resolvedSnippets = snippets;
+      if (needBody) {
+        const body = bodies.get(hit.id);
+        if (body) resolvedSnippets = buildSnippets(body, terms, { max: 2, radius: 40 });
+      }
       const series = seriesRefFor(hit, snap);
       const peopleRefs = matchedPeopleFor(hit, snap, people, role);
-      items.push({
+      return {
         kind: hit.kind,
         id: hit.id,
         title,
@@ -306,11 +326,11 @@ export function createSearchService(library: Library): SearchService {
         score: hit.score,
         matchedFields: hit.matchedFields,
         badges: badgesFor(hit, snap),
-        snippets,
+        snippets: resolvedSnippets,
         ...(series ? { series } : {}),
         ...(peopleRefs.length > 0 ? { matchedPeople: peopleRefs } : {}),
-      });
-    }
+      };
+    });
 
     return {
       items,

@@ -433,6 +433,8 @@ function SeriesGroupCard({
   );
 }
 
+const RESULTS_PAGE_SIZE = 50;
+
 function SearchResultList({
   rows,
   snapshot,
@@ -447,6 +449,7 @@ function SearchResultList({
   onPersonSelect?: ((person: SearchPersonRef) => void) | undefined;
 }) {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const [visibleCount, setVisibleCount] = useState(RESULTS_PAGE_SIZE);
 
   const toggle = (id: string) => {
     setExpanded((prev) => {
@@ -457,33 +460,49 @@ function SearchResultList({
     });
   };
 
+  const visibleRows = rows.slice(0, visibleCount);
+  const remaining = rows.length - visibleRows.length;
+
   return (
-    <div className={viewMode === 'grid' ? 'tpr-results-grid' : 'tpr-results-list'}>
-      {rows.map((row) =>
-        row.kind === 'item' ? (
-          <ResultCard
-            key={`${row.item.kind}:${row.item.id}`}
-            item={row.item}
-            snapshot={snapshot}
-            databaseDir={databaseDir}
-            viewMode={viewMode}
-            onPersonSelect={onPersonSelect}
-          />
-        ) : (
-          <SeriesGroupCard
-            key={`series:${row.series.id}`}
-            series={row.series}
-            items={row.items}
-            seriesItem={row.seriesItem}
-            snapshot={snapshot}
-            databaseDir={databaseDir}
-            viewMode={viewMode}
-            expanded={expanded.has(row.series.id)}
-            onToggle={() => toggle(row.series.id)}
-            onPersonSelect={onPersonSelect}
-          />
-        ),
-      )}
+    <div className="flex flex-col gap-4">
+      <div className={viewMode === 'grid' ? 'tpr-results-grid' : 'tpr-results-list'}>
+        {visibleRows.map((row) =>
+          row.kind === 'item' ? (
+            <ResultCard
+              key={`${row.item.kind}:${row.item.id}`}
+              item={row.item}
+              snapshot={snapshot}
+              databaseDir={databaseDir}
+              viewMode={viewMode}
+              onPersonSelect={onPersonSelect}
+            />
+          ) : (
+            <SeriesGroupCard
+              key={`series:${row.series.id}`}
+              series={row.series}
+              items={row.items}
+              seriesItem={row.seriesItem}
+              snapshot={snapshot}
+              databaseDir={databaseDir}
+              viewMode={viewMode}
+              expanded={expanded.has(row.series.id)}
+              onToggle={() => toggle(row.series.id)}
+              onPersonSelect={onPersonSelect}
+            />
+          ),
+        )}
+      </div>
+      {remaining > 0 ? (
+        <div className="flex justify-center pt-1">
+          <button
+            type="button"
+            onClick={() => setVisibleCount((count) => count + RESULTS_PAGE_SIZE)}
+            className="tpr-btn-ghost min-h-[38px] px-5 text-[13px]"
+          >
+            加载更多结果（还有 {remaining} 项）
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }

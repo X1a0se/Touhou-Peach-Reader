@@ -10,36 +10,38 @@
 
 const CJK_RUN = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3040-\u30ff]+/gu;
 const SEPARATOR = /[\s\u3000，。！？、；：""''（）《》【】〈〉…—·!?.,;:()[\]{}"'`|/\\]+/u;
+const HAS_WORD_CHAR = /[\p{L}\p{N}]/u;
+
+let cachedSegmenter: Intl.Segmenter | null | undefined;
+
+function getWordSegmenter(): Intl.Segmenter | null {
+  if (cachedSegmenter !== undefined) return cachedSegmenter;
+  cachedSegmenter =
+    typeof Intl !== 'undefined' && 'Segmenter' in Intl
+      ? new Intl.Segmenter('zh-Hans', { granularity: 'word' })
+      : null;
+  return cachedSegmenter;
+}
 
 export function isCjk(text: string): boolean {
   return /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3040-\u30ff]/u.test(text);
 }
 
-function segmentWords(text: string): string[] {
-  if (!text) return [];
-  if (typeof Intl !== 'undefined' && 'Segmenter' in Intl) {
-    const segmenter = new Intl.Segmenter('zh-Hans', { granularity: 'word' });
-    const out: string[] = [];
+function addNonCjkWords(text: string, out: Set<string>): void {
+  // 中文正文里的标点、空白和换行占绝大多数非 CJK 片段，跳过可避免大量无效分词调用。
+  if (!text || !HAS_WORD_CHAR.test(text)) return;
+  const segmenter = getWordSegmenter();
+  if (segmenter) {
     for (const { segment, isWordLike } of segmenter.segment(text)) {
-      if (isWordLike) out.push(segment.trim());
+      if (!isWordLike) continue;
+      const trimmed = segment.trim();
+      if (trimmed) out.add(trimmed);
     }
-    return out.filter(Boolean);
+    return;
   }
-  return text.split(SEPARATOR).filter(Boolean);
-}
-
-/** 把文本切成「CJK 连续串」与「非 CJK 片段」 */
-function splitRuns(text: string): Array<{ cjk: boolean; value: string }> {
-  const runs: Array<{ cjk: boolean; value: string }> = [];
-  let cursor = 0;
-  for (const match of text.matchAll(CJK_RUN)) {
-    const at = match.index ?? 0;
-    if (at > cursor) runs.push({ cjk: false, value: text.slice(cursor, at) });
-    runs.push({ cjk: true, value: match[0] });
-    cursor = at + match[0].length;
+  for (const part of text.split(SEPARATOR)) {
+    if (part) out.add(part);
   }
-  if (cursor < text.length) runs.push({ cjk: false, value: text.slice(cursor) });
-  return runs;
 }
 
 /**
@@ -50,16 +52,18 @@ export function tokenizeZh(input: string): string[] {
   const text = input.normalize('NFKC').toLowerCase();
   if (!text.trim()) return [];
 
-  const out: string[] = [];
-  for (const run of splitRuns(text)) {
-    if (run.cjk) {
-      out.push(run.value);
-      for (let i = 0; i + 1 < run.value.length; i++) out.push(run.value.slice(i, i + 2));
-    } else {
-      for (const word of segmentWords(run.value)) out.push(word);
-    }
+  const seen = new Set<string>();
+  let cursor = 0;
+  for (const match of text.matchAll(CJK_RUN)) {
+    const at = match.index ?? 0;
+    if (at > cursor) addNonCjkWords(text.slice(cursor, at), seen);
+    const run = match[0];
+    seen.add(run);
+    for (let i = 0; i + 1 < run.length; i++) seen.add(run.slice(i, i + 2));
+    cursor = at + run.length;
   }
-  return dedupe(out);
+  if (cursor < text.length) addNonCjkWords(text.slice(cursor), seen);
+  return [...seen];
 }
 
 export function toIndexText(input: string): string {
@@ -69,8 +73,4 @@ export function toIndexText(input: string): string {
 /** 只保留长度 2 的 CJK 二元组（第二段放宽召回用） */
 export function bigramsOnly(tokens: readonly string[]): string[] {
   return tokens.filter((token) => token.length === 2 && isCjk(token));
-}
-
-function dedupe(values: readonly string[]): string[] {
-  return [...new Set(values.filter(Boolean))];
 }

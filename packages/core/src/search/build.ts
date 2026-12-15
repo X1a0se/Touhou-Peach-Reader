@@ -50,15 +50,15 @@ export async function buildSearchIndex(
   opts: BuildSearchOptions,
 ): Promise<BuildSearchResult> {
   const { content } = opts;
-  const chunk = opts.chunk ?? 200;
+  const chunk = Math.max(1, opts.chunk ?? 200);
   const engine = createSearchEngine();
   const { maps } = snapshot;
 
-  const docs: SearchDoc[] = [];
+  const metaDocs: SearchDoc[] = [];
 
   for (const tag of snapshot.tags) {
     const names = namesAndAliases({ name: tag.name, aliases: tag.aliases });
-    docs.push({
+    metaDocs.push({
       rid: `t:${tag.id}`,
       kind: 'tag',
       id: tag.id,
@@ -84,7 +84,7 @@ export async function buildSearchIndex(
   for (const series of snapshot.series) {
     const tags = [...series.characterTagIds, ...series.plotTagIds].map(tagNameById).filter(Boolean);
     const virtual = [series.status === 'completed' ? 'v:completed' : 'v:ongoing'];
-    docs.push({
+    metaDocs.push({
       rid: `s:${series.id}`,
       kind: 'series',
       id: series.id,
@@ -105,55 +105,60 @@ export async function buildSearchIndex(
     });
   }
 
+  if (metaDocs.length > 0) engine.add(metaDocs);
+
   const total = snapshot.articles.length;
   let done = 0;
   let missingContent = 0;
 
-  for (const article of snapshot.articles) {
+  for (let offset = 0; offset < total; offset += chunk) {
     if (opts.signal?.aborted) break;
 
-    let body = '';
-    try {
-      body = await content.read(article.id);
-    } catch {
-      missingContent += 1;
+    const batch = snapshot.articles.slice(offset, offset + chunk);
+    const bodies = await content.readMany(batch.map((article) => article.id));
+    if (opts.signal?.aborted) break;
+
+    const batchDocs: SearchDoc[] = [];
+    for (const article of batch) {
+      const body = bodies.get(article.id);
+      if (body === undefined) missingContent += 1;
+
+      const tags = [...article.characterTagIds, ...article.plotTagIds]
+        .map(tagNameById)
+        .filter(Boolean);
+      const virtual: string[] = [article.type === 'short' ? 'v:short' : 'v:series-entry'];
+
+      batchDocs.push({
+        rid: `a:${article.id}`,
+        kind: 'article',
+        id: article.id,
+        updatedAt: article.updatedAt,
+        virtual,
+        tagNames: tags.map((name) => normalizeTagName(name)),
+        tagIds: [...article.characterTagIds, ...article.plotTagIds],
+        authorIds: article.authorIds,
+        translatorIds: article.translatorIds,
+        tokens: {
+          title: tokenizeZh(article.title),
+          summary: tokenizeZh(article.summary ?? ''),
+          body: tokenizeZh(body ?? ''),
+          people: tokenizeZh(
+            [...personNames(article.authorIds), ...personNames(article.translatorIds)].join(' '),
+          ),
+          tags: tokenizeZh([...tags, ...virtualLabels(virtual)].join(' ')),
+        },
+      });
     }
 
-    const tags = [...article.characterTagIds, ...article.plotTagIds]
-      .map(tagNameById)
-      .filter(Boolean);
-    const virtual: string[] = [article.type === 'short' ? 'v:short' : 'v:series-entry'];
-
-    docs.push({
-      rid: `a:${article.id}`,
-      kind: 'article',
-      id: article.id,
-      updatedAt: article.updatedAt,
-      virtual,
-      tagNames: tags.map((name) => normalizeTagName(name)),
-      tagIds: [...article.characterTagIds, ...article.plotTagIds],
-      authorIds: article.authorIds,
-      translatorIds: article.translatorIds,
-      tokens: {
-        title: tokenizeZh(article.title),
-        summary: tokenizeZh(article.summary ?? ''),
-        body: tokenizeZh(body),
-        people: tokenizeZh(
-          [...personNames(article.authorIds), ...personNames(article.translatorIds)].join(' '),
-        ),
-        tags: tokenizeZh([...tags, ...virtualLabels(virtual)].join(' ')),
-      },
-    });
-
-    done += 1;
-    if (done % chunk === 0) {
-      opts.onProgress?.(done, total);
+    engine.add(batchDocs);
+    done += batch.length;
+    opts.onProgress?.(done, total);
+    if (done < total) {
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
   }
 
-  opts.onProgress?.(done, total);
-  engine.add(docs);
+  if (total === 0) opts.onProgress?.(0, 0);
   return { engine, missingContent };
 }
 

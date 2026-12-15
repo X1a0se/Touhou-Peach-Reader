@@ -776,26 +776,16 @@ export function SearchPage() {
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--tpr-border)] pb-3">
             <div className="flex flex-wrap items-baseline gap-2.5">
               {showDelayedResultSkeleton ? (
-                <>
-                  <span className="tpr-font-mono-num text-[14.5px] font-semibold text-[var(--tpr-fg)]">
-                    正在检索全文索引…
-                  </span>
-                  <span className="tpr-font-mono-num text-[12px] text-[var(--tpr-muted)]">
-                    {reduced ? '静态加载提示' : '已超过 150ms 阈值'}
-                  </span>
-                </>
+                <span className="tpr-font-mono-num text-[14.5px] font-semibold text-[var(--tpr-fg)]">
+                  正在检索全文索引…
+                </span>
               ) : (
-                <>
-                  <span
-                    ref={countRef}
-                    className="tpr-font-mono-num text-[14.5px] font-semibold text-[var(--tpr-fg)]"
-                  >
-                    找到 {search.total} 条结果
-                  </span>
-                  <span className="tpr-font-mono-num text-[12px] text-[var(--tpr-muted)]">
-                    {search.tookMs} ms · 索引 {search.indexSize}
-                  </span>
-                </>
+                <span
+                  ref={countRef}
+                  className="tpr-font-mono-num text-[14.5px] font-semibold text-[var(--tpr-fg)]"
+                >
+                  找到 {search.total} 条结果
+                </span>
               )}
             </div>
 

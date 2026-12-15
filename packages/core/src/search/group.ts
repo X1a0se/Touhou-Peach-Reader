@@ -1,9 +1,9 @@
 /**
  * 搜索结果按系列折叠（Goal 25）。
  *
- * 同一系列命中的多篇文章在结果页只占一个位置：默认折叠，展开后按原排名顺序列出。
+ * 同一系列命中的多篇文章在结果页只占一个位置：默认折叠，展开后按系列目录顺序（`series.index` 升序）列出。
  * 系列实体（kind='series'）如果也命中，会被吸收进组头，不再单独占一行。
- * 分组只改变展示，不改变引擎给出的排名；只有命中 >=2 篇时才成组。
+ * 分组只改变展示，不改变组头在引擎结果中的排名；只有命中 >=2 篇时才成组。
  */
 import type { SearchItem, SearchSeriesRef } from './service.js';
 
@@ -17,6 +17,13 @@ export type SearchResultRow =
       items: readonly SearchItem[];
       seriesItem?: SearchItem;
     };
+
+function sortBySeriesOrder(list: readonly SearchItem[]): SearchItem[] {
+  return [...list].sort(
+    (a, b) =>
+      (a.series?.index ?? Number.MAX_SAFE_INTEGER) - (b.series?.index ?? Number.MAX_SAFE_INTEGER),
+  );
+}
 
 export function groupSearchItems(items: readonly SearchItem[]): SearchResultRow[] {
   const members = new Map<string, SearchItem[]>();
@@ -52,7 +59,7 @@ export function groupSearchItems(items: readonly SearchItem[]): SearchResultRow[
       rows.push({
         kind: 'group',
         series: refs.get(id) ?? item.series,
-        items: members.get(id) ?? [],
+        items: sortBySeriesOrder(members.get(id) ?? []),
         ...(seriesItem ? { seriesItem } : {}),
       });
       continue;
@@ -68,7 +75,7 @@ export function groupSearchItems(items: readonly SearchItem[]): SearchResultRow[
       rows.push({
         kind: 'group',
         series: ref,
-        items: members.get(item.id) ?? [],
+        items: sortBySeriesOrder(members.get(item.id) ?? []),
         seriesItem: item,
       });
       continue;

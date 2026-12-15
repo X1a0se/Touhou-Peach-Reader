@@ -39,11 +39,11 @@ export interface SearchController extends SearchState {
   setTags(values: readonly string[]): void;
 }
 
-const DEBOUNCE_MS = 200;
+const DEBOUNCE_MS = 150;
 const NO_TAGS: readonly string[] = [];
 
 /**
- * 搜索页状态（design §11.7）：200 ms 防抖 + 序号，过期响应直接丢弃。
+ * 搜索页状态（design §11.7）：文本输入 150 ms 防抖、筛选/标签切换即时执行 + 序号防过期。
  * `enabled=false`（库还没载入）时不做任何事。
  * `excludeTags`/`excludeTagIds` 来自用户拉黑的标签，默认不参与结果。
  */
@@ -58,16 +58,21 @@ export function useSearch(
   const [tags, setTags] = useState<readonly string[]>([]);
   const [state, setState] = useState<SearchState>(EMPTY);
   const seq = useRef(0);
+  const lastQueryRef = useRef(query);
 
-  // 索引只在库可用时建一次；之后 revision 变化由 core 内部判断
+  // 索引只在库可用时建一次；若已预热则不闪回 indexing 状态
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
-    setState((prev) => ({ ...prev, status: 'indexing' }));
+    if (services.search.indexSize === 0) {
+      setState((prev) => (prev.status === 'idle' ? { ...prev, status: 'indexing' } : prev));
+    }
     void services.search
       .ready()
       .then(() => {
-        if (!cancelled) setState((prev) => ({ ...prev, status: 'idle' }));
+        if (!cancelled) {
+          setState((prev) => (prev.status === 'indexing' ? { ...prev, status: 'idle' } : prev));
+        }
       })
       .catch((cause: unknown) => {
         if (cancelled) return;
@@ -85,6 +90,8 @@ export function useSearch(
   useEffect(() => {
     if (!enabled) return;
     const trimmed = query.trim();
+    const queryChanged = lastQueryRef.current !== query;
+    lastQueryRef.current = query;
     const current = seq.current + 1;
     seq.current = current;
 
@@ -93,12 +100,15 @@ export function useSearch(
       return;
     }
 
-    const timer = setTimeout(() => {
+    const execute = () => {
       setState((prev) => ({ ...prev, status: 'running' }));
       void services.search
         .search(trimmed, {
           filter,
           tags,
+          // 取全量命中再按系列折叠，避免 50 条默认上限把同一系列的部分章节提前截断；
+          // 正文片段仍只在 core 侧读前 20 篇，结果列表由 SearchResults 分批渲染。
+          limit: Number.MAX_SAFE_INTEGER,
           ...(excludeTags.length > 0 ? { excludeTags } : {}),
           ...(excludeTagIds.length > 0 ? { excludeTagIds } : {}),
         })
@@ -124,8 +134,14 @@ export function useSearch(
             error: cause instanceof Error ? cause.message : String(cause),
           }));
         });
-    }, DEBOUNCE_MS);
+    };
 
+    if (!queryChanged) {
+      execute();
+      return;
+    }
+
+    const timer = setTimeout(execute, DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [query, filter, tags, excludeTags, excludeTagIds, enabled, services]);
 
