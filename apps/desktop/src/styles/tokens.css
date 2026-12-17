@@ -74,6 +74,16 @@
   --tpr-reader-card-bg: #f6f0e7;
   --tpr-reader-article-bg: #fefcf8;
 
+  /* BackButton Semantic Tokens (DESIGN.md §4.11) */
+  --tpr-back-fg: var(--tpr-fg-2);
+  --tpr-back-icon: var(--tpr-muted);
+  --tpr-back-hover-bg: var(--tpr-surface-hover);
+  --tpr-back-hover-fg: var(--tpr-fg);
+  --tpr-back-active-bg: var(--tpr-surface-active);
+  --tpr-back-active-border: var(--tpr-border);
+  --tpr-back-reader-fg: var(--tpr-muted);
+  --tpr-back-reader-hover-fg: var(--tpr-fg);
+
   /* Illustration Lightbox Tokens (dark immersive viewing stage) */
   --tpr-lightbox-backdrop: rgba(15, 13, 12, 0.92);
   --tpr-lightbox-bar-bg: #181513;
