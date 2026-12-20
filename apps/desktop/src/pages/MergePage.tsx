@@ -1,5 +1,5 @@
 import type { CollectionKey, Conflict, Decision, MergePreview, ProgressUpdate } from '@tpr/core';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { useServices } from '../context.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
@@ -63,14 +63,47 @@ export function MergePage() {
   const [progress, setProgress] = useState<ProgressUpdate | null>(null);
   const [dragging, setDragging] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [submitWarn, setSubmitWarn] = useState(false);
   const [appliedSummary, setAppliedSummary] = useState<string | null>(null);
   // 浏览器预览没有原生文件对话框：用隐藏的 <input type="file"> 兜底，
   // 这样 dev:web 也能完整走一遍"选包 → 预览 → 合并"，进度条同样可见。
   const fileInput = useRef<HTMLInputElement | null>(null);
+  const applyBtnRef = useRef<HTMLButtonElement | null>(null);
+  const conflictRefs = useRef<Record<string, HTMLElement | null>>({});
+
+  const updateProgress = (next: ProgressUpdate | null) => {
+    setProgress(next);
+    library.reportProgress(next);
+  };
+
+  useEffect(() => {
+    return () => {
+      library.reportProgress(null);
+    };
+  }, [library.reportProgress]);
+
+  const closeConfirm = () => {
+    if (busy) return;
+    setConfirmOpen(false);
+    window.requestAnimationFrame(() => applyBtnRef.current?.focus());
+  };
+
+  useEffect(() => {
+    if (!confirmOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !busy) {
+        setConfirmOpen(false);
+        window.requestAnimationFrame(() => applyBtnRef.current?.focus());
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [confirmOpen, busy]);
 
   const prepareFrom = async (path: string) => {
     setBusy(true);
-    setProgress(null);
+    updateProgress(null);
+    setSubmitWarn(false);
     setAppliedSummary(null);
     let staged: string | null = null;
     try {
@@ -80,7 +113,7 @@ export function MergePage() {
       setDecisions({});
       // 外部路径先复制进 app data；预览只保留解包目录，随后即可删掉暂存的 .tpr。
       staged = await stageTprFile(path);
-      const next = await services.merge.prepare(staged, { onProgress: setProgress });
+      const next = await services.merge.prepare(staged, { onProgress: updateProgress });
       setPreview(next);
       setDecisions({});
     } catch (cause) {
@@ -91,7 +124,7 @@ export function MergePage() {
       if (staged && staged !== path) {
         await services.platform.fs.remove(staged).catch(() => undefined);
       }
-      setProgress(null);
+      updateProgress(null);
       setBusy(false);
     }
   };
@@ -99,7 +132,8 @@ export function MergePage() {
   const prepareFromBrowserFile = async (file: File) => {
     setError(null);
     setBusy(true);
-    setProgress(null);
+    updateProgress(null);
+    setSubmitWarn(false);
     setAppliedSummary(null);
     let staged: string | null = null;
     try {
@@ -113,7 +147,7 @@ export function MergePage() {
         `merge-input-${Date.now()}.tpr`,
       );
       await services.platform.fs.writeBytes(staged, await readFileBytes(file));
-      const next = await services.merge.prepare(staged, { onProgress: setProgress });
+      const next = await services.merge.prepare(staged, { onProgress: updateProgress });
       setPreview(next);
       setDecisions({});
     } catch (cause) {
@@ -123,7 +157,7 @@ export function MergePage() {
     } finally {
       // 预览只保留解包目录，暂存的 .tpr 用完即删
       if (staged) await services.platform.fs.remove(staged).catch(() => undefined);
-      setProgress(null);
+      updateProgress(null);
       setBusy(false);
     }
   };
@@ -152,9 +186,11 @@ export function MergePage() {
     setConfirmOpen(false);
     setBusy(true);
     setError(null);
-    setProgress(null);
+    updateProgress(null);
     try {
-      const outcome = await services.merge.apply(preview, decisions, { onProgress: setProgress });
+      const outcome = await services.merge.apply(preview, decisions, {
+        onProgress: updateProgress,
+      });
       await library.refresh();
       const receipt = mergeReceiptText(
         preview.result.report.incoming.name,
@@ -172,7 +208,7 @@ export function MergePage() {
     } catch (cause) {
       setError(describe(cause));
     } finally {
-      setProgress(null);
+      updateProgress(null);
       setBusy(false);
     }
   };
@@ -200,6 +236,28 @@ export function MergePage() {
   const incomingChosenCount = report
     ? report.conflicts.filter((c) => decisions[c.conflictId] === 'take-incoming').length
     : 0;
+  const pendingImageConflicts = report
+    ? report.conflicts.filter(
+        (c) => c.kind === 'binary-different' && decisions[c.conflictId] === undefined,
+      )
+    : [];
+  const hasImageConflict = report
+    ? report.conflicts.some((c) => c.kind === 'binary-different')
+    : false;
+
+  const handleRequestApply = () => {
+    const firstMissing = pendingImageConflicts[0];
+    if (firstMissing) {
+      setSubmitWarn(true);
+      conflictRefs.current[firstMissing.conflictId]?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      });
+      return;
+    }
+    setSubmitWarn(false);
+    setConfirmOpen(true);
+  };
 
   const progressPercent =
     progress !== null ? Math.min(100, Math.round(progress.fraction * 100)) : null;
@@ -726,9 +784,21 @@ export function MergePage() {
                     冲突裁决清单（{totalConflicts}）
                   </h2>
                   {totalConflicts > 0 ? (
-                    <span className="tpr-coll-badge tpr-coll-badge--warn tpr-font-mono-num">
-                      已显式选择 {explicitCount} / {totalConflicts}
-                    </span>
+                    hasImageConflict ? (
+                      pendingImageConflicts.length > 0 ? (
+                        <span className="tpr-coll-badge tpr-coll-badge--warn tpr-font-mono-num">
+                          {pendingImageConflicts.length} 项图片冲突待显式选择
+                        </span>
+                      ) : (
+                        <span className="tpr-coll-badge tpr-coll-badge--success tpr-font-mono-num">
+                          全部必选项已裁决
+                        </span>
+                      )
+                    ) : (
+                      <span className="tpr-coll-badge tpr-coll-badge--warn tpr-font-mono-num">
+                        已显式选择 {explicitCount} / {totalConflicts}
+                      </span>
+                    )
                   ) : null}
                 </div>
                 <p className="mt-1 mb-0 text-[13px] text-[var(--tpr-muted)]">
@@ -745,6 +815,7 @@ export function MergePage() {
                       for (const conflict of report.conflicts)
                         all[conflict.conflictId] = 'keep-base';
                       setDecisions(all);
+                      setSubmitWarn(false);
                     }}
                     className="tpr-btn-ghost min-h-[32px] text-[12.5px]"
                   >
@@ -758,6 +829,7 @@ export function MergePage() {
                       for (const conflict of report.conflicts)
                         all[conflict.conflictId] = 'take-incoming';
                       setDecisions(all);
+                      setSubmitWarn(false);
                     }}
                     className="tpr-btn-ghost min-h-[32px] text-[12.5px]"
                   >
@@ -771,34 +843,57 @@ export function MergePage() {
               <div className="flex flex-col gap-4">
                 {report.conflicts.map((conflict) => {
                   const explicit = decisions[conflict.conflictId];
-                  const effective: Decision = explicit ?? 'keep-base';
+                  const isImage = conflict.kind === 'binary-different';
+                  const needsAction = isImage && explicit === undefined;
+                  const effective: Decision | null = explicit ?? (isImage ? null : 'keep-base');
                   return (
                     <article
                       key={conflict.conflictId}
-                      className="tpr-paper-card flex flex-col gap-4 p-5"
+                      ref={(el) => {
+                        conflictRefs.current[conflict.conflictId] = el;
+                      }}
+                      className={`tpr-paper-card flex flex-col gap-4 p-5 ${
+                        needsAction ? 'border-[var(--tpr-warn-border)]' : ''
+                      }`}
                     >
                       <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span
-                            className={`tpr-coll-badge ${
-                              conflict.kind === 'binary-different' ? 'tpr-coll-badge--warn' : ''
-                            }`}
-                          >
-                            {collectionLabel(conflict.collection)}
-                          </span>
-                          <span className="tpr-font-display text-[16px] font-bold text-[var(--tpr-fg)]">
-                            {conflict.baseLabel}
-                          </span>
+                        <div className="flex flex-col gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`tpr-coll-badge ${isImage ? 'tpr-coll-badge--warn' : ''}`}
+                            >
+                              {collectionLabel(conflict.collection)}
+                            </span>
+                            <span className="tpr-font-display text-[16px] font-bold text-[var(--tpr-fg)]">
+                              {conflict.baseLabel}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="mr-0.5 text-[12px] text-[var(--tpr-muted)]">
+                              冲突字段：
+                            </span>
+                            {conflict.fields.length > 0 ? (
+                              conflict.fields.map((field) => (
+                                <span key={field} className="tpr-field-pill">
+                                  {field}
+                                </span>
+                              ))
+                            ) : (
+                              <span className="tpr-field-pill">实体差异</span>
+                            )}
+                          </div>
                         </div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {conflict.fields.length > 0 ? (
-                            conflict.fields.map((field) => (
-                              <span key={field} className="tpr-field-pill">
-                                {field}
-                              </span>
-                            ))
+                        <div className="shrink-0">
+                          {needsAction ? (
+                            <span className="tpr-coll-badge tpr-coll-badge--warn">
+                              必须显式选择
+                            </span>
+                          ) : explicit !== undefined ? (
+                            <span className="tpr-coll-badge tpr-coll-badge--success">
+                              已手动选择 · {explicit === 'keep-base' ? '保留本地' : '采用导入'}
+                            </span>
                           ) : (
-                            <span className="tpr-field-pill">实体差异</span>
+                            <span className="tpr-coll-badge">默认 · 保留本地</span>
                           )}
                         </div>
                       </div>
@@ -847,41 +942,86 @@ export function MergePage() {
                       </div>
 
                       {/* Decision Toggle Buttons */}
-                      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--tpr-border-soft)] pt-3">
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() =>
-                            setDecisions((prev) => ({
-                              ...prev,
-                              [conflict.conflictId]: 'keep-base',
-                            }))
-                          }
-                          className={`tpr-decision-btn ${
-                            explicit === 'keep-base'
-                              ? 'is-explicit-local'
-                              : explicit === undefined
-                                ? 'is-default-selected'
-                                : ''
-                          }`}
-                        >
-                          <span>保留本地（{conflict.baseLabel}）</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() =>
-                            setDecisions((prev) => ({
-                              ...prev,
-                              [conflict.conflictId]: 'take-incoming',
-                            }))
-                          }
-                          className={`tpr-decision-btn ${
-                            explicit === 'take-incoming' ? 'is-explicit-incoming' : ''
-                          }`}
-                        >
-                          <span>用对方（{conflict.incomingLabel}）</span>
-                        </button>
+                      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--tpr-border-soft)] pt-3">
+                        <span className="text-[12px] text-[var(--tpr-muted)]">
+                          {isImage
+                            ? '二进制图片无法自动合并，请明确点击选择保留哪一侧文件。'
+                            : '未手动选择时将默认保留本地版本。'}
+                        </span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            aria-pressed={effective === 'keep-base'}
+                            onClick={() => {
+                              setDecisions((prev) => ({
+                                ...prev,
+                                [conflict.conflictId]: 'keep-base',
+                              }));
+                              setSubmitWarn(false);
+                            }}
+                            className={`tpr-decision-btn ${
+                              explicit === 'keep-base'
+                                ? 'is-explicit-local'
+                                : explicit === undefined && !isImage
+                                  ? 'is-default-selected'
+                                  : ''
+                            }`}
+                          >
+                            <svg
+                              className="h-3.5 w-3.5 shrink-0"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              aria-hidden="true"
+                            >
+                              {effective === 'keep-base' ? (
+                                <polyline points="20 6 9 17 4 12" />
+                              ) : (
+                                <circle cx="12" cy="12" r="9" />
+                              )}
+                            </svg>
+                            <span>
+                              {isImage ? '保留本地图片' : `保留本地（${conflict.baseLabel}）`}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            aria-pressed={effective === 'take-incoming'}
+                            onClick={() => {
+                              setDecisions((prev) => ({
+                                ...prev,
+                                [conflict.conflictId]: 'take-incoming',
+                              }));
+                              setSubmitWarn(false);
+                            }}
+                            className={`tpr-decision-btn ${
+                              explicit === 'take-incoming' ? 'is-explicit-incoming' : ''
+                            }`}
+                          >
+                            <svg
+                              className="h-3.5 w-3.5 shrink-0"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              aria-hidden="true"
+                            >
+                              {effective === 'take-incoming' ? (
+                                <polyline points="20 6 9 17 4 12" />
+                              ) : (
+                                <circle cx="12" cy="12" r="9" />
+                              )}
+                            </svg>
+                            <span>用对方（{conflict.incomingLabel}）</span>
+                          </button>
+                        </div>
                       </div>
                     </article>
                   );
@@ -1019,6 +1159,11 @@ export function MergePage() {
                 </svg>
                 <span>提交使用原子事务，中途失败自动回滚，不留半成品。</span>
               </div>
+              {submitWarn && pendingImageConflicts.length > 0 ? (
+                <div className="mt-1 text-[12.5px] font-medium text-[var(--tpr-danger-fg)]">
+                  请先为「图片字节不同」的冲突项显式选择保留本地或采用导入，再确认应用合并。
+                </div>
+              ) : null}
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-3">
               <button
@@ -1030,9 +1175,10 @@ export function MergePage() {
                 取消合并（丢弃临时预览）
               </button>
               <button
+                ref={applyBtnRef}
                 type="button"
                 disabled={busy}
-                onClick={() => setConfirmOpen(true)}
+                onClick={handleRequestApply}
                 className="tpr-btn-primary"
               >
                 <svg
@@ -1054,55 +1200,76 @@ export function MergePage() {
         </div>
       )}
 
-      {/* Solid Paper Confirmation Dialog (DESIGN.md §4.12) */}
+      {/* Solid Paper Confirmation Dialog before Merge Overwrite (DESIGN.md §4.12) */}
       {confirmOpen && report ? (
-        <div
-          className="tpr-dialog-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="merge-confirm-title"
-        >
-          <div className="tpr-paper-dialog max-w-[460px]">
-            <div className="border-b border-[var(--tpr-border-soft)] px-5 py-4">
-              <h2
-                id="merge-confirm-title"
-                className="tpr-font-display m-0 text-[18px] font-bold text-[var(--tpr-fg)]"
-              >
-                确认应用合并到本地书库？
+        <div className="tpr-dialog-backdrop" role="presentation">
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label="关闭确认弹窗"
+            disabled={busy}
+            onClick={closeConfirm}
+            className="fixed inset-0 cursor-default border-0 bg-transparent p-0"
+          />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="merge-confirm-title"
+            className="tpr-paper-dialog relative z-10 max-w-[460px]"
+          >
+            <div className="tpr-paper-dialog-head">
+              <h2 id="merge-confirm-title" className="tpr-paper-dialog-title">
+                确认应用合并并写入本地书库？
               </h2>
-            </div>
-            <div className="flex flex-col gap-2.5 p-5 text-[13.5px] leading-relaxed text-[var(--tpr-fg-2)]">
-              <p className="m-0">
-                即将把《{report.incoming.name}》合入当前本地书库《{report.base.name}》：
-              </p>
-              <ul className="m-0 list-disc space-y-1 pl-5 text-[13px]">
-                <li>新增 {totalAdded} 项记录</li>
-                <li>自动更新 {totalUpdated} 项记录（较新版本胜出）</li>
-                <li>
-                  冲突裁决 {totalConflicts} 项（其中 {incomingChosenCount} 项采用对方，
-                  {totalConflicts - incomingChosenCount} 项保留本地）
-                </li>
-              </ul>
-              <p className="m-0 text-[12.5px] text-[var(--tpr-muted)]">
-                合并写入采用原子事务，若发生异常将自动回滚，本地原数据不会损坏。
-              </p>
-            </div>
-            <div className="flex justify-end gap-2 border-t border-[var(--tpr-border-soft)] bg-[var(--tpr-surface-warm)] px-5 py-3">
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => setConfirmOpen(false)}
-                className="tpr-btn-ghost"
+                onClick={closeConfirm}
+                className="tpr-paper-dialog-close"
+                aria-label="关闭确认弹窗"
               >
-                返回检查
+                <svg
+                  className="h-4 w-4"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M18 6 6 18" />
+                  <path d="m6 6 12 12" />
+                </svg>
+              </button>
+            </div>
+            <div className="tpr-paper-dialog-body">
+              <p className="m-0">
+                本次合并将把《{report.incoming.name}》合入《{report.base.name}》，写入新增{' '}
+                {totalAdded} 项、自动更新 {totalUpdated} 项，并对 {incomingChosenCount}{' '}
+                项冲突采用导入包版本覆盖本地记录。确认后将通过原子事务提交，写入期间请勿关闭应用。
+              </p>
+              <div className="tpr-paper-dialog-note">
+                已选「采用导入包」的条目将覆盖本地同 ID
+                记录；若需保留旧版本，建议先在「导出数据库」备份当前书库。
+              </div>
+            </div>
+            <div className="tpr-paper-dialog-foot">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={closeConfirm}
+                className="tpr-paper-dialog-btn"
+              >
+                返回核对
               </button>
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => void apply()}
-                className="tpr-btn-primary"
+                className="tpr-paper-dialog-btn tpr-paper-dialog-btn--primary"
               >
-                {busy ? '正在写入…' : '确认写入'}
+                {busy ? '正在写入…' : '确认写入合并'}
               </button>
             </div>
           </div>

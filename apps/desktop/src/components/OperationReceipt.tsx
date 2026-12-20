@@ -6,16 +6,23 @@ export interface OperationReceiptViewProps {
   receipt: OperationReceipt | null;
   onDismiss: () => void;
   reduced: boolean;
+  /** 右侧进度抽屉展开时自动左移，避免遮挡碰撞。 */
+  drawerOpen?: boolean;
 }
 
 /**
- * 全应用唯一的完成回执：挂在 Layout 上，导入 / 导出 / 合并都往同一个队列里发。
- *
- * 位于右上角顶栏下方（不与右下角 ProgressOverlay 碰撞），纯实色纸面卡片（DESIGN.md v1.5）。
+ * 全应用唯一的完成回执（DESIGN.md v1.5）：
+ * 挂在 Layout 上，导入 / 导出 / 合并都往同一个队列里发。
+ * 位于右上角实色宣纸 Toast，右侧进度抽屉展开时自动向左平移避让。
  * 一条展示完（或关掉）才放下一条，不叠卡；role="status" 的区域常驻，
  * 只在内容变化时礼貌播报一次，不抢焦点。
  */
-export function OperationReceiptView({ receipt, onDismiss, reduced }: OperationReceiptViewProps) {
+export function OperationReceiptView({
+  receipt,
+  onDismiss,
+  reduced,
+  drawerOpen = false,
+}: OperationReceiptViewProps) {
   const cardRef = useLocalFlash<HTMLDivElement>(receipt?.id ?? null, reduced);
 
   useEffect(() => {
@@ -27,7 +34,10 @@ export function OperationReceiptView({ receipt, onDismiss, reduced }: OperationR
   return (
     <div role="status" aria-live="polite" className="pointer-events-none">
       {receipt === null ? null : (
-        <div ref={cardRef} className="tpr-toast-card pointer-events-auto">
+        <div
+          ref={cardRef}
+          className={`tpr-toast-card pointer-events-auto ${drawerOpen ? 'is-drawer-open' : ''}`}
+        >
           <div className="flex items-start justify-between gap-3">
             <div className="flex min-w-0 items-start gap-2.5">
               <svg
@@ -44,11 +54,11 @@ export function OperationReceiptView({ receipt, onDismiss, reduced }: OperationR
                 <polyline points="22 4 12 14.01 9 11.01" />
               </svg>
               <div className="min-w-0">
-                <div className="text-[14px] font-semibold text-[var(--tpr-fg)]">
+                <p className="m-0 text-[14px] font-semibold text-[var(--tpr-fg)]">
                   {receipt.title}
-                </div>
+                </p>
                 {receipt.detail === undefined ? null : (
-                  <p className="mt-1.5 mb-0 break-words text-[12.5px] leading-relaxed text-[var(--tpr-fg-2)]">
+                  <p className="mt-1 mb-0 break-words text-[12.5px] leading-relaxed text-[var(--tpr-fg-2)]">
                     {receipt.detail}
                   </p>
                 )}
@@ -57,7 +67,7 @@ export function OperationReceiptView({ receipt, onDismiss, reduced }: OperationR
             <button
               type="button"
               onClick={onDismiss}
-              aria-label="关闭提示"
+              aria-label="关闭通知"
               className="tpr-btn-icon-only h-7 w-7 shrink-0"
             >
               <svg

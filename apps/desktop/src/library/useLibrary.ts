@@ -57,6 +57,8 @@ export interface LibraryState {
   /** 发布完成回执：导入 / 导出在这里，合并等页面级操作也从同一队列发。 */
   publishReceipt(kind: ReceiptKind, text: ReceiptText): void;
   dismissReceipt(): void;
+  /** 页面级后台任务（合并、在线下载）向全局右侧进度抽屉汇报进度；传 null 清空。 */
+  reportProgress(progress: ProgressUpdate | null): void;
 }
 
 const describe = (error: unknown): string =>
@@ -70,8 +72,14 @@ export function useLibrary(services: Services): LibraryState {
   const [error, setError] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<Issue[]>([]);
   const [progress, setProgress] = useState<ProgressUpdate | null>(null);
+  const [externalProgress, setExternalProgress] = useState<ProgressUpdate | null>(null);
+  const effectiveProgress = progress ?? externalProgress;
   const imported = useRef(false);
   const receiptSeq = useRef(0);
+
+  const reportProgress = useCallback((next: ProgressUpdate | null): void => {
+    setExternalProgress(next);
+  }, []);
 
   const publishReceipt = useCallback((kind: ReceiptKind, text: ReceiptText): void => {
     receiptSeq.current += 1;
@@ -88,8 +96,8 @@ export function useLibrary(services: Services): LibraryState {
     setReceipts((prev) => dismissReceipt(prev));
   }, []);
 
-  // 进度浮层还没退场时先不弹回执：两者都钉在右下角，等覆盖层清掉再展示，也不等固定时长。
-  const progressActive = progress !== null;
+  // 进度浮层还没退场时先不弹回执：等进度结束再展示，也不等固定时长。
+  const progressActive = effectiveProgress !== null;
   // biome-ignore lint/correctness/useExhaustiveDependencies: receipts 更新且无进度浮层时需立即提升展示
   useEffect(() => {
     if (progressActive) return;
@@ -267,7 +275,7 @@ export function useLibrary(services: Services): LibraryState {
     status,
     snapshot,
     busy,
-    progress,
+    progress: effectiveProgress,
     receipt: receipts.current,
     error,
     warnings,
@@ -279,6 +287,7 @@ export function useLibrary(services: Services): LibraryState {
     refresh,
     publishReceipt,
     dismissReceipt: dismiss,
+    reportProgress,
   };
 }
 
