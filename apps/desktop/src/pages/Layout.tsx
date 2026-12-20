@@ -1,7 +1,7 @@
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { Outlet, useLocation } from 'react-router';
 import { BackButton } from '../components/BackButton.js';
-import { DatabaseUpdateBanner } from '../components/DatabaseUpdateBanner.js';
+import { DatabaseUpdateProvider, useDatabaseUpdate } from '../components/DatabaseUpdateModal.js';
 import { PageTransition } from '../components/motion/PageTransition.js';
 import { DelayedSkeleton, type PaperSkeletonVariant } from '../components/motion/PaperSkeletons.js';
 import {
@@ -69,6 +69,7 @@ function LayoutInner() {
   const favorites = useFavorites();
   const location = useLocation();
   const { settings, save } = useSettingsContext();
+  const dbUpdate = useDatabaseUpdate();
   const { collapsed, toggle } = useSidebarCollapse();
   const reportedLoadingCount = useRouteLoadingCount();
   const workspaceRef = useRef<HTMLElement>(null);
@@ -186,8 +187,30 @@ function LayoutInner() {
             {/* Center: Lightweight Global Search with Character & Plot # Tag Hints */}
             <GlobalSearch />
 
-            {/* Right: Theme Switcher (日间宣纸 / 夜间墨韵) */}
+            {/* Right: Reopen Update Chip & Theme Switcher (日间宣纸 / 夜间墨韵) */}
             <div className="flex shrink-0 items-center gap-2">
+              {dbUpdate?.canReopen ? (
+                <button
+                  type="button"
+                  onClick={dbUpdate.reopenModal}
+                  className="tpr-update-topbar-reopen"
+                >
+                  <svg
+                    className="h-[14px] w-[14px] shrink-0"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                    <polyline points="21 3 21 9 15 9" />
+                  </svg>
+                  <span>{dbUpdate.reopenLabel}</span>
+                </button>
+              ) : null}
               <button
                 type="button"
                 onClick={toggleTheme}
@@ -235,7 +258,6 @@ function LayoutInner() {
 
             {isEditor ? (
               <main ref={workspaceRef} className="tpr-app-workspace--editor">
-                <DatabaseUpdateBanner />
                 <Suspense fallback={<RouteFallback pathname={location.pathname} />}>
                   <PageTransition
                     transitionKey={location.pathname}
@@ -249,7 +271,6 @@ function LayoutInner() {
             ) : (
               <main ref={workspaceRef} className="tpr-app-workspace">
                 <div className="tpr-workspace-inner flex flex-col gap-8">
-                  <DatabaseUpdateBanner />
                   <Suspense fallback={<RouteFallback pathname={location.pathname} />}>
                     <PageTransition transitionKey={location.pathname} reducedMotion={reducedMotion}>
                       <Outlet />
@@ -275,7 +296,9 @@ function LayoutInner() {
 export function Layout() {
   return (
     <RouteLoadingProvider>
-      <LayoutInner />
+      <DatabaseUpdateProvider>
+        <LayoutInner />
+      </DatabaseUpdateProvider>
     </RouteLoadingProvider>
   );
 }
