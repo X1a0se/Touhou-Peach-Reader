@@ -543,7 +543,8 @@
   cursor: pointer;
   transition:
     background-color var(--tpr-motion-fast) var(--tpr-ease-standard),
-    border-color var(--tpr-motion-fast) var(--tpr-ease-standard);
+    border-color var(--tpr-motion-fast) var(--tpr-ease-standard),
+    transform var(--tpr-motion-fast) var(--tpr-ease-standard);
 }
 
 @media (hover: hover) {
@@ -551,6 +552,10 @@
     background-color: var(--tpr-surface-hover);
     border-color: var(--tpr-border);
   }
+}
+
+.tpr-pick-row:active:not(.is-disabled) {
+  transform: scale(0.996);
 }
 
 .tpr-pick-row.is-checked {
@@ -566,6 +571,256 @@
 .tpr-pick-row.is-disabled {
   cursor: not-allowed;
   opacity: 0.55;
+}
+
+/* Database Name Editor Field (ExportPage) */
+.tpr-db-name-input {
+  transition:
+    border-color var(--tpr-motion-fast) var(--tpr-ease-standard),
+    background-color var(--tpr-motion-fast) var(--tpr-ease-standard),
+    box-shadow var(--tpr-motion-fast) var(--tpr-ease-standard);
+}
+
+.tpr-db-name-input.is-invalid {
+  border-color: var(--tpr-danger);
+}
+
+.tpr-db-name-pill--dirty {
+  background-color: var(--tpr-warn-soft);
+  border-color: var(--tpr-warn-border);
+  color: var(--tpr-warn-fg);
+}
+
+.tpr-db-name-pill--saved {
+  background-color: var(--tpr-success-soft);
+  border-color: var(--tpr-success-border);
+  color: var(--tpr-success);
+}
+
+/* Export Scope Panel & Micro-Interaction Animations (transform + opacity only) */
+@keyframes tpr-export-panel-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes tpr-export-item-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes tpr-export-badge-bump {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.16);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes tpr-export-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.tpr-export-panel-enter {
+  animation: tpr-export-panel-enter 220ms var(--tpr-ease-standard) both;
+}
+
+.tpr-export-item-stagger {
+  animation: tpr-export-item-rise 200ms var(--tpr-ease-standard) both;
+  animation-delay: calc(var(--tpr-stagger-index, 0) * 32ms);
+}
+
+.tpr-count-badge-bump {
+  animation: tpr-export-badge-bump 220ms var(--tpr-ease-standard);
+}
+
+.tpr-spin-icon {
+  animation: tpr-export-spin 0.85s linear infinite;
+}
+
+/* R18 Summary Toggle & Collapse inside Pick Rows */
+.tpr-r18-summary-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--tpr-r18-border);
+  background-color: var(--tpr-r18-bg);
+  color: var(--tpr-r18-fg);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+  transition:
+    background-color var(--tpr-motion-fast) var(--tpr-ease-standard),
+    border-color var(--tpr-motion-fast) var(--tpr-ease-standard);
+}
+
+@media (hover: hover) {
+  .tpr-r18-summary-toggle:hover {
+    border-color: var(--tpr-r18-fg);
+  }
+}
+
+.tpr-r18-summary-collapse {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--tpr-r18-border);
+  background-color: var(--tpr-r18-bg);
+  color: var(--tpr-r18-fg);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+/* Global Bottom-Right ProgressOverlay (Solid Paper, Zero Glassmorphism) */
+.tpr-progress-overlay {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  width: 348px;
+  max-width: calc(100vw - 32px);
+  background-color: var(--tpr-surface);
+  border: 1px solid var(--tpr-border);
+  border-radius: 12px;
+  box-shadow: var(--tpr-elev-pop);
+  z-index: 60;
+  overflow: hidden;
+  transition:
+    transform var(--tpr-motion-base) var(--tpr-ease-standard),
+    opacity var(--tpr-motion-fast) var(--tpr-ease-standard);
+}
+
+.tpr-progress-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 9999px;
+  background-color: var(--tpr-border-soft);
+  overflow: hidden;
+}
+
+[data-theme="ink-night"] .tpr-progress-track,
+[data-mode="dark"] .tpr-progress-track,
+:root.dark .tpr-progress-track {
+  background-color: var(--tpr-border);
+}
+
+.tpr-progress-fill {
+  height: 100%;
+  border-radius: 9999px;
+  background-color: var(--tpr-accent);
+  transition:
+    width 220ms var(--tpr-ease-standard),
+    background-color var(--tpr-motion-fast) var(--tpr-ease-standard);
+}
+
+.tpr-progress-fill.is-done {
+  background-color: var(--tpr-success);
+}
+
+/* Receipt Toast (Top-Right below topbar so it never collides with ProgressOverlay) */
+.tpr-toast-card {
+  position: fixed;
+  top: 72px;
+  right: 24px;
+  width: 392px;
+  max-width: calc(100vw - 32px);
+  background-color: var(--tpr-surface);
+  border: 1px solid var(--tpr-success-border);
+  border-radius: 12px;
+  box-shadow: var(--tpr-elev-pop);
+  z-index: 70;
+  padding: 14px 16px;
+}
+
+/* Solid Paper Dialog Buttons (Matches export.html paper-dialog-btn--danger) */
+.tpr-paper-dialog-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px 14px;
+  border-bottom: 1px solid var(--tpr-border-soft);
+}
+
+.tpr-paper-dialog-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--tpr-muted);
+  cursor: pointer;
+  flex: none;
+  transition:
+    background-color var(--tpr-motion-fast) var(--tpr-ease-standard),
+    color var(--tpr-motion-fast) var(--tpr-ease-standard);
+}
+
+.tpr-paper-dialog-close:focus-visible {
+  outline: none;
+  box-shadow: var(--tpr-focus-ring);
+}
+
+@media (hover: hover) {
+  .tpr-paper-dialog-close:hover {
+    background-color: var(--tpr-surface-hover);
+    color: var(--tpr-fg);
+  }
+}
+
+.tpr-paper-dialog-btn-danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 8px;
+  border: 1px solid var(--tpr-danger);
+  background-color: var(--tpr-danger);
+  color: var(--tpr-accent-on);
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: filter var(--tpr-motion-fast) var(--tpr-ease-standard);
+}
+
+.tpr-paper-dialog-btn-danger:focus-visible {
+  outline: none;
+  box-shadow: var(--tpr-focus-ring);
+}
+
+@media (hover: hover) {
+  .tpr-paper-dialog-btn-danger:hover:not(:disabled) {
+    filter: brightness(0.92);
+  }
 }
 
 /* Editor Workbench Tabs & Entity List */
