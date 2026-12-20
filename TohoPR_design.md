@@ -178,7 +178,7 @@ rustc -V && cargo -V
 ### 3.1 目录结构（最终形态，Goal 12 时应完全一致）
 
 ```
-D:\Work of DSH\Touhou Peach Reader\        ← 仓库根（就地初始化，不再套一层）
+<workspace>\Touhou Peach Reader\        ← 仓库根（就地初始化，不再套一层）
 ├─ package.json                私有根包，只放脚本与 devDeps
 ├─ pnpm-workspace.yaml
 ├─ pnpm-lock.yaml              必须提交
@@ -508,7 +508,7 @@ export class PlatformError extends Error {
 2. 解压限额（可在 settings 覆盖）：单条 ≤ 512 MB、总解压 ≤ 8 GB、条目数 ≤ 200 000；**符号链接条目一律拒绝**（记入 `rejected`，不失败）。
 3. `openExternal` 只放行 `http:` / `https:`，其余抛 `EINVAL`。
 4. Tauri CSP（§14.3）限制 `img-src` 到 `asset:` 与 `http://asset.localhost`，避免任意本地文件被渲染。
-5. 所有拼接路径走 `paths.join()`；测试用例必须包含**含空格与中文的路径**（工作目录本身就是 `D:\Work of DSH\Touhou Peach Reader`）。
+5. 所有拼接路径走 `paths.join()`；测试用例必须包含**含空格与中文的路径**（如 `<workspace>\Touhou Peach Reader`）。
 
 ## 6. 数据模型细化
 

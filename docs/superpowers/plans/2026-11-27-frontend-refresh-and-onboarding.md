@@ -31,7 +31,7 @@
 
 ## 设计决策（附理由）
 
-1. **备份先行，开发在分支上。** 备份分三层：代码（annotated tag + 完整 `git bundle`）、未跟踪文件（`.local/`、`README.pdf` 原样复制）、用户数据目录（整目录复制 + 文件清单校验）。备份放在仓库外的 `D:\Work of DSH\backups\touhou-peach-reader\20261127-pre-frontend-refresh\`，避免被 `git clean` 或误删波及。开发在 `frontend-refresh` 分支（独立 worktree），每个任务通过后打检查点 tag，回档粒度到单个任务。
+1. **备份先行，开发在分支上。** 备份分三层：代码（annotated tag + 完整 `git bundle`）、未跟踪文件（`.local/`、`README.pdf` 原样复制）、用户数据目录（整目录复制 + 文件清单校验）。备份放在仓库外的 `<backups>\touhou-peach-reader\20261127-pre-frontend-refresh\`，避免被 `git clean` 或误删波及。开发在 `frontend-refresh` 分支（独立 worktree），每个任务通过后打检查点 tag，回档粒度到单个任务。
 2. **导航改为左侧分组侧边栏**（用户已确认）。分组：
    - 阅读：首页、文章库、搜索、精选短文、精选系列
    - 我的：收藏、足迹
@@ -151,7 +151,7 @@
 
 | 文件 | 动作 | 职责 |
 |---|---|---|
-| `D:\Work of DSH\backups\touhou-peach-reader\20261127-pre-frontend-refresh\` | 建（仓库外） | 代码 bundle、未跟踪文件、用户数据副本、校验清单、`RESTORE.md` |
+| `<backups>\touhou-peach-reader\20261127-pre-frontend-refresh\` | 建（仓库外） | 代码 bundle、未跟踪文件、用户数据副本、校验清单、`RESTORE.md` |
 | `docs/design/frontend-refresh/mockups/{paper,minimal,night}.html` | 建 | 三套风格样稿，含动效演示（纯静态，不进构建） |
 | `docs/design/frontend-refresh/decision.md` | 建 | 记录用户对三套风格的确认与调整意见、最终 token 表 |
 | `packages/core/src/settings/index.ts` | 改 | `onboardingCompleted`、`uiStyle`、`reduceMotion` 字段，解析、清洗、读失败分支 |
@@ -189,7 +189,7 @@
 ### Task 0: 备份与隔离分支
 
 **Files:**
-- Create（仓库外）: `$B/repo.bundle`、`$B/untracked/`、`$B/appdata/`、`$B/manifest-*.txt`、`$B/RESTORE.md`，其中 `B="/d/Work of DSH/backups/touhou-peach-reader/20261127-pre-frontend-refresh"`
+- Create（仓库外）: `$B/repo.bundle`、`$B/untracked/`、`$B/appdata/`、`$B/manifest-*.txt`、`$B/RESTORE.md`，其中 `B="<backups>/touhou-peach-reader/20261127-pre-frontend-refresh"`
 
 **Interfaces:**
 - Produces: tag `backup/pre-frontend-refresh`（指向备份时的 `master` HEAD，当前为 `d9e6f17`）；分支 `frontend-refresh` 及其 worktree；后续任务的检查点 tag 命名规则 `checkpoint/frontend-refresh/task-N`
@@ -204,7 +204,7 @@ Expected: 分支 `master`；未跟踪只有 `.local/`、`README.pdf` 和 `docs/s
 - [ ] **Step 2: 建备份目录并打 tag**
 
 ```bash
-B="/d/Work of DSH/backups/touhou-peach-reader/20261127-pre-frontend-refresh"
+B="<backups>/touhou-peach-reader/20261127-pre-frontend-refresh"
 test ! -e "$B" || { echo "备份目录已存在，停止"; exit 1; }
 mkdir -p "$B"
 git tag -a backup/pre-frontend-refresh -m "前端重构开始前的备份点" HEAD

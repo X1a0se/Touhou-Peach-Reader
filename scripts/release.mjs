@@ -80,12 +80,27 @@ function run(bin, argv, options = {}) {
   if (code !== 0) fail(`${bin} ${argv.join(' ')} 退出码 ${code}`);
 }
 
-/** 构建/测试共用的 Rust PATH；避免依赖用户当前 shell 是否已加载 cargo。 */
+/** 构建/测试共用的 Rust PATH 与路径脱敏映射；避免二进制中残留本机用户名与工作区绝对路径。 */
 function cargoEnv() {
-  return {
+  const home = homedir();
+  const remaps = [
+    `--remap-path-prefix=${home}=/home/builder`,
+    `--remap-path-prefix=${home.replace(/\\/g, '/')}=/home/builder`,
+    `--remap-path-prefix=${ROOT}=/workspace`,
+    `--remap-path-prefix=${ROOT.replace(/\\/g, '/')}=/workspace`,
+  ];
+  const existing = process.env.CARGO_ENCODED_RUSTFLAGS
+    ? process.env.CARGO_ENCODED_RUSTFLAGS.split('\x1f')
+    : process.env.RUSTFLAGS
+      ? process.env.RUSTFLAGS.split(/\s+/).filter(Boolean)
+      : [];
+  const env = {
     ...process.env,
-    PATH: `${join(homedir(), '.cargo', 'bin')};${process.env.PATH ?? ''}`,
+    PATH: `${join(home, '.cargo', 'bin')};${process.env.PATH ?? ''}`,
+    CARGO_ENCODED_RUSTFLAGS: [...existing, ...remaps].join('\x1f'),
   };
+  delete env.RUSTFLAGS;
+  return env;
 }
 
 function read(file) {
