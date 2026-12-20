@@ -18,6 +18,7 @@ import {
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { useBlocklist } from '../blocklist/BlocklistProvider.js';
+import { useDatabaseUpdate } from '../components/DatabaseUpdateModal.js';
 import { useServices } from '../context.js';
 import {
   FONT_ACCEPT,
@@ -153,6 +154,7 @@ export function SettingsPage() {
 
   const [source, setSource] = useState(settings.defaultSource);
   const [status, setStatus] = useState<string | null>(null);
+  const dbUpdate = useDatabaseUpdate();
   const [error, setError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [update, setUpdate] = useState<UpdateCheck | null>(null);
@@ -288,8 +290,13 @@ export function SettingsPage() {
         localUpdatedAt: snapshot?.manifest.updatedAt ?? null,
       });
       setUpdate(result);
+      if (!result.upToDate && result.assetName !== null) {
+        dbUpdate?.openCheckResult(result, target);
+      }
     } catch (cause) {
-      setError(describe(cause));
+      const message = describe(cause);
+      setError(message);
+      dbUpdate?.openCheckError(target, message);
     } finally {
       setChecking(false);
     }
