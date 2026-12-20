@@ -82,23 +82,48 @@ export function ImportPage() {
       return;
     }
     setGithubError(null);
-    setDownloadState({ received: 0, startedAt: Date.now() });
+    const startedAt = Date.now();
+    setDownloadState({ received: 0, startedAt });
+    library.reportProgress({
+      kind: 'download',
+      label: '正在连接 GitHub Release 资源…',
+      fraction: 0.05,
+      elapsedMs: 0,
+      etaMs: null,
+    });
     try {
       const result = await services.github.download(source.trim(), {
         onProgress: (received, total) => {
-          setDownloadState((prev) => ({
+          const nextState: DownloadState = {
             received,
             ...(total !== undefined ? { total } : {}),
-            startedAt: prev?.startedAt ?? Date.now(),
-          }));
+            startedAt,
+          };
+          setDownloadState(nextState);
+          const etaMs = downloadEta(nextState);
+          const fraction =
+            total !== undefined && total > 0 ? Math.min(0.98, received / total) : 0.35;
+          const detail = total
+            ? `已接收 ${(received / 1024 / 1024).toFixed(1)} MB / ${(total / 1024 / 1024).toFixed(1)} MB`
+            : `已接收 ${(received / 1024 / 1024).toFixed(1)} MB`;
+          library.reportProgress({
+            kind: 'download',
+            label: '正在从 GitHub 下载数据库包…',
+            detail,
+            fraction,
+            elapsedMs: Date.now() - startedAt,
+            etaMs,
+          });
         },
       });
       setDownloadState(null);
+      library.reportProgress(null);
       const outcome = await library.importBytes(result.bytes);
       if (!outcome.ok) setGithubError(outcome.error);
     } catch (cause) {
       setGithubError(isGitHubError(cause) ? `${cause.code}：${cause.message}` : describe(cause));
       setDownloadState(null);
+      library.reportProgress(null);
     }
   };
 
@@ -222,6 +247,23 @@ export function ImportPage() {
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            <Link to="/merge" className="tpr-btn-ghost no-underline">
+              <svg
+                className="h-[15px] w-[15px] shrink-0"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.75"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="18" cy="18" r="3" />
+                <circle cx="6" cy="6" r="3" />
+                <path d="M6 21V9a9 9 0 0 0 9 9" />
+              </svg>
+              <span>去合并增量包</span>
+            </Link>
             <Link to="/" className="tpr-btn-ghost no-underline">
               回首页
             </Link>

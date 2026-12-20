@@ -73,6 +73,7 @@ function LayoutInner() {
   const reportedLoadingCount = useRouteLoadingCount();
   const workspaceRef = useRef<HTMLElement>(null);
   const prevPathnameRef = useRef(location.pathname);
+  const [progressDrawerOpen, setProgressDrawerOpen] = useState(false);
 
   const isHome = location.pathname === '/';
   const isReader = location.pathname.startsWith('/article/');
@@ -114,11 +115,12 @@ function LayoutInner() {
             <Outlet />
           </PageTransition>
         </Suspense>
-        <ProgressOverlay progress={library.progress} />
+        <ProgressOverlay progress={library.progress} onOpenChange={setProgressDrawerOpen} />
         <OperationReceiptView
           receipt={library.receipt}
           onDismiss={library.dismissReceipt}
           reduced={reducedMotion}
+          drawerOpen={progressDrawerOpen}
         />
       </OnboardingProvider>
     );
@@ -261,11 +263,12 @@ function LayoutInner() {
           </div>
         </div>
 
-        <ProgressOverlay progress={library.progress} />
+        <ProgressOverlay progress={library.progress} onOpenChange={setProgressDrawerOpen} />
         <OperationReceiptView
           receipt={library.receipt}
           onDismiss={library.dismissReceipt}
           reduced={reducedMotion}
+          drawerOpen={progressDrawerOpen}
         />
       </div>
     </OnboardingProvider>
