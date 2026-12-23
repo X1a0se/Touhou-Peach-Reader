@@ -1390,7 +1390,7 @@
 
 .tpr-typo-preview-box p {
   margin: 0 0 var(--reading-paragraph-gap, 1.2em);
-  text-indent: 2em;
+  text-indent: var(--tpr-reader-text-indent, 2em);
   text-align: justify;
   overflow-wrap: anywhere;
 }

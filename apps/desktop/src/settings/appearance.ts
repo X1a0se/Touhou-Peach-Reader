@@ -46,7 +46,9 @@ export function applyReadingTypography(
 ): void {
   const root = document.documentElement;
   root.style.setProperty('--reading-font-family', fontFamily);
-  root.style.setProperty('--reading-font-size', String(reading.fontSize) + 'px');
+  root.style.setProperty('--reading-font-size', `${String(reading.fontSize)}px`);
   root.style.setProperty('--reading-line-height', String(reading.lineHeight));
-  root.style.setProperty('--reading-paragraph-gap', String(reading.paragraphSpacing) + 'em');
+  root.style.setProperty('--reading-paragraph-gap', `${String(reading.paragraphSpacing)}em`);
+  root.style.setProperty('--tpr-reader-max-width', reading.columnWidth);
+  root.style.setProperty('--tpr-reader-text-indent', reading.textIndent ? '2em' : '0');
 }

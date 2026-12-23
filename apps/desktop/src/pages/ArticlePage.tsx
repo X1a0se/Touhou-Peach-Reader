@@ -1,4 +1,6 @@
 import {
+  type AnnotationSelectionRange,
+  type ArticleAnnotation,
   countWords,
   DEFAULT_SETTINGS,
   formatWordCount,
@@ -6,9 +8,10 @@ import {
   getArticleView,
   hasR18PlotTag,
   type ImageRef,
+  READING_COLUMN_WIDTHS,
   type ReadingFontFamily,
 } from '@tpr/core';
-import { Markdown } from '@tpr/ui';
+import { Markdown, parseMarkdownDocument, type ResolvedMarkdownImage } from '@tpr/ui';
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { DelayedSkeleton } from '../components/motion/PaperSkeletons.js';
@@ -28,25 +31,16 @@ import { readingProgress, scrollTargetForProgress } from '../reading/progress.js
 import { useReading } from '../reading/ReadingProvider.js';
 import {
   CHAPTER_READ_THRESHOLD,
-  type ColumnWidth,
   charsPerLineForWidth,
-  DEFAULT_READER_LAYOUT_PREFS,
   estimateReadingMinutes,
-  loadReaderLayoutPrefs,
   nextChapterDisabledLabel,
   resolveReaderBackLabel,
-  saveReaderLayoutPrefs,
 } from '../reading/readerPrefs.js';
 import { personSearchState } from '../search/personIntent.js';
 import { resolveDark, useSettingsContext } from '../settings/SettingsProvider.js';
 
 const LINE_HEIGHT_CHOICES = [1.65, 1.75, 1.85, 2.0, 2.15] as const;
 const PARA_SPACING_CHOICES = [0.85, 1.0, 1.25, 1.5, 1.75] as const;
-const WIDTH_CHOICES: ReadonlyArray<{ value: ColumnWidth; label: string; desc: string }> = [
-  { value: '34em', label: '窄版', desc: '窄版（34em）' },
-  { value: '40em', label: '标准', desc: '标准（40em）' },
-  { value: '46em', label: '宽版', desc: '宽版（46em）' },
-];
 
 const FONT_CHOICES: ReadonlyArray<{
   value: ReadingFontFamily;
@@ -56,9 +50,16 @@ const FONT_CHOICES: ReadonlyArray<{
   previewFont: string;
 }> = [
   {
+    value: 'system',
+    label: '系统默认',
+    desc: '系统默认',
+    sub: '沿用界面字体',
+    previewFont: 'var(--tpr-font-ui)',
+  },
+  {
     value: 'serif',
     label: '宋体',
-    desc: '宋体（默认）',
+    desc: '宋体（衬线）',
     sub: '书卷衬线',
     previewFont: 'var(--tpr-font-display)',
   },
@@ -77,6 +78,38 @@ const FONT_CHOICES: ReadonlyArray<{
     previewFont: 'var(--tpr-font-kai)',
   },
 ];
+
+interface AnchorSelection {
+  blockIndex: number | null;
+  selection: AnnotationSelectionRange | null;
+  excerpt: string;
+  progress: number;
+  source: 'selection' | 'click' | 'viewport';
+}
+
+interface SelectionPopoverState {
+  top: number;
+  left: number;
+  anchor: AnchorSelection;
+}
+
+interface HoveredBlockState {
+  blockIndex: number;
+  top: number;
+  excerpt: string;
+  progress: number;
+}
+
+function findBlockElement(node: Node | null, root: HTMLElement): HTMLElement | null {
+  let current: Node | null = node;
+  while (current && current !== root) {
+    if (current instanceof HTMLElement && current.dataset.blockIndex !== undefined) {
+      return current;
+    }
+    current = current.parentNode;
+  }
+  return null;
+}
 
 function containerContentRange(
   container: HTMLElement,
@@ -120,7 +153,25 @@ export function ArticlePage() {
   const [tocFilter, setTocFilter] = useState('');
   const [tocReverse, setTocReverse] = useState(false);
   const [typoOpen, setTypoOpen] = useState(false);
-  const [layoutPrefs, setLayoutPrefs] = useState(() => loadReaderLayoutPrefs());
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [findIndex, setFindIndex] = useState(0);
+  const [findTotal, setFindTotal] = useState(0);
+  const [notesOpen, setNotesOpen] = useState(false);
+  const [notesFilter, setNotesFilter] = useState<'all' | 'bookmark' | 'note'>('all');
+  const [articleAnnotations, setArticleAnnotations] = useState<ArticleAnnotation[]>([]);
+  const [anchorBlock, setAnchorBlock] = useState<AnchorSelection>({
+    blockIndex: null,
+    selection: null,
+    excerpt: '',
+    progress: 0,
+    source: 'viewport',
+  });
+  const [selectionPop, setSelectionPop] = useState<SelectionPopoverState | null>(null);
+  const [hoveredBlock, setHoveredBlock] = useState<HoveredBlockState | null>(null);
+  const [noteDraft, setNoteDraft] = useState('');
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [editingNoteText, setEditingNoteText] = useState('');
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [lightboxZoomed, setLightboxZoomed] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -128,8 +179,14 @@ export function ArticlePage() {
   const restoredFor = useRef<string | null>(null);
   const scrollRef = useRef<HTMLElement | null>(null);
   const topbarRef = useRef<HTMLElement | null>(null);
+  const articleRef = useRef<HTMLElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const illusSectionRef = useRef<HTMLElement | null>(null);
+  const findInputRef = useRef<HTMLInputElement | null>(null);
+  const notesCloseBtnRef = useRef<HTMLButtonElement | null>(null);
+  const noteTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const selectionPopRef = useRef<HTMLDivElement | null>(null);
+  const flashTimerRef = useRef<number | null>(null);
   const lightboxRef = useRef<HTMLDialogElement | null>(null);
   const lightboxStageRef = useRef<HTMLDivElement | null>(null);
   const lightboxCloseBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -147,7 +204,7 @@ export function ArticlePage() {
   const overlayOpenRef = useRef(false);
   const toastTimerRef = useRef<number | null>(null);
 
-  overlayOpenRef.current = tocOpen || typoOpen || focusMode;
+  overlayOpenRef.current = tocOpen || typoOpen || notesOpen || findOpen || focusMode;
 
   const showToast = useCallback((message: string) => {
     setToastMsg(message);
@@ -161,15 +218,8 @@ export function ArticlePage() {
   useEffect(() => {
     return () => {
       if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+      if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
     };
-  }, []);
-
-  const updateLayoutPrefs = useCallback((patch: Partial<typeof layoutPrefs>) => {
-    setLayoutPrefs((prev) => {
-      const next = { ...prev, ...patch };
-      saveReaderLayoutPrefs(next);
-      return next;
-    });
   }, []);
 
   const wordCount = useMemo(
@@ -248,6 +298,7 @@ export function ArticlePage() {
     (trigger?: HTMLElement | null) => {
       if (!seriesEntity) return;
       setTypoOpen(false);
+      setNotesOpen(false);
       setTopbarHidden(false);
       overlayReturnFocusRef.current =
         trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
@@ -267,6 +318,7 @@ export function ArticlePage() {
 
   const openTypo = useCallback((trigger?: HTMLElement | null) => {
     setTocOpen(false);
+    setNotesOpen(false);
     setTopbarHidden(false);
     overlayReturnFocusRef.current =
       trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
@@ -281,6 +333,157 @@ export function ArticlePage() {
     }
     overlayReturnFocusRef.current = null;
   }, []);
+
+  const progressForBlockElement = useCallback((el: HTMLElement): number => {
+    const container = scrollRef.current;
+    const bodyEl = bodyRef.current;
+    if (!container || !bodyEl) return lastProgressRef.current;
+    const bodyRange = containerContentRange(container, bodyEl);
+    if (bodyRange.height <= 0) return lastProgressRef.current;
+    const blockRange = containerContentRange(container, el);
+    return Math.min(1, Math.max(0, (blockRange.top - bodyRange.top) / bodyRange.height));
+  }, []);
+
+  const captureCurrentAnchor = useCallback((): AnchorSelection => {
+    const container = scrollRef.current;
+    const bodyEl = bodyRef.current;
+    const progress = lastProgressRef.current;
+    if (!container || !bodyEl) {
+      const empty: AnchorSelection = {
+        blockIndex: null,
+        selection: null,
+        excerpt: '',
+        progress,
+        source: 'viewport',
+      };
+      setAnchorBlock(empty);
+      return empty;
+    }
+    const containerTop = container.getBoundingClientRect().top + 96;
+    const blocks = bodyEl.querySelectorAll<HTMLElement>('[data-block-index]');
+    let chosen: HTMLElement | null = null;
+    for (const el of blocks) {
+      const rect = el.getBoundingClientRect();
+      if (rect.bottom >= containerTop) {
+        chosen = el;
+        break;
+      }
+    }
+    if (!chosen && blocks.length > 0) {
+      chosen = blocks[blocks.length - 1] ?? null;
+    }
+    const rawIdx = chosen?.dataset.blockIndex;
+    const blockIndex = rawIdx !== undefined ? Number.parseInt(rawIdx, 10) : null;
+    const excerpt = (chosen?.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 140);
+    const next: AnchorSelection = {
+      blockIndex: blockIndex !== null && Number.isFinite(blockIndex) ? blockIndex : null,
+      selection: null,
+      excerpt,
+      progress,
+      source: 'viewport',
+    };
+    setAnchorBlock(next);
+    return next;
+  }, []);
+
+  const openNotes = useCallback(
+    (trigger?: HTMLElement | null, presetAnchor?: AnchorSelection, focusTextarea = false) => {
+      setTocOpen(false);
+      setTypoOpen(false);
+      setSelectionPop(null);
+      setTopbarHidden(false);
+      if (presetAnchor) {
+        setAnchorBlock(presetAnchor);
+      } else {
+        captureCurrentAnchor();
+      }
+      overlayReturnFocusRef.current =
+        trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+      setNotesOpen(true);
+      requestAnimationFrame(() => {
+        if (focusTextarea) noteTextareaRef.current?.focus();
+        else notesCloseBtnRef.current?.focus();
+      });
+    },
+    [captureCurrentAnchor],
+  );
+
+  const closeNotes = useCallback((restoreFocus = true) => {
+    setNotesOpen(false);
+    setEditingNoteId(null);
+    setEditingNoteText('');
+    if (restoreFocus && overlayReturnFocusRef.current?.isConnected) {
+      overlayReturnFocusRef.current.focus();
+    }
+    overlayReturnFocusRef.current = null;
+  }, []);
+
+  const openFind = useCallback((trigger?: HTMLElement | null) => {
+    setTopbarHidden(false);
+    if (!overlayReturnFocusRef.current) {
+      overlayReturnFocusRef.current =
+        trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    }
+    setFindOpen(true);
+    requestAnimationFrame(() => {
+      findInputRef.current?.focus();
+      findInputRef.current?.select();
+    });
+  }, []);
+
+  const closeFind = useCallback((restoreFocus = true) => {
+    setFindOpen(false);
+    setFindQuery('');
+    setFindIndex(0);
+    setFindTotal(0);
+    if (restoreFocus && overlayReturnFocusRef.current?.isConnected) {
+      overlayReturnFocusRef.current.focus();
+    }
+    overlayReturnFocusRef.current = null;
+  }, []);
+
+  const stepFind = useCallback(
+    (delta: number) => {
+      if (findTotal <= 0) return;
+      setFindIndex((prev) => (prev + delta + findTotal) % findTotal);
+    },
+    [findTotal],
+  );
+
+  const jumpToAnnotation = useCallback(
+    (item: ArticleAnnotation) => {
+      const container = scrollRef.current;
+      const bodyEl = bodyRef.current;
+      if (!container || !bodyEl) return;
+      const target =
+        item.blockIndex !== null
+          ? bodyEl.querySelector<HTMLElement>(`[data-block-index="${item.blockIndex}"]`)
+          : null;
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        for (const el of bodyEl.querySelectorAll('.tpr-block-flash')) {
+          el.classList.remove('tpr-block-flash');
+        }
+        target.classList.add('tpr-block-flash');
+        if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+        flashTimerRef.current = window.setTimeout(() => {
+          target.classList.remove('tpr-block-flash');
+          flashTimerRef.current = null;
+        }, 1600);
+      } else {
+        const range = containerContentRange(container, bodyEl);
+        const scrollY = scrollTargetForProgress(
+          item.progress,
+          range.top,
+          range.height,
+          container.clientHeight,
+        );
+        container.scrollTo({ top: scrollY, behavior: 'smooth' });
+      }
+      closeNotes(false);
+    },
+    [closeNotes],
+  );
 
   const toggleFocusMode = useCallback(
     (next?: boolean) => {
@@ -316,6 +519,37 @@ export function ArticlePage() {
     setLightboxZoomed(false);
   }, []);
 
+  // Unified lightbox list: end-of-chapter illustrations + inline tpr-image:// illustrations
+  const inlineImageIds = useMemo(
+    () =>
+      currentBody
+        ? parseMarkdownDocument(currentBody, { singleLineBreakParagraphs: true }).inlineImageIds
+        : [],
+    [currentBody],
+  );
+
+  const lightboxImages = useMemo<ImageRef[]>(() => {
+    if (!view || !loaded) return [];
+    const list: ImageRef[] = [...view.illustrations];
+    const seen = new Set(list.map((img) => img.id));
+    if (snapshot) {
+      for (const imageId of inlineImageIds) {
+        if (seen.has(imageId)) continue;
+        const asset = snapshot.maps.images.get(imageId);
+        if (!asset) continue;
+        seen.add(imageId);
+        list.push({
+          id: asset.id,
+          file: asset.file,
+          path: services.platform.paths.join(loaded.dir, asset.file),
+          caption: asset.caption ?? null,
+          kind: asset.kind,
+        });
+      }
+    }
+    return list;
+  }, [view, loaded, snapshot, inlineImageIds, services.platform.paths]);
+
   // Load article body & reset transient chapter overlays on id change
   useEffect(() => {
     if (!hasView) return;
@@ -330,6 +564,13 @@ export function ArticlePage() {
     setLightboxIndex(null);
     setLightboxZoomed(false);
     setTocOpen(false);
+    setNotesOpen(false);
+    setSelectionPop(null);
+    setHoveredBlock(null);
+    setFindOpen(false);
+    setFindQuery('');
+    setFindIndex(0);
+    setFindTotal(0);
     services.library
       .readContent(id)
       .then((text) => {
@@ -346,6 +587,53 @@ export function ArticlePage() {
       cancelled = true;
     };
   }, [hasView, id, services]);
+
+  // Load per-article bookmarks & annotations
+  const databaseId = snapshot?.manifest.databaseId ?? null;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: databaseId 变化时需重新加载对应库的书签与批注
+  useEffect(() => {
+    let cancelled = false;
+    void services.annotations
+      .load()
+      .then(() => {
+        if (cancelled) return;
+        setArticleAnnotations(services.annotations.list(id));
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setArticleAnnotations([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [services, databaseId, id]);
+
+  // Recount rendered in-article find matches when query or body changes
+  useEffect(() => {
+    if (!findOpen || findQuery.trim() === '' || currentBody === null) {
+      setFindTotal(0);
+      setFindIndex(0);
+      return;
+    }
+    const frame = requestAnimationFrame(() => {
+      const count = bodyRef.current?.querySelectorAll('mark[data-find-match]').length ?? 0;
+      setFindTotal(count);
+      setFindIndex((prev) => (count === 0 ? 0 : Math.min(prev, count - 1)));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [findOpen, findQuery, currentBody]);
+
+  // Scroll active find match into view
+  useEffect(() => {
+    if (!findOpen || findQuery.trim() === '' || findTotal <= 0) return;
+    const frame = requestAnimationFrame(() => {
+      const el = bodyRef.current?.querySelector<HTMLElement>(
+        `mark[data-find-match="${findIndex}"]`,
+      );
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [findOpen, findQuery, findIndex, findTotal]);
 
   // Record reading visit
   useEffect(() => {
@@ -448,6 +736,105 @@ export function ArticlePage() {
     };
   }, [hasView, readingReady, bodyFor, id, recordProgress, flushReading]);
 
+  // Hide selection popover on scroll or outside mousedown
+  useEffect(() => {
+    if (!selectionPop) return;
+    const onMouseDown = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (target && selectionPopRef.current?.contains(target)) return;
+      setSelectionPop(null);
+    };
+    const container = scrollRef.current;
+    const onScrollHide = () => setSelectionPop(null);
+    document.addEventListener('mousedown', onMouseDown);
+    container?.addEventListener('scroll', onScrollHide, { passive: true });
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+      container?.removeEventListener('scroll', onScrollHide);
+    };
+  }, [selectionPop]);
+
+  // Detect text selection inside article prose to show cursor floating bookmark/note popover
+  const handleProseSelectionCheck = useCallback(() => {
+    const bodyEl = bodyRef.current;
+    if (!bodyEl) return;
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+      setSelectionPop(null);
+      return;
+    }
+    const range = sel.getRangeAt(0);
+    if (!bodyEl.contains(range.startContainer) || !bodyEl.contains(range.endContainer)) {
+      setSelectionPop(null);
+      return;
+    }
+    const selectedText = sel.toString().replace(/\s+/g, ' ').trim();
+    if (selectedText === '') {
+      setSelectionPop(null);
+      return;
+    }
+    const rect = range.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) {
+      setSelectionPop(null);
+      return;
+    }
+    const blockEl = findBlockElement(range.startContainer, bodyEl);
+    const rawIdx = blockEl?.dataset.blockIndex;
+    const blockIndex = rawIdx !== undefined ? Number.parseInt(rawIdx, 10) : null;
+    let selectionRange: AnnotationSelectionRange | null = null;
+    if (blockEl && blockIndex !== null && Number.isFinite(blockIndex)) {
+      try {
+        const pre = document.createRange();
+        pre.selectNodeContents(blockEl);
+        pre.setEnd(range.startContainer, range.startOffset);
+        const start = pre.toString().length;
+        const end = start + range.toString().length;
+        if (end > start) selectionRange = { start, end };
+      } catch {
+        selectionRange = null;
+      }
+    }
+    const left = Math.min(window.innerWidth - 116, Math.max(116, rect.left + rect.width / 2));
+    const top = rect.top > 116 ? rect.top - 46 : rect.bottom + 8;
+    const progress = blockEl ? progressForBlockElement(blockEl) : lastProgressRef.current;
+    setSelectionPop({
+      top,
+      left,
+      anchor: {
+        blockIndex: blockIndex !== null && Number.isFinite(blockIndex) ? blockIndex : null,
+        selection: selectionRange,
+        excerpt: selectedText.slice(0, 180),
+        progress,
+        source: 'selection',
+      },
+    });
+  }, [progressForBlockElement]);
+
+  const handleProseMouseMove = useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      const bodyEl = bodyRef.current;
+      const articleEl = articleRef.current;
+      if (!bodyEl || !articleEl) return;
+      const blockEl = findBlockElement(event.target as Node | null, bodyEl);
+      if (!blockEl) return;
+      const rawIdx = blockEl.dataset.blockIndex;
+      const blockIndex = rawIdx !== undefined ? Number.parseInt(rawIdx, 10) : Number.NaN;
+      if (!Number.isFinite(blockIndex)) return;
+      const top = Math.max(
+        16,
+        blockEl.getBoundingClientRect().top - articleEl.getBoundingClientRect().top,
+      );
+      const excerpt = (blockEl.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 140);
+      const progress = progressForBlockElement(blockEl);
+      setHoveredBlock((prev) =>
+        prev && prev.blockIndex === blockIndex && Math.abs(prev.top - top) < 2
+          ? prev
+          : { blockIndex, top, excerpt, progress },
+      );
+    },
+    [progressForBlockElement],
+  );
+
   // Close typography popover on outside click
   useEffect(() => {
     if (!typoOpen) return;
@@ -487,7 +874,7 @@ export function ArticlePage() {
     }
   }, [lightboxIndex]);
 
-  // Keyboard shortcuts: Alt+Left, Left/Right chapters, T, A, F, Esc
+  // Keyboard shortcuts: Ctrl/Cmd+F, Alt+Left, Left/Right chapters, T, B, A, F, Esc
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
@@ -498,16 +885,20 @@ export function ArticlePage() {
           target.tagName === 'SELECT' ||
           target.isContentEditable);
 
-      if (lightboxIndex !== null && view) {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        openFind();
+        return;
+      }
+
+      if (lightboxIndex !== null && lightboxImages.length > 0) {
         if (event.key === 'ArrowLeft' && lightboxIndex > 0) {
           event.preventDefault();
           setLightboxIndex((i) => (i !== null ? Math.max(0, i - 1) : null));
           setLightboxZoomed(false);
-        } else if (event.key === 'ArrowRight' && lightboxIndex < view.illustrations.length - 1) {
+        } else if (event.key === 'ArrowRight' && lightboxIndex < lightboxImages.length - 1) {
           event.preventDefault();
-          setLightboxIndex((i) =>
-            i !== null ? Math.min(view.illustrations.length - 1, i + 1) : null,
-          );
+          setLightboxIndex((i) => (i !== null ? Math.min(lightboxImages.length - 1, i + 1) : null));
           setLightboxZoomed(false);
         } else if (event.key === 'Escape') {
           closeLightbox();
@@ -516,6 +907,19 @@ export function ArticlePage() {
       }
 
       if (event.key === 'Escape') {
+        if (selectionPop) {
+          setSelectionPop(null);
+          window.getSelection()?.removeAllRanges();
+          return;
+        }
+        if (findOpen) {
+          closeFind();
+          return;
+        }
+        if (notesOpen) {
+          closeNotes();
+          return;
+        }
         if (tocOpen) {
           closeToc();
           return;
@@ -543,6 +947,10 @@ export function ArticlePage() {
         event.preventDefault();
         if (tocOpen) closeToc();
         else openToc();
+      } else if (event.key === 'b' || event.key === 'B') {
+        event.preventDefault();
+        if (notesOpen) closeNotes();
+        else openNotes();
       } else if (event.key === 'a' || event.key === 'A') {
         event.preventDefault();
         if (typoOpen) closeTypo();
@@ -550,12 +958,24 @@ export function ArticlePage() {
       } else if (event.key === 'f' || event.key === 'F') {
         event.preventDefault();
         toggleFocusMode();
-      } else if (event.key === 'ArrowLeft' && !tocOpen && !typoOpen && neighbors?.previous) {
+      } else if (
+        event.key === 'ArrowLeft' &&
+        !tocOpen &&
+        !typoOpen &&
+        !notesOpen &&
+        neighbors?.previous
+      ) {
         event.preventDefault();
         navigate(`/article/${neighbors.previous.id}`, {
           state: chapterIntent('chapter-prev', neighbors.previous.id),
         });
-      } else if (event.key === 'ArrowRight' && !tocOpen && !typoOpen && neighbors?.next) {
+      } else if (
+        event.key === 'ArrowRight' &&
+        !tocOpen &&
+        !typoOpen &&
+        !notesOpen &&
+        neighbors?.next
+      ) {
         event.preventDefault();
         navigate(`/article/${neighbors.next.id}`, {
           state: chapterIntent('chapter-next', neighbors.next.id),
@@ -567,12 +987,19 @@ export function ArticlePage() {
   }, [
     goBack,
     lightboxIndex,
+    lightboxImages.length,
     closeLightbox,
-    view,
     seriesEntity,
     tocOpen,
     openToc,
     closeToc,
+    notesOpen,
+    openNotes,
+    closeNotes,
+    selectionPop,
+    findOpen,
+    openFind,
+    closeFind,
     typoOpen,
     openTypo,
     closeTypo,
@@ -646,19 +1073,100 @@ export function ArticlePage() {
   const activeFontLabel =
     settings.reading.customFontId !== null
       ? (settings.fonts.find((f) => f.id === settings.reading.customFontId)?.name ?? '自定义字体')
-      : (FONT_CHOICES.find((f) => f.value === settings.reading.fontFamily)?.desc ?? '宋体（默认）');
+      : (FONT_CHOICES.find((f) => f.value === settings.reading.fontFamily)?.desc ?? '系统默认');
 
   const seriesTotalChapters = seriesEntity?.articleIds.length ?? 0;
   const seriesProgressPct =
     seriesTotalChapters > 0 ? Math.round((seriesReadCount / seriesTotalChapters) * 100) : 0;
 
   const readerVars = {
-    '--tpr-reader-max-width': layoutPrefs.columnWidth,
-    '--tpr-reader-text-indent': layoutPrefs.textIndent ? '2em' : '0',
+    '--tpr-reader-max-width': settings.reading.columnWidth,
+    '--tpr-reader-text-indent': settings.reading.textIndent ? '2em' : '0',
   } as CSSProperties;
 
   const currentLightboxImage =
-    lightboxIndex !== null ? (view.illustrations[lightboxIndex] ?? null) : null;
+    lightboxIndex !== null ? (lightboxImages[lightboxIndex] ?? null) : null;
+
+  const annotatedBlockIndices = new Set<number>();
+  for (const entry of articleAnnotations) {
+    if (entry.blockIndex !== null) annotatedBlockIndices.add(entry.blockIndex);
+  }
+
+  const filteredAnnotations =
+    notesFilter === 'all'
+      ? articleAnnotations
+      : articleAnnotations.filter((entry) => entry.kind === notesFilter);
+
+  const resolveMarkdownImage = (imageId: string): ResolvedMarkdownImage | null => {
+    const found = lightboxImages.find((img) => img.id === imageId);
+    if (!found) return null;
+    const src = toUrl(found);
+    if (!src) return null;
+    return { src, caption: found.caption ?? undefined };
+  };
+
+  const handleMarkdownImageClick = (
+    imageId: string,
+    _resolved: ResolvedMarkdownImage,
+    trigger: HTMLElement | null,
+  ) => {
+    const idx = lightboxImages.findIndex((img) => img.id === imageId);
+    if (idx >= 0) openLightbox(idx, trigger);
+  };
+
+  const handleAddBookmark = async (override?: AnchorSelection) => {
+    const anchor = override ?? (notesOpen ? anchorBlock : captureCurrentAnchor());
+    await services.annotations.add({
+      articleId: article.id,
+      blockIndex: anchor.blockIndex,
+      selection: anchor.selection,
+      progress: anchor.progress,
+      excerpt: anchor.excerpt,
+      note: '',
+    });
+    setArticleAnnotations(services.annotations.list(article.id));
+    setSelectionPop(null);
+    if (override?.source === 'selection') {
+      window.getSelection()?.removeAllRanges();
+    }
+    showToast(
+      override?.source === 'selection'
+        ? '已为选中文字添加书签'
+        : anchor.blockIndex !== null
+          ? `已在第 ${anchor.blockIndex + 1} 段添加书签`
+          : '已添加当前位置书签',
+    );
+  };
+
+  const handleAddNote = async () => {
+    const text = noteDraft.trim();
+    if (text === '') return;
+    await services.annotations.add({
+      articleId: article.id,
+      blockIndex: anchorBlock.blockIndex,
+      selection: anchorBlock.selection,
+      progress: anchorBlock.progress,
+      excerpt: anchorBlock.excerpt,
+      note: text,
+    });
+    setNoteDraft('');
+    setArticleAnnotations(services.annotations.list(article.id));
+    showToast('已保存段落批注');
+  };
+
+  const handleSaveNoteEdit = async (annotationId: string) => {
+    await services.annotations.update(article.id, annotationId, { note: editingNoteText });
+    setEditingNoteId(null);
+    setEditingNoteText('');
+    setArticleAnnotations(services.annotations.list(article.id));
+    showToast('批注已更新');
+  };
+
+  const handleDeleteAnnotation = async (annotationId: string) => {
+    await services.annotations.remove(article.id, annotationId);
+    setArticleAnnotations(services.annotations.list(article.id));
+    showToast('已删除记录');
+  };
 
   return (
     <div className={`tpr-reader-shell ${focusMode ? 'is-focus-mode' : ''}`} style={readerVars}>
@@ -775,6 +1283,68 @@ export function ArticlePage() {
                 </span>
               </button>
             ) : null}
+
+            <button
+              type="button"
+              aria-expanded={findOpen}
+              aria-controls="reader-find-bar"
+              onClick={(event) => {
+                if (findOpen) closeFind();
+                else openFind(event.currentTarget);
+              }}
+              aria-label="文内查找 (Ctrl+F)"
+              title="文内查找 (Ctrl+F)"
+              className={`tpr-btn-icon-only ${findOpen ? 'is-active' : ''}`}
+            >
+              <svg
+                className="h-4 w-4"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.75"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="11" cy="11" r="7" />
+                <path d="m21 21-4.3-4.3" />
+              </svg>
+            </button>
+
+            <button
+              type="button"
+              aria-expanded={notesOpen}
+              aria-controls="reader-notes-drawer"
+              onClick={(event) => {
+                if (notesOpen) closeNotes();
+                else openNotes(event.currentTarget);
+              }}
+              className={`tpr-btn-tool ${notesOpen ? 'is-active' : ''}`}
+              title="书签与段落批注 (B)"
+            >
+              <svg
+                className="h-[15px] w-[15px]"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.75"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
+                <path d="M8 7h8" />
+                <path d="M8 11h5" />
+              </svg>
+              <span className="hidden md:inline">批注</span>
+              {articleAnnotations.length > 0 ? (
+                <span className="tpr-notes-badge">{articleAnnotations.length}</span>
+              ) : (
+                <span className="tpr-kbd-hint" aria-hidden="true">
+                  B
+                </span>
+              )}
+            </button>
 
             <button
               ref={typoToggleBtnRef}
@@ -1021,6 +1591,161 @@ export function ArticlePage() {
         </>
       ) : null}
 
+      {/* In-Article Find Bar (Ctrl+F / Cmd+F) */}
+      {findOpen ? (
+        <search id="reader-find-bar" className="tpr-find-bar" aria-label="文内查找">
+          <input
+            ref={findInputRef}
+            type="search"
+            value={findQuery}
+            onChange={(event) => {
+              setFindQuery(event.target.value);
+              setFindIndex(0);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                stepFind(event.shiftKey ? -1 : 1);
+              } else if (event.key === 'Escape') {
+                event.preventDefault();
+                closeFind();
+              }
+            }}
+            placeholder="在当前正文内查找…"
+            aria-label="在当前正文内查找"
+            className="tpr-find-input"
+          />
+          <span className="tpr-find-counter" aria-live="polite">
+            {findQuery.trim() === ''
+              ? '—'
+              : findTotal > 0
+                ? `第 ${findIndex + 1} / ${findTotal} 处`
+                : '0 / 0'}
+          </span>
+          <button
+            type="button"
+            disabled={findTotal <= 0}
+            onClick={() => stepFind(-1)}
+            aria-label="上一处匹配 (Shift+Enter)"
+            title="上一处 (Shift+Enter)"
+            className="tpr-find-nav-btn"
+          >
+            <svg
+              className="h-4 w-4"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="m18 15-6-6-6 6" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            disabled={findTotal <= 0}
+            onClick={() => stepFind(1)}
+            aria-label="下一处匹配 (Enter)"
+            title="下一处 (Enter)"
+            className="tpr-find-nav-btn"
+          >
+            <svg
+              className="h-4 w-4"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            onClick={() => closeFind()}
+            aria-label="关闭查找栏 (Esc)"
+            title="关闭 (Esc)"
+            className="tpr-find-nav-btn"
+          >
+            <svg
+              className="h-4 w-4"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M18 6 6 18" />
+              <path d="m6 6 12 12" />
+            </svg>
+          </button>
+        </search>
+      ) : null}
+
+      {/* Text Selection Floating Bookmark / Note Popover */}
+      {selectionPop ? (
+        <div
+          ref={selectionPopRef}
+          className="tpr-selection-popover"
+          style={{ top: `${selectionPop.top}px`, left: `${selectionPop.left}px` }}
+          role="toolbar"
+          aria-label="划词书签与批注操作"
+        >
+          <button
+            type="button"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => void handleAddBookmark(selectionPop.anchor)}
+            className="tpr-selection-pop-btn"
+          >
+            <svg
+              className="h-3.5 w-3.5 shrink-0"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z" />
+            </svg>
+            <span>加书签</span>
+          </button>
+          <span className="tpr-selection-pop-divider" aria-hidden="true" />
+          <button
+            type="button"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => {
+              const targetAnchor = selectionPop.anchor;
+              window.getSelection()?.removeAllRanges();
+              openNotes(null, targetAnchor, true);
+            }}
+            className="tpr-selection-pop-btn"
+          >
+            <svg
+              className="h-3.5 w-3.5 shrink-0"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M12 20h9" />
+              <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+            </svg>
+            <span>写批注</span>
+          </button>
+        </div>
+      ) : null}
+
       {/* Main Scrollable Reading Canvas */}
       <main ref={scrollRef} className="tpr-reader-scroll" tabIndex={-1}>
         <div className="tpr-reader-column">
@@ -1180,7 +1905,83 @@ export function ArticlePage() {
           ) : null}
 
           {/* Article Reading Sheet */}
-          <article className="tpr-reader-article" aria-labelledby="chapter-title">
+          <article
+            ref={articleRef}
+            className="tpr-reader-article"
+            aria-labelledby="chapter-title"
+            onMouseLeave={() => setHoveredBlock(null)}
+          >
+            {/* Paragraph Hover Gutter Quick Actions */}
+            {hoveredBlock && !selectionPop ? (
+              <div
+                className="tpr-para-gutter"
+                style={{ top: `${hoveredBlock.top}px` }}
+                role="toolbar"
+                aria-label={`第 ${hoveredBlock.blockIndex + 1} 段快捷书签与批注`}
+              >
+                <button
+                  type="button"
+                  title={`在第 ${hoveredBlock.blockIndex + 1} 段添加书签`}
+                  aria-label={`在第 ${hoveredBlock.blockIndex + 1} 段添加书签`}
+                  onClick={() =>
+                    void handleAddBookmark({
+                      blockIndex: hoveredBlock.blockIndex,
+                      selection: null,
+                      excerpt: hoveredBlock.excerpt,
+                      progress: hoveredBlock.progress,
+                      source: 'click',
+                    })
+                  }
+                  className="tpr-para-gutter-btn"
+                >
+                  <svg
+                    className="h-3.5 w-3.5"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  title={`对第 ${hoveredBlock.blockIndex + 1} 段写批注`}
+                  aria-label={`对第 ${hoveredBlock.blockIndex + 1} 段写批注`}
+                  onClick={(event) =>
+                    openNotes(
+                      event.currentTarget,
+                      {
+                        blockIndex: hoveredBlock.blockIndex,
+                        selection: null,
+                        excerpt: hoveredBlock.excerpt,
+                        progress: hoveredBlock.progress,
+                        source: 'click',
+                      },
+                      true,
+                    )
+                  }
+                  className="tpr-para-gutter-btn"
+                >
+                  <svg
+                    className="h-3.5 w-3.5"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M12 20h9" />
+                    <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                  </svg>
+                </button>
+              </div>
+            ) : null}
             <header className="tpr-chapter-header">
               <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2.5">
                 <div className="flex flex-wrap items-center gap-2">
@@ -1248,8 +2049,24 @@ export function ArticlePage() {
             ) : currentBody.trim() === '' ? (
               <p className="m-0 text-[14px] text-[var(--tpr-muted)]">（正文为空）</p>
             ) : (
-              <div className="reading tpr-reader-prose" ref={bodyRef}>
-                <Markdown source={currentBody} onLink={openExternal} />
+              // biome-ignore lint/a11y/noStaticElementInteractions: 正文容器用于监听划词选区与悬停段落定位
+              <div
+                className="reading tpr-reader-prose"
+                ref={bodyRef}
+                onMouseUp={handleProseSelectionCheck}
+                onKeyUp={handleProseSelectionCheck}
+                onMouseMove={handleProseMouseMove}
+              >
+                <Markdown
+                  source={currentBody}
+                  onLink={openExternal}
+                  resolveImage={resolveMarkdownImage}
+                  onImageClick={handleMarkdownImageClick}
+                  highlightQuery={findOpen ? findQuery : ''}
+                  activeHighlightIndex={findOpen ? findIndex : -1}
+                  annotatedBlockIndices={annotatedBlockIndices}
+                  singleLineBreakParagraphs
+                />
               </div>
             )}
 
@@ -1428,8 +2245,10 @@ export function ArticlePage() {
             <p className="mt-6 mb-0 text-center text-[12px] text-[var(--tpr-muted)]">
               快捷键：<span className="tpr-font-mono-num">Alt + ←</span> 返回来源页 ·{' '}
               <span className="tpr-font-mono-num">← / →</span> 切换章节 ·{' '}
-              <span className="tpr-font-mono-num">T</span> 目录抽屉 ·{' '}
-              <span className="tpr-font-mono-num">A</span> 排版设置 ·{' '}
+              <span className="tpr-font-mono-num">Ctrl+F</span> 文内查找 ·{' '}
+              <span className="tpr-font-mono-num">T</span> 目录 ·{' '}
+              <span className="tpr-font-mono-num">B</span> 书签批注 ·{' '}
+              <span className="tpr-font-mono-num">A</span> 排版 ·{' '}
               <span className="tpr-font-mono-num">F</span> 专注阅读
             </p>
           </footer>
@@ -1596,6 +2415,241 @@ export function ArticlePage() {
         </>
       ) : null}
 
+      {/* Right Bookmarks & Annotations Drawer */}
+      {notesOpen ? (
+        <>
+          <div className="tpr-drawer-scrim" aria-hidden="true" onClick={() => closeNotes()} />
+          <aside
+            id="reader-notes-drawer"
+            className="tpr-notes-drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="notes-drawer-title"
+          >
+            <div className="border-b border-[var(--tpr-border-soft)] px-4.5 py-4">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2
+                    id="notes-drawer-title"
+                    className="tpr-font-display m-0 text-[17px] font-bold text-[var(--tpr-fg)]"
+                  >
+                    书签与段落批注
+                  </h2>
+                  <p className="tpr-font-mono-num m-0 text-[12px] text-[var(--tpr-muted)]">
+                    本篇共 {articleAnnotations.length} 条 · 仅存于本机
+                  </p>
+                </div>
+                <button
+                  ref={notesCloseBtnRef}
+                  type="button"
+                  onClick={() => closeNotes()}
+                  aria-label="关闭书签与批注抽屉"
+                  className="tpr-btn-icon-only"
+                >
+                  <svg
+                    className="h-[18px] w-[18px]"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M18 6 6 18" />
+                    <path d="m6 6 12 12" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            {/* Anchor Composer */}
+            <div className="flex flex-col gap-2.5 border-b border-[var(--tpr-border-soft)] px-4 py-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                <span className="tpr-font-mono-num font-medium text-[var(--tpr-fg-2)]">
+                  {anchorBlock.source === 'selection'
+                    ? '划词选中：'
+                    : anchorBlock.source === 'click'
+                      ? '已选段落：'
+                      : '当前定位：'}
+                  {anchorBlock.blockIndex !== null ? `第 ${anchorBlock.blockIndex + 1} 段 · ` : ''}
+                  {Math.round(anchorBlock.progress * 100)}%
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    captureCurrentAnchor();
+                    showToast('已刷新当前段落定位');
+                  }}
+                  className="border-0 bg-transparent p-0 text-[12px] text-[var(--tpr-accent-text)] hover:underline"
+                >
+                  刷新定位
+                </button>
+              </div>
+
+              {anchorBlock.excerpt ? (
+                <p className="tpr-note-excerpt tpr-clamp-2">{anchorBlock.excerpt}</p>
+              ) : null}
+
+              <textarea
+                ref={noteTextareaRef}
+                value={noteDraft}
+                onChange={(event) => setNoteDraft(event.target.value)}
+                placeholder="写下这段的读后感或批注（留空可直接添加纯书签）…"
+                aria-label="段落批注内容"
+                className="tpr-note-textarea"
+              />
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleAddBookmark()}
+                  className="tpr-btn-tool flex-1 min-h-[34px] text-[12.5px]"
+                >
+                  仅添书签
+                </button>
+                <button
+                  type="button"
+                  disabled={noteDraft.trim() === ''}
+                  onClick={() => void handleAddNote()}
+                  className="tpr-btn-primary flex-1 min-h-[34px] text-[12.5px] disabled:opacity-45"
+                >
+                  保存批注
+                </button>
+              </div>
+            </div>
+
+            {/* Filter Tabs */}
+            <div className="flex items-center gap-1.5 border-b border-[var(--tpr-border-soft)] px-4 py-2">
+              {(
+                [
+                  { key: 'all', label: '全部' },
+                  { key: 'bookmark', label: '书签' },
+                  { key: 'note', label: '批注' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setNotesFilter(tab.key)}
+                  className={`tpr-btn-tool min-h-[28px] px-2.5 text-[12px] ${
+                    notesFilter === tab.key ? 'is-active' : ''
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Annotations List */}
+            <div className="flex flex-1 flex-col gap-2.5 overflow-y-auto p-3.5">
+              {filteredAnnotations.length === 0 ? (
+                <div className="px-4 py-10 text-center text-[13px] text-[var(--tpr-muted)]">
+                  {articleAnnotations.length === 0
+                    ? '还没有书签或批注。滚动到喜欢的段落后，点击上方即可记录。'
+                    : '当前筛选分类下暂无记录。'}
+                </div>
+              ) : (
+                filteredAnnotations.map((entry) => {
+                  const isEditing = editingNoteId === entry.id;
+                  return (
+                    <div key={entry.id} className="tpr-note-card">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${
+                              entry.kind === 'note'
+                                ? 'bg-[var(--tpr-accent-soft)] text-[var(--tpr-accent-text)]'
+                                : 'bg-[var(--tpr-surface-warm)] text-[var(--tpr-fg-2)]'
+                            }`}
+                          >
+                            {entry.kind === 'note' ? '批注' : '书签'}
+                          </span>
+                          <span className="tpr-font-mono-num text-[11.5px] text-[var(--tpr-muted)]">
+                            {entry.blockIndex !== null ? `第 ${entry.blockIndex + 1} 段 · ` : ''}
+                            {Math.round(entry.progress * 100)}%
+                          </span>
+                        </div>
+                        <span className="tpr-font-mono-num text-[11px] text-[var(--tpr-muted)]">
+                          {entry.updatedAt.slice(0, 10)}
+                        </span>
+                      </div>
+
+                      {entry.excerpt ? (
+                        <p className="tpr-note-excerpt tpr-clamp-2">{entry.excerpt}</p>
+                      ) : null}
+
+                      {isEditing ? (
+                        <div className="flex flex-col gap-2">
+                          <textarea
+                            value={editingNoteText}
+                            onChange={(event) => setEditingNoteText(event.target.value)}
+                            aria-label="编辑批注"
+                            className="tpr-note-textarea"
+                          />
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingNoteId(null);
+                                setEditingNoteText('');
+                              }}
+                              className="tpr-btn-tool min-h-[28px] px-2.5 text-[12px]"
+                            >
+                              取消
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleSaveNoteEdit(entry.id)}
+                              className="tpr-btn-primary min-h-[28px] px-2.5 text-[12px]"
+                            >
+                              保存
+                            </button>
+                          </div>
+                        </div>
+                      ) : entry.note ? (
+                        <p className="m-0 whitespace-pre-wrap text-[13px] leading-[1.6] text-[var(--tpr-fg)]">
+                          {entry.note}
+                        </p>
+                      ) : null}
+
+                      {!isEditing ? (
+                        <div className="flex items-center justify-end gap-1.5 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => jumpToAnnotation(entry)}
+                            className="tpr-btn-tool min-h-[28px] px-2.5 text-[12px]"
+                          >
+                            跳转
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingNoteId(entry.id);
+                              setEditingNoteText(entry.note);
+                            }}
+                            className="tpr-btn-tool min-h-[28px] px-2.5 text-[12px]"
+                          >
+                            {entry.note ? '编辑' : '加批注'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteAnnotation(entry.id)}
+                            className="tpr-btn-tool min-h-[28px] px-2.5 text-[12px] text-[var(--tpr-danger-fg)]"
+                          >
+                            删除
+                          </button>
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </aside>
+        </>
+      ) : null}
+
       {/* Collapsible Typography & Paragraph Settings Popover */}
       {typoOpen ? (
         <section
@@ -1611,7 +2665,7 @@ export function ArticlePage() {
                 字体与段落设置
               </h2>
               <p className="tpr-font-mono-num m-0 text-[11.5px] text-[var(--tpr-muted)]">
-                当前约 {charsPerLineForWidth(layoutPrefs.columnWidth)} 汉字/行 · 实时生效
+                当前约 {charsPerLineForWidth(settings.reading.columnWidth)} 汉字/行 · 实时生效
               </p>
             </div>
             <button
@@ -1637,13 +2691,13 @@ export function ArticlePage() {
             </button>
           </div>
 
-          {/* 1. Font Family */}
+          {/* 1. Font Family (aligned with SettingsPage: system / serif / sans / kai + custom fonts) */}
           <div className="tpr-setting-section">
             <div className="mb-2 flex items-center justify-between text-[12.5px]">
               <span className="font-semibold text-[var(--tpr-fg-2)]">正文字体</span>
               <span className="text-[12px] text-[var(--tpr-muted)]">{activeFontLabel}</span>
             </div>
-            <fieldset className="tpr-choice-grid-3 border-0 p-0" aria-label="选择正文字体">
+            <fieldset className="tpr-choice-grid-2 border-0 p-0" aria-label="选择正文字体">
               {FONT_CHOICES.map((font) => (
                 <button
                   key={font.value}
@@ -1656,13 +2710,32 @@ export function ArticlePage() {
                       : ''
                   }`}
                 >
-                  <span style={{ fontFamily: font.previewFont }} className="text-[15px]">
+                  <span style={{ fontFamily: font.previewFont }} className="text-[14.5px]">
                     {font.label}
                   </span>
                   <span className="text-[11px] text-[var(--tpr-muted)]">{font.sub}</span>
                 </button>
               ))}
             </fieldset>
+            {settings.fonts.length > 0 ? (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {settings.fonts.map((asset) => {
+                  const active = settings.reading.customFontId === asset.id;
+                  return (
+                    <button
+                      key={asset.id}
+                      type="button"
+                      onClick={() => updateReading({ customFontId: asset.id })}
+                      className={`tpr-choice-btn min-h-[28px] px-2.5 text-[12px] ${
+                        active ? 'is-active' : ''
+                      }`}
+                    >
+                      {asset.name}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
           </div>
 
           {/* 2. Font Size */}
@@ -1678,9 +2751,9 @@ export function ArticlePage() {
             <div className="flex items-center gap-2.5">
               <button
                 type="button"
-                disabled={settings.reading.fontSize <= 15}
+                disabled={settings.reading.fontSize <= 14}
                 onClick={() =>
-                  updateReading({ fontSize: Math.max(15, settings.reading.fontSize - 1) })
+                  updateReading({ fontSize: Math.max(14, settings.reading.fontSize - 1) })
                 }
                 aria-label="减小字号"
                 className="tpr-btn-tool min-h-[32px] px-2.5 text-[12.5px]"
@@ -1690,7 +2763,7 @@ export function ArticlePage() {
               <input
                 id="reader-font-size"
                 type="range"
-                min={15}
+                min={14}
                 max={24}
                 step={1}
                 value={settings.reading.fontSize}
@@ -1764,16 +2837,18 @@ export function ArticlePage() {
             <div className="mb-2 flex items-center justify-between text-[12.5px]">
               <span className="font-semibold text-[var(--tpr-fg-2)]">版心行宽</span>
               <span className="text-[12px] text-[var(--tpr-muted)]">
-                {WIDTH_CHOICES.find((w) => w.value === layoutPrefs.columnWidth)?.desc}
+                {READING_COLUMN_WIDTHS.find((w) => w.value === settings.reading.columnWidth)?.desc}
               </span>
             </div>
             <fieldset className="tpr-choice-grid-3 border-0 p-0" aria-label="选择版心行宽">
-              {WIDTH_CHOICES.map((w) => (
+              {READING_COLUMN_WIDTHS.map((w) => (
                 <button
                   key={w.value}
                   type="button"
-                  onClick={() => updateLayoutPrefs({ columnWidth: w.value })}
-                  className={`tpr-choice-btn ${layoutPrefs.columnWidth === w.value ? 'is-active' : ''}`}
+                  onClick={() => updateReading({ columnWidth: w.value })}
+                  className={`tpr-choice-btn ${
+                    settings.reading.columnWidth === w.value ? 'is-active' : ''
+                  }`}
                 >
                   {w.label}
                 </button>
@@ -1793,9 +2868,9 @@ export function ArticlePage() {
               <button
                 type="button"
                 role="switch"
-                aria-checked={layoutPrefs.textIndent}
+                aria-checked={settings.reading.textIndent}
                 aria-label="切换段首缩进两字"
-                onClick={() => updateLayoutPrefs({ textIndent: !layoutPrefs.textIndent })}
+                onClick={() => updateReading({ textIndent: !settings.reading.textIndent })}
                 className="tpr-switch-btn"
               >
                 <span className="tpr-switch-thumb" />
@@ -1806,7 +2881,6 @@ export function ArticlePage() {
               type="button"
               onClick={() => {
                 void save({ reading: DEFAULT_SETTINGS.reading });
-                updateLayoutPrefs(DEFAULT_READER_LAYOUT_PREFS);
                 showToast('已恢复默认书房排版');
               }}
               className="tpr-btn-tool w-full min-h-[34px] text-[12.5px]"
@@ -1836,7 +2910,7 @@ export function ArticlePage() {
             <div className="tpr-lightbox-bar">
               <div className="flex min-w-0 flex-1 items-center gap-2.5">
                 <span className="tpr-font-mono-num whitespace-nowrap text-[12.5px] text-[var(--tpr-lightbox-counter)]">
-                  图 {lightboxIndex + 1} / {view.illustrations.length}
+                  图 {lightboxIndex + 1} / {lightboxImages.length}
                 </span>
                 <span
                   className="h-3.5 w-px bg-[var(--tpr-lightbox-btn-border)]"
@@ -1846,7 +2920,7 @@ export function ArticlePage() {
                   id="lightbox-title"
                   className="tpr-font-display tpr-truncate m-0 text-[15px] font-semibold text-[var(--tpr-lightbox-fg)]"
                 >
-                  {currentLightboxImage.caption ?? `文末插图 ${lightboxIndex + 1}`}
+                  {currentLightboxImage.caption ?? `插图 ${lightboxIndex + 1}`}
                 </h2>
               </div>
 
@@ -1907,7 +2981,7 @@ export function ArticlePage() {
                 if (event.target === event.currentTarget) closeLightbox();
               }}
             >
-              {view.illustrations.length > 1 ? (
+              {lightboxImages.length > 1 ? (
                 <button
                   type="button"
                   aria-label="上一幅插图 (←)"
@@ -1938,13 +3012,13 @@ export function ArticlePage() {
                 className="tpr-lightbox-img"
               />
 
-              {view.illustrations.length > 1 ? (
+              {lightboxImages.length > 1 ? (
                 <button
                   type="button"
                   aria-label="下一幅插图 (→)"
-                  disabled={lightboxIndex === view.illustrations.length - 1}
+                  disabled={lightboxIndex === lightboxImages.length - 1}
                   onClick={() =>
-                    selectLightboxImage(Math.min(view.illustrations.length - 1, lightboxIndex + 1))
+                    selectLightboxImage(Math.min(lightboxImages.length - 1, lightboxIndex + 1))
                   }
                   className="tpr-lightbox-nav-btn tpr-lightbox-nav-btn--next"
                 >
@@ -1964,19 +3038,19 @@ export function ArticlePage() {
               ) : null}
             </div>
 
-            {currentLightboxImage.caption || view.illustrations.length > 1 ? (
+            {currentLightboxImage.caption || lightboxImages.length > 1 ? (
               <div className="tpr-lightbox-footer">
                 {currentLightboxImage.caption ? (
                   <p className="m-0 text-center text-[13.5px] leading-[1.5] text-[var(--tpr-lightbox-fg-2)]">
                     {currentLightboxImage.caption}
                   </p>
                 ) : null}
-                {view.illustrations.length > 1 ? (
+                {lightboxImages.length > 1 ? (
                   <fieldset
                     className="m-0 flex items-center justify-center gap-2 overflow-x-auto border-0 p-0 py-0.5"
                     aria-label="本章插图缩略图切换"
                   >
-                    {view.illustrations.map((img, idx) => (
+                    {lightboxImages.map((img, idx) => (
                       <button
                         key={img.id}
                         type="button"
