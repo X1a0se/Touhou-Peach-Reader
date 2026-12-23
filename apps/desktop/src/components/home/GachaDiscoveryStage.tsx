@@ -11,6 +11,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useServices } from '../../context.js';
 import { useFavorites } from '../../favorites/FavoritesProvider.js';
+import { useReading } from '../../reading/ReadingProvider.js';
 import { WordCount } from '../WordCount.js';
 import { BookCover } from '../work/BookCover.js';
 import { DualTagList } from '../work/DualTagList.js';
@@ -26,6 +27,7 @@ import { R18Summary } from '../work/R18Summary.js';
 import { WorkStatusBadge } from '../work/WorkStatusBadge.js';
 
 type PoolFilter = 'all' | 'oneshot' | 'series';
+type ReadingPoolFilter = 'all' | 'exclude-done' | 'unread';
 
 export interface GachaDiscoveryStageProps {
   snapshot: DBSnapshot;
@@ -41,24 +43,38 @@ export function GachaDiscoveryStage({ snapshot }: GachaDiscoveryStageProps) {
   const services = useServices();
   const navigate = useNavigate();
   const favorites = useFavorites();
+  const reading = useReading();
   const loadedDir = services.library.current()?.dir;
 
   const [poolFilter, setPoolFilter] = useState<PoolFilter>('all');
+  const [readingFilter, setReadingFilter] = useState<ReadingPoolFilter>('all');
   const [mode, setMode] = useState<'single' | 'ten'>('single');
   const [singlePick, setSinglePick] = useState<ArticleMeta | null>(() => randomOne(snapshot));
   const [tenResult, setTenResult] = useState<TenPullResult | null>(null);
   const [drawCount, setDrawCount] = useState(() => (snapshot.articles.length > 0 ? 1 : 0));
   const [drawKey, setDrawKey] = useState(0);
 
-  const filteredSnapshot = useMemo<DBSnapshot>(() => {
-    if (poolFilter === 'all') return snapshot;
-    const filtered = snapshot.articles.filter((article) =>
+  const basePoolArticles = useMemo(() => {
+    if (poolFilter === 'all') return snapshot.articles;
+    return snapshot.articles.filter((article) =>
       poolFilter === 'oneshot'
         ? article.type === 'short' && !article.seriesId
         : Boolean(article.seriesId) || article.type === 'series-entry',
     );
+  }, [snapshot.articles, poolFilter]);
+
+  const filteredSnapshot = useMemo<DBSnapshot>(() => {
+    if (readingFilter === 'all') {
+      return poolFilter === 'all' ? snapshot : { ...snapshot, articles: basePoolArticles };
+    }
+    const filtered = basePoolArticles.filter((article) => {
+      const mark = reading.article(article.id);
+      const pct = mark ? Math.round(mark.progress * 100) : 0;
+      if (readingFilter === 'unread') return pct === 0;
+      return pct < 99;
+    });
     return { ...snapshot, articles: filtered };
-  }, [snapshot, poolFilter]);
+  }, [snapshot, poolFilter, basePoolArticles, readingFilter, reading]);
 
   // 切换数据库或筛选条件时刷新当前展示
   useEffect(() => {
@@ -85,6 +101,12 @@ export function GachaDiscoveryStage({ snapshot }: GachaDiscoveryStageProps) {
   };
 
   const poolCount = filteredSnapshot.articles.length;
+  const excludedTotalCount = snapshot.articles.length - poolCount;
+  const hasPoolSetting = poolFilter !== 'all' || readingFilter !== 'all';
+
+  const toggleReadingFilter = (target: Exclude<ReadingPoolFilter, 'all'>) => {
+    setReadingFilter((current) => (current === target ? 'all' : target));
+  };
 
   return (
     <section aria-labelledby="tprGachaHeading">
@@ -101,34 +123,12 @@ export function GachaDiscoveryStage({ snapshot }: GachaDiscoveryStageProps) {
             书库拾遗
           </span>
         </div>
-
-        {/* Pool Filter Segmented Control */}
-        <div className="tpr-seg-group" role="tablist" aria-label="抽卡卡池筛选">
-          {(
-            [
-              ['all', '全部作品'],
-              ['oneshot', '仅短篇'],
-              ['series', '仅系列'],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={poolFilter === id}
-              className={`tpr-seg-btn ${poolFilter === id ? 'is-active' : ''}`}
-              onClick={() => setPoolFilter(id)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
       </div>
 
       {/* Warm Paper Gacha Stage */}
-      <div className="tpr-paper-stage flex flex-col gap-5 p-5 sm:p-6">
+      <div className="tpr-paper-stage flex flex-col gap-4 p-5 sm:p-6">
         {/* Action Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--tpr-border)] pb-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
@@ -183,11 +183,157 @@ export function GachaDiscoveryStage({ snapshot }: GachaDiscoveryStageProps) {
           </div>
         </div>
 
+        {/* Unified Gacha Pool Settings Strip */}
+        <fieldset className="tpr-gacha-prefs-bar m-0" aria-label="抽卡卡池设置">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--tpr-muted)]">
+              <svg
+                className="h-3.5 w-3.5"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.75"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4 21v-7" />
+                <path d="M4 10V3" />
+                <path d="M12 21v-9" />
+                <path d="M12 8V3" />
+                <path d="M20 21v-5" />
+                <path d="M20 12V3" />
+                <path d="M2 14h4" />
+                <path d="M10 8h4" />
+                <path d="M18 16h4" />
+              </svg>
+              <span>卡池设置</span>
+            </span>
+
+            <div className="tpr-seg-group" role="tablist" aria-label="抽卡作品类型">
+              {(
+                [
+                  ['all', '全部作品'],
+                  ['oneshot', '仅短篇'],
+                  ['series', '仅系列'],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={poolFilter === id}
+                  className={`tpr-seg-btn !min-h-[26px] !px-2.5 !text-[12.5px] ${poolFilter === id ? 'is-active' : ''}`}
+                  onClick={() => setPoolFilter(id)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <span aria-hidden="true" className="hidden h-4 w-px bg-[var(--tpr-border)] sm:inline" />
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={readingFilter === 'unread'}
+              title="仅抽取尚未阅读过的作品（进度为 0%）"
+              onClick={() => toggleReadingFilter('unread')}
+              className="tpr-gacha-switch"
+            >
+              <svg
+                className="tpr-gacha-switch-icon h-3.5 w-3.5 shrink-0"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 3l1.5 4.2L17.7 8.7l-4.2 1.5L12 14.4l-1.5-4.2-4.2-1.5 4.2-1.5L12 3z" />
+                <path d="M19 15l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2z" />
+              </svg>
+              <span>仅抽未读</span>
+              <span className="tpr-gacha-switch-track" aria-hidden="true">
+                <span className="tpr-gacha-switch-thumb" />
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={readingFilter === 'exclude-done'}
+              title="跳过已读完（≥99%）的作品，保留未读与阅读中"
+              onClick={() => toggleReadingFilter('exclude-done')}
+              className="tpr-gacha-switch"
+            >
+              <svg
+                className="tpr-gacha-switch-icon h-3.5 w-3.5 shrink-0"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+                <polyline points="22 4 12 14.01 9 11.01" />
+              </svg>
+              <span>排除已读完</span>
+              <span className="tpr-gacha-switch-track" aria-hidden="true">
+                <span className="tpr-gacha-switch-thumb" />
+              </span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2.5 text-[12px] text-[var(--tpr-muted)]">
+            {hasPoolSetting ? (
+              <>
+                <span className="tpr-font-mono-num">
+                  {excludedTotalCount > 0 ? `已过滤 ${excludedTotalCount} 篇` : '全部符合当前条件'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPoolFilter('all');
+                    setReadingFilter('all');
+                  }}
+                  className="border-0 bg-transparent p-0 text-[12px] font-medium text-[var(--tpr-accent-text)] hover:underline"
+                >
+                  重置
+                </button>
+              </>
+            ) : (
+              <span>同时作用于单抽与十连</span>
+            )}
+          </div>
+        </fieldset>
+
         {/* Dynamic Gacha Results */}
         <div aria-live="polite">
           {poolCount === 0 ? (
-            <div className="tpr-paper-card p-8 text-center text-[14px] text-[var(--tpr-muted)]">
-              当前筛选条件下暂无可抽取作品。
+            <div className="tpr-paper-card flex flex-col items-center gap-3 p-8 text-center">
+              <p className="m-0 text-[14px] text-[var(--tpr-muted)]">
+                {readingFilter === 'unread'
+                  ? '当前卡池中已没有未读作品，可关闭「仅抽未读」或改用「排除已读完」继续抽取。'
+                  : readingFilter === 'exclude-done'
+                    ? '当前卡池中的作品已全部读完，关闭「排除已读完」即可重温馆藏。'
+                    : '当前筛选条件下暂无可抽取作品。'}
+              </p>
+              {readingFilter !== 'all' || poolFilter !== 'all' ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReadingFilter('all');
+                    setPoolFilter('all');
+                  }}
+                  className="tpr-btn-secondary-accent min-h-[34px] px-3.5 text-[12.5px]"
+                >
+                  重置卡池筛选
+                </button>
+              ) : null}
             </div>
           ) : mode === 'single' && singlePick ? (
             (() => {

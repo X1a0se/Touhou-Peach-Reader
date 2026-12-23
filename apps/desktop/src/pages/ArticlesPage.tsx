@@ -1,9 +1,14 @@
 import {
   type ArticleListRow,
   type DBSnapshot,
+  filterByWordCountRange,
   groupArticlesBySeries,
   hasR18PlotTag,
   resolveTags,
+  sortByWordCount,
+  sumWordCounts,
+  WORD_COUNT_RANGES,
+  type WordCountRange,
 } from '@tpr/core';
 import type { ArticleMeta } from '@tpr/schema';
 import { useMemo, useState } from 'react';
@@ -25,11 +30,12 @@ import { WorkStatusBadge } from '../components/work/WorkStatusBadge.js';
 import { useServices } from '../context.js';
 import { useFavorites } from '../favorites/FavoritesProvider.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
+import { useWordCounts } from '../library/useWordCounts.js';
 import { useReading } from '../reading/ReadingProvider.js';
 
 type StatusFilter = 'all' | 'short' | 'ongoing' | 'completed';
 type ProgressFilter = 'all' | 'unread' | 'reading' | 'done';
-type SortMode = 'updated' | 'recent' | 'title-asc';
+type SortMode = 'updated' | 'recent' | 'title-asc' | 'words-asc' | 'words-desc';
 type ViewMode = 'card' | 'list';
 
 const STATUS_FILTERS: ReadonlyArray<{ value: StatusFilter; label: string }> = [
@@ -422,6 +428,7 @@ export function ArticlesPage() {
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [progressFilter, setProgressFilter] = useState<ProgressFilter>('all');
+  const [wordCountRange, setWordCountRange] = useState<WordCountRange>('all');
   const [onlyTranslated, setOnlyTranslated] = useState(false);
   const [showR18, setShowR18] = useState(true);
   const [sortMode, setSortMode] = useState<SortMode>('updated');
@@ -501,9 +508,43 @@ export function ArticlesPage() {
     });
   }, [snapshot, query, statusFilter, progressFilter, onlyTranslated, showR18, sortMode, reading]);
 
-  const rows = useMemo(
+  const baseRows = useMemo(
     () => (snapshot ? groupArticlesBySeries(snapshot, articles) : []),
     [snapshot, articles],
+  );
+
+  const needsWordCounts =
+    wordCountRange !== 'all' || sortMode === 'words-asc' || sortMode === 'words-desc';
+  const candidateArticleIds = useMemo(
+    () => (needsWordCounts ? articles.map((article) => article.id) : []),
+    [articles, needsWordCounts],
+  );
+  const { counts: wordCounts, loading: wordCountsLoading } = useWordCounts(
+    candidateArticleIds,
+    needsWordCounts,
+  );
+
+  const rows = useMemo(() => {
+    if (!needsWordCounts) return baseRows;
+    const rowWordCount = (row: ArticleListRow): number | undefined =>
+      row.kind === 'article'
+        ? wordCounts.get(row.item.article.id)
+        : sumWordCounts(
+            row.items.map((item) => item.article.id),
+            wordCounts,
+          );
+    const ranged =
+      wordCountRange === 'all' || wordCountsLoading
+        ? baseRows
+        : filterByWordCountRange(baseRows, wordCountRange, rowWordCount);
+    if (sortMode === 'words-asc') return sortByWordCount(ranged, 'asc', rowWordCount);
+    if (sortMode === 'words-desc') return sortByWordCount(ranged, 'desc', rowWordCount);
+    return ranged;
+  }, [baseRows, needsWordCounts, sortMode, wordCountRange, wordCounts, wordCountsLoading]);
+
+  const matchedArticleCount = useMemo(
+    () => rows.reduce((sum, row) => sum + (row.kind === 'article' ? 1 : row.items.length), 0),
+    [rows],
   );
 
   const totalRows = rows.length;
@@ -516,6 +557,7 @@ export function ArticlesPage() {
     query.trim().length > 0 ||
     statusFilter !== 'all' ||
     progressFilter !== 'all' ||
+    wordCountRange !== 'all' ||
     onlyTranslated ||
     !showR18;
 
@@ -523,6 +565,7 @@ export function ArticlesPage() {
     setQuery('');
     setStatusFilter('all');
     setProgressFilter('all');
+    setWordCountRange('all');
     setOnlyTranslated(false);
     setShowR18(true);
     setPage(1);
@@ -553,8 +596,11 @@ export function ArticlesPage() {
               文章库
             </h1>
             <span className="tpr-font-mono-num rounded-md border border-[var(--tpr-border-soft)] bg-[var(--tpr-surface-warm)] px-2 py-0.5 text-[12.5px] text-[var(--tpr-fg-2)]">
-              命中 {articles.length} 篇
+              命中 {matchedArticleCount} 篇
             </span>
+            {wordCountsLoading ? (
+              <span className="text-[12px] text-[var(--tpr-muted)]">正在统计字数…</span>
+            ) : null}
           </div>
           <p className="tpr-font-mono-num mt-1.5 mb-0 text-[13.5px] text-[var(--tpr-muted)]">
             共 {stats.total} 篇馆藏 · 短篇 {stats.shorts} · 系列 {stats.seriesCount}（同系列 ≥2
@@ -581,6 +627,8 @@ export function ArticlesPage() {
               <option value="updated">按最近更新</option>
               <option value="recent">按最近阅读</option>
               <option value="title-asc">按题名排序</option>
+              <option value="words-asc">按字数从少到多</option>
+              <option value="words-desc">按字数从多到少</option>
             </select>
             <svg
               className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-[var(--tpr-muted)]"
@@ -746,6 +794,28 @@ export function ArticlesPage() {
                 ))}
               </div>
             </div>
+            <div className="flex items-center gap-2">
+              <span className="whitespace-nowrap text-[12px] font-medium text-[var(--tpr-muted)]">
+                字数
+              </span>
+              <div className="tpr-seg-group" role="tablist" aria-label="按字数区间筛选">
+                {WORD_COUNT_RANGES.map((item) => (
+                  <button
+                    key={item.value}
+                    type="button"
+                    role="tab"
+                    aria-selected={wordCountRange === item.value}
+                    onClick={() => {
+                      setWordCountRange(item.value);
+                      setPage(1);
+                    }}
+                    className={`tpr-seg-btn ${wordCountRange === item.value ? 'is-active' : ''}`}
+                  >
+                    {item.value === 'all' ? '全部' : item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -817,6 +887,21 @@ export function ArticlesPage() {
                     type="button"
                     aria-label="移除进度筛选"
                     onClick={() => setProgressFilter('all')}
+                    className="tpr-active-pill-remove"
+                  >
+                    ×
+                  </button>
+                </span>
+              ) : null}
+              {wordCountRange !== 'all' ? (
+                <span className="tpr-active-pill">
+                  <span>
+                    字数：{WORD_COUNT_RANGES.find((f) => f.value === wordCountRange)?.label}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="移除字数筛选"
+                    onClick={() => setWordCountRange('all')}
                     className="tpr-active-pill-remove"
                   >
                     ×
@@ -896,7 +981,7 @@ export function ArticlesPage() {
         </div>
       ) : null}
 
-      {status === 'ready' && snapshot && articles.length === 0 ? (
+      {status === 'ready' && snapshot && rows.length === 0 ? (
         <div className="tpr-paper-card flex flex-col items-center gap-3 p-10 text-center">
           <div className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--tpr-border)] bg-[var(--tpr-surface-warm)] text-[var(--tpr-muted)]">
             <svg

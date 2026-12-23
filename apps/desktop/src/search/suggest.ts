@@ -21,6 +21,8 @@ export interface SuggestionState {
   start: number;
   /** `#` 之后已输入的文字 */
   fragment: string;
+  /** 是否为 `-#` 临时排除模式 */
+  exclude?: true;
   items: TagSuggestion[];
 }
 
@@ -33,15 +35,17 @@ const CATEGORY_HINT: Record<Tag['category'], string> = {
   general: '主题',
 };
 
-/** 从按了 # 的那段文本里取片段；不在 # 语境里返回 null */
+/** 从按了 `#` 或 `-#` 的那段文本里取片段；不在标签语境里返回 null */
 export function tagFragmentAt(
   query: string,
   caret: number,
-): { start: number; fragment: string } | null {
+): { start: number; fragment: string; exclude?: true } | null {
   const upto = query.slice(0, Math.max(0, Math.min(caret, query.length)));
-  const match = /(?:^|\s)#([^\s#"]*)$/u.exec(upto);
+  const match = /(?:^|\s)(-?)#([^\s#"]*)$/u.exec(upto);
   if (!match) return null;
-  return { start: upto.lastIndexOf('#'), fragment: match[1] ?? '' };
+  const start = upto.lastIndexOf('#');
+  const fragment = match[2] ?? '';
+  return match[1] === '-' ? { start, fragment, exclude: true } : { start, fragment };
 }
 
 export function computeTagSuggestions(
@@ -87,7 +91,14 @@ export function computeTagSuggestions(
     if (unique.length >= limit) break;
   }
 
-  return unique.length > 0 ? { start: at.start, fragment: at.fragment, items: unique } : null;
+  return unique.length > 0
+    ? {
+        start: at.start,
+        fragment: at.fragment,
+        ...(at.exclude ? { exclude: true as const } : {}),
+        items: unique,
+      }
+    : null;
 }
 
 /** 把选中的标签替换进查询串；返回新串与光标位置（# 之后） */

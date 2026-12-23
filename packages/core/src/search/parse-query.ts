@@ -3,6 +3,7 @@
  *
  * - `#已完结` / `#连载中` → 虚拟标签
  * - `#标签名` → 角色/情节/主题标签的精确名
+ * - `-#标签名` / `-#已完结` → 临时排除标签（仅本次查询生效，不改动全局屏蔽列表）
  * - `"精确短语"` → 整串作为一个 token
  * - 其余按空白切成关键词
  */
@@ -16,6 +17,10 @@ export interface ParsedQuery {
   virtualTags: string[];
   /** `#标签名` 归一化后的标签名 */
   tagNames: string[];
+  /** `-#已完结` 等临时排除的虚拟标签 */
+  excludeVirtualTags: string[];
+  /** `-#标签名` 归一化后的临时排除标签名 */
+  excludeTagNames: string[];
 }
 
 const VIRTUAL_ALIASES: Record<string, string> = {
@@ -51,6 +56,8 @@ export function parseQuery(query: string): ParsedQuery {
   const phrases: string[] = [];
   const virtualTags: string[] = [];
   const tagNames: string[] = [];
+  const excludeVirtualTags: string[] = [];
+  const excludeTagNames: string[] = [];
 
   const text = query.normalize('NFKC');
   let index = 0;
@@ -67,6 +74,18 @@ export function parseQuery(query: string): ParsedQuery {
       const phrase = text.slice(index + 1, end).trim();
       if (phrase) phrases.push(phrase);
       index = end + 1;
+      continue;
+    }
+    if (char === '-' && text[index + 1] === '#') {
+      let end = index + 2;
+      while (end < text.length && !/[\s#"]/u.test(text[end] ?? '')) end += 1;
+      const name = text.slice(index + 2, end).trim();
+      if (name) {
+        const virtual = VIRTUAL_ALIASES[name] ?? VIRTUAL_ALIASES[name.toLowerCase()];
+        if (virtual) excludeVirtualTags.push(virtual);
+        else excludeTagNames.push(normalizeTagName(name));
+      }
+      index = end;
       continue;
     }
     if (char === '#') {
@@ -88,7 +107,7 @@ export function parseQuery(query: string): ParsedQuery {
     index = end;
   }
 
-  return { terms, phrases, virtualTags, tagNames };
+  return { terms, phrases, virtualTags, tagNames, excludeVirtualTags, excludeTagNames };
 }
 
 export function isEmptyQuery(parsed: ParsedQuery): boolean {
@@ -96,6 +115,8 @@ export function isEmptyQuery(parsed: ParsedQuery): boolean {
     parsed.terms.length === 0 &&
     parsed.phrases.length === 0 &&
     parsed.virtualTags.length === 0 &&
-    parsed.tagNames.length === 0
+    parsed.tagNames.length === 0 &&
+    parsed.excludeVirtualTags.length === 0 &&
+    parsed.excludeTagNames.length === 0
   );
 }

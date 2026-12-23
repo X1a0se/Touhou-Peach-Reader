@@ -248,13 +248,17 @@ export function createSearchEngine(): SearchEngine {
     }
 
     const requireVirtual = parsed.virtualTags;
+    const excludeVirtual = new Set(parsed.excludeVirtualTags);
     const requireTags = [...new Set([...parsed.tagNames.map(normalizeTagName), ...explicitTags])];
     const excludeNames = new Set(
-      (opts.excludeTags ?? []).map(normalizeTagName).filter((name) => name.length > 0),
+      [...(opts.excludeTags ?? []), ...parsed.excludeTagNames]
+        .map(normalizeTagName)
+        .filter((name) => name.length > 0),
     );
     const excludeIds = new Set((opts.excludeTagIds ?? []).filter((id) => id.length > 0));
 
     const isExcluded = (doc: IndexedDoc): boolean => {
+      if (excludeVirtual.size > 0 && hasOverlap(doc.virtual, excludeVirtual)) return true;
       if (excludeIds.size === 0 && excludeNames.size === 0) return false;
       if (doc.kind === 'tag' && excludeIds.has(doc.id)) return true;
       if (hasOverlap(doc.tagIds, excludeIds)) return true;

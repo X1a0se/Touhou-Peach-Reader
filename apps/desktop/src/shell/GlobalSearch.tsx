@@ -69,6 +69,16 @@ export function GlobalSearch() {
   }, [snapshot]);
 
   // 预计算顶栏轻量检索串，避免每次按键对全库重复 resolveTags / formatCreators
+  const searchableSeries = useMemo(() => {
+    if (!snapshot) return [];
+    return snapshot.series.map((series) => {
+      const tags = resolveTags(snapshot, [...series.characterTagIds, ...series.plotTagIds]);
+      const creators = formatCreators(snapshot, series.authorIds, series.translatorIds);
+      const haystack = [series.title, creators, ...tags.map((t) => t.name)].join(' ').toLowerCase();
+      return { series, haystack };
+    });
+  }, [snapshot]);
+
   const searchableArticles = useMemo(() => {
     if (!snapshot) return [];
     return snapshot.articles.map((article) => {
@@ -81,20 +91,32 @@ export function GlobalSearch() {
     });
   }, [snapshot]);
 
-  // 实时轻量匹配本地书库
-  const matched = useMemo(() => {
-    if (!snapshot) return [];
-    const cleaned = query.trim().replace(/^#/, '').toLowerCase();
-    if (!cleaned) return snapshot.articles.slice(0, 5);
-    const out: typeof snapshot.articles = [];
-    for (const entry of searchableArticles) {
+  // 实时轻量匹配本地书库（同时覆盖系列与文章）
+  const { matchedSeries, matchedArticles } = useMemo(() => {
+    if (!snapshot) return { matchedSeries: [], matchedArticles: [] };
+    const cleaned = query.trim().replace(/^-?#/, '').toLowerCase();
+    if (!cleaned) {
+      return {
+        matchedSeries: snapshot.series.slice(0, 3),
+        matchedArticles: snapshot.articles.slice(0, 5),
+      };
+    }
+    const seriesOut: typeof snapshot.series = [];
+    for (const entry of searchableSeries) {
       if (entry.haystack.includes(cleaned)) {
-        out.push(entry.article);
-        if (out.length >= 6) break;
+        seriesOut.push(entry.series);
+        if (seriesOut.length >= 4) break;
       }
     }
-    return out;
-  }, [snapshot, searchableArticles, query]);
+    const articlesOut: typeof snapshot.articles = [];
+    for (const entry of searchableArticles) {
+      if (entry.haystack.includes(cleaned)) {
+        articlesOut.push(entry.article);
+        if (articlesOut.length >= 6) break;
+      }
+    }
+    return { matchedSeries: seriesOut, matchedArticles: articlesOut };
+  }, [snapshot, searchableSeries, searchableArticles, query]);
 
   const submitSearch = () => {
     const trimmed = query.trim();
@@ -235,63 +257,135 @@ export function GlobalSearch() {
             </div>
           )}
 
-          <div className="max-h-[260px] overflow-y-auto p-1.5">
-            {!snapshot || snapshot.articles.length === 0 ? (
+          <div className="max-h-[300px] overflow-y-auto p-1.5">
+            {!snapshot || (snapshot.articles.length === 0 && snapshot.series.length === 0) ? (
               <div className="px-3 py-5 text-center text-[13px] text-[var(--tpr-muted)]">
                 书库暂无可搜索的作品
               </div>
-            ) : matched.length === 0 ? (
+            ) : matchedSeries.length === 0 && matchedArticles.length === 0 ? (
               <div className="px-3 py-5 text-center text-[13px] text-[var(--tpr-muted)]">
                 本地书库中未找到与「{query.trim()}」匹配的作品
               </div>
             ) : (
-              matched.map((article) => {
-                const series = article.seriesId
-                  ? snapshot.maps.series.get(article.seriesId)
-                  : undefined;
-                const kind = series
-                  ? series.status === 'completed'
-                    ? 'completed'
-                    : 'ongoing'
-                  : 'oneshot';
-                const creators = formatCreators(snapshot, article.authorIds, article.translatorIds);
-                const tags = resolveTags(snapshot, [
-                  ...article.characterTagIds.slice(0, 2),
-                  ...article.plotTagIds.slice(0, 2),
-                ]);
-                const tagPreview = tags.map((t) => `#${t.name}`).join(' ');
-                const meta = [creators, tagPreview].filter(Boolean).join(' · ');
-                return (
-                  <button
-                    key={article.id}
-                    type="button"
-                    onClick={() => {
-                      setOpen(false);
-                      navigate(`/article/${article.id}`);
-                    }}
-                    className="flex w-full items-center justify-between gap-3 rounded-lg border-0 bg-transparent px-2.5 py-2 text-left transition-colors hover:bg-[var(--tpr-surface-hover)]"
+              <div className="flex flex-col gap-1.5">
+                {matchedSeries.length > 0 ? (
+                  <div>
+                    <div className="flex items-center justify-between px-2.5 py-1 text-[11px] font-medium text-[var(--tpr-muted)]">
+                      <span>系列</span>
+                      <span className="tpr-font-mono-num">{matchedSeries.length}</span>
+                    </div>
+                    {matchedSeries.map((series) => {
+                      const creators = formatCreators(
+                        snapshot,
+                        series.authorIds,
+                        series.translatorIds,
+                      );
+                      const tags = resolveTags(snapshot, [
+                        ...series.characterTagIds.slice(0, 2),
+                        ...series.plotTagIds.slice(0, 2),
+                      ]);
+                      const tagPreview = tags.map((t) => `#${t.name}`).join(' ');
+                      const meta = [creators, tagPreview].filter(Boolean).join(' · ');
+                      return (
+                        <button
+                          key={series.id}
+                          type="button"
+                          onClick={() => {
+                            setOpen(false);
+                            navigate(`/series/${series.id}`);
+                          }}
+                          className="flex w-full items-center justify-between gap-3 rounded-lg border-0 bg-transparent px-2.5 py-2 text-left transition-colors hover:bg-[var(--tpr-surface-hover)]"
+                        >
+                          <div className="min-w-0">
+                            <div className="tpr-truncate text-[13.5px] font-medium text-[var(--tpr-fg)]">
+                              {series.title}
+                            </div>
+                            {meta ? (
+                              <div className="tpr-truncate text-[12px] text-[var(--tpr-muted)]">
+                                {meta}
+                              </div>
+                            ) : null}
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1">
+                            <WorkStatusBadge
+                              kind={series.status === 'completed' ? 'completed' : 'ongoing'}
+                              chapters={series.articleIds.length}
+                              r18={hasR18PlotTag(snapshot, series.plotTagIds)}
+                              compact
+                            />
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : null}
+
+                {matchedArticles.length > 0 ? (
+                  <div
+                    className={
+                      matchedSeries.length > 0
+                        ? 'border-t border-[var(--tpr-border-soft)] pt-1.5'
+                        : undefined
+                    }
                   >
-                    <div className="min-w-0">
-                      <div className="tpr-truncate text-[13.5px] font-medium text-[var(--tpr-fg)]">
-                        {article.title}
-                      </div>
-                      {meta ? (
-                        <div className="tpr-truncate text-[12px] text-[var(--tpr-muted)]">
-                          {meta}
-                        </div>
-                      ) : null}
+                    <div className="flex items-center justify-between px-2.5 py-1 text-[11px] font-medium text-[var(--tpr-muted)]">
+                      <span>文章</span>
+                      <span className="tpr-font-mono-num">{matchedArticles.length}</span>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1">
-                      <WorkStatusBadge
-                        kind={kind}
-                        chapters={series?.articleIds.length}
-                        r18={hasR18PlotTag(snapshot, article.plotTagIds)}
-                        compact
-                      />
-                    </div>
-                  </button>
-                );
-              })
+                    {matchedArticles.map((article) => {
+                      const series = article.seriesId
+                        ? snapshot.maps.series.get(article.seriesId)
+                        : undefined;
+                      const kind = series
+                        ? series.status === 'completed'
+                          ? 'completed'
+                          : 'ongoing'
+                        : 'oneshot';
+                      const creators = formatCreators(
+                        snapshot,
+                        article.authorIds,
+                        article.translatorIds,
+                      );
+                      const tags = resolveTags(snapshot, [
+                        ...article.characterTagIds.slice(0, 2),
+                        ...article.plotTagIds.slice(0, 2),
+                      ]);
+                      const tagPreview = tags.map((t) => `#${t.name}`).join(' ');
+                      const meta = [creators, tagPreview].filter(Boolean).join(' · ');
+                      return (
+                        <button
+                          key={article.id}
+                          type="button"
+                          onClick={() => {
+                            setOpen(false);
+                            navigate(`/article/${article.id}`);
+                          }}
+                          className="flex w-full items-center justify-between gap-3 rounded-lg border-0 bg-transparent px-2.5 py-2 text-left transition-colors hover:bg-[var(--tpr-surface-hover)]"
+                        >
+                          <div className="min-w-0">
+                            <div className="tpr-truncate text-[13.5px] font-medium text-[var(--tpr-fg)]">
+                              {article.title}
+                            </div>
+                            {meta ? (
+                              <div className="tpr-truncate text-[12px] text-[var(--tpr-muted)]">
+                                {meta}
+                              </div>
+                            ) : null}
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1">
+                            <WorkStatusBadge
+                              kind={kind}
+                              chapters={series?.articleIds.length}
+                              r18={hasR18PlotTag(snapshot, article.plotTagIds)}
+                              compact
+                            />
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : null}
+              </div>
             )}
           </div>
 

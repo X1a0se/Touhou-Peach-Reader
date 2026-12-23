@@ -77,4 +77,14 @@ describe('search/suggest: # 标签联想纯函数', () => {
   it('suggest-none: 没有匹配标签时返回 null', () => {
     expect(computeTagSuggestions('#zzz', 4, tags)).toBeNull();
   });
+
+  it('suggest-exclude: -# 触发临时排除标签联想并保留减号前缀', () => {
+    expect(tagFragmentAt('魔理沙 -#灵', 7)).toEqual({ start: 5, fragment: '灵', exclude: true });
+    const state = computeTagSuggestions('魔理沙 -#灵', 7, tags);
+    expect(state?.exclude).toBe(true);
+    expect(state?.items.map((item) => item.name)).toEqual(['博丽灵梦']);
+    if (!state) return;
+    const applied = applyTagSuggestion('魔理沙 -#灵', 7, state, '博丽灵梦');
+    expect(applied.query).toBe('魔理沙 -#博丽灵梦 ');
+  });
 });
