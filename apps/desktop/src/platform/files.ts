@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { open, save } from '@tauri-apps/plugin-dialog';
+import type { Platform } from '@tpr/platform';
 import { isTauri } from './index.js';
 
 /**
@@ -16,6 +17,8 @@ export const WALLPAPER_FILTER = [
 ];
 
 export const LOG_FILTER = [{ name: '诊断日志文件', extensions: ['log', 'txt'] }];
+
+export const JSON_BACKUP_FILTER = [{ name: '个人数据备份文件（JSON）', extensions: ['json'] }];
 
 /** 选一张壁纸；返回绝对路径，取消则 null（Goal 14）。 */
 export async function pickWallpaperFile(): Promise<string | null> {
@@ -103,6 +106,84 @@ export function onTauriDrop(handler: (paths: string[]) => void): () => void {
 /** 读取 File 的字节（浏览器拖拽回退路径）。 */
 export async function readFileBytes(file: File): Promise<Uint8Array> {
   return new Uint8Array(await file.arrayBuffer());
+}
+
+/** 读取用户通过文件选择器选中的 UTF-8 文本文件（兼容桌面端 WebView2 与浏览器预览）。 */
+export async function readTextFile(file: File): Promise<string> {
+  return file.text();
+}
+
+interface SaveFilePickerWindow {
+  showSaveFilePicker?: (options?: {
+    suggestedName?: string;
+    types?: Array<{ description?: string; accept: Record<string, string[]> }>;
+  }) => Promise<{
+    name: string;
+    createWritable(): Promise<{ write(data: string): Promise<void>; close(): Promise<void> }>;
+  }>;
+}
+
+/**
+ * 导出个人数据备份 `.json` 文件：
+ * - 优先调用原生保存对话框（File System Access API，WebView2 与现代浏览器均支持）；
+ * - 若环境不支持则回退为 UTF-8 Blob 下载；
+ * - 同时通过 `@tpr/platform` 在 `$APPDATA/backups/` 下留存一份最近备份副本。
+ * 用户取消返回 `null`，成功返回保存的文件名。
+ */
+export async function saveJsonBackupFile(
+  platform: Platform,
+  fileName: string,
+  jsonText: string,
+): Promise<string | null> {
+  const pickerWindow =
+    typeof window !== 'undefined' ? (window as unknown as SaveFilePickerWindow) : null;
+
+  let savedName: string | null = null;
+  if (typeof pickerWindow?.showSaveFilePicker === 'function') {
+    try {
+      const handle = await pickerWindow.showSaveFilePicker({
+        suggestedName: fileName,
+        types: [
+          {
+            description: '东方桃图吧大书库个人数据备份 (.json)',
+            accept: { 'application/json': ['.json'] },
+          },
+        ],
+      });
+      const writable = await handle.createWritable();
+      await writable.write(jsonText);
+      await writable.close();
+      savedName = handle.name || fileName;
+    } catch (cause) {
+      if (cause instanceof Error && cause.name === 'AbortError') {
+        return null;
+      }
+      // 部分受限环境抛安全异常时自动降级到 Blob 下载
+      savedName = null;
+    }
+  }
+
+  if (savedName === null) {
+    const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = fileName;
+    anchor.click();
+    URL.revokeObjectURL(url);
+    savedName = fileName;
+  }
+
+  // 同步经由 @tpr/platform 写一份副本到应用数据目录的 backups/ 下，便于排查与恢复
+  try {
+    const backupsDir = platform.paths.join(platform.paths.dataDir, 'backups');
+    await platform.fs.mkdir(backupsDir);
+    await platform.fs.writeText(platform.paths.join(backupsDir, fileName), jsonText);
+  } catch {
+    // 副本写入失败不影响已导出的主文件
+  }
+
+  return savedName;
 }
 
 /**

@@ -20,6 +20,7 @@ interface BlocklistContextValue {
   toggle(tag: { id: string; name: string }): Promise<boolean>;
   remove(id: string): Promise<void>;
   clear(): Promise<void>;
+  refresh(): void;
 }
 
 const BlocklistContext = createContext<BlocklistContextValue | null>(null);
@@ -95,6 +96,7 @@ export function BlocklistProvider({ children }: { children: ReactNode }) {
     toggle,
     remove,
     clear,
+    refresh,
   };
 
   return <BlocklistContext.Provider value={value}>{children}</BlocklistContext.Provider>;

@@ -1,3 +1,4 @@
+export * from './backup.js';
 export * from './blocklist.js';
 export * from './create.js';
 export * from './db/index.js';

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { BackButton } from '../components/BackButton.js';
 import { FavoriteButton } from '../components/FavoriteButton.js';
+import { FavoriteGroupPopover } from '../components/FavoriteGroupPopover.js';
 import { DelayedSkeleton } from '../components/motion/PaperSkeletons.js';
 import { WordCount } from '../components/WordCount.js';
 import { useServices } from '../context.js';
@@ -233,7 +234,10 @@ export function SeriesPage() {
                 </span>
                 {hasSeriesR18 ? <R18Badge /> : null}
               </div>
-              <FavoriteButton kind="series" id={series.id} className="tpr-btn-fav-series" />
+              <div className="flex flex-wrap items-center gap-2">
+                <FavoriteButton kind="series" id={series.id} className="tpr-btn-fav-series" />
+                <FavoriteGroupPopover kind="series" id={series.id} variant="default" />
+              </div>
             </div>
 
             {/* 2. 标题与简介 */}

@@ -1,6 +1,6 @@
 import type { AppSettings, Services, SettingsPatch } from '@tpr/core';
 import { DEFAULT_SETTINGS } from '@tpr/core';
-import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, type ReactNode, useContext, useEffect, useState } from 'react';
 import { useServices } from '../context.js';
 import { fontStack, READING_FONT_STACKS, syncFontFaces } from '../fonts/fonts.js';
 import { applyAppearance, applyReadingTypography, resolveDark } from './appearance.js';
@@ -14,6 +14,7 @@ export interface SettingsState {
   readFailed: boolean;
   fontRevision: number;
   save(patch: SettingsPatch): Promise<void>;
+  syncFromService(): void;
 }
 
 const SettingsContext = createContext<SettingsState | null>(null);
@@ -88,8 +89,14 @@ export function SettingsProvider({
     setSettings(next);
   };
 
+  const syncFromService = (): void => {
+    setSettings(services.settings.get());
+  };
+
   return (
-    <SettingsContext.Provider value={{ settings, ready, readFailed, fontRevision, save }}>
+    <SettingsContext.Provider
+      value={{ settings, ready, readFailed, fontRevision, save, syncFromService }}
+    >
       {children}
     </SettingsContext.Provider>
   );
