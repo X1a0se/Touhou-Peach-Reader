@@ -1051,10 +1051,11 @@ export function SettingsPage() {
                 id="heading-blocklist"
                 className="tpr-font-display m-0 text-[19px] font-bold text-[var(--tpr-fg)]"
               >
-                屏蔽标签
+                内容过滤与屏蔽标签
               </h2>
               <p className="mt-1 mb-0 text-[13px] text-[var(--tpr-muted)]">
-                被屏蔽标签的文章、系列与标签本身会从搜索结果与列表中排除；可在搜索页临时关闭。
+                控制全局 R18
+                显示开关与标签屏蔽名单；被屏蔽标签的作品会在文章库、首页抽卡、精选、顶栏搜索与全文搜索中排除（全文搜索页支持临时关闭）。
               </p>
             </div>
             <button
@@ -1076,6 +1077,98 @@ export function SettingsPage() {
           </div>
 
           <div className="flex flex-col gap-5 pt-5">
+            {/* 被屏蔽作品展示方式（显示屏蔽态占位 vs 彻底隐藏） */}
+            <div>
+              <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[13.5px] font-semibold text-[var(--tpr-fg)]">
+                  被屏蔽作品展示方式
+                </span>
+                <span className="tpr-font-mono-num text-[12px] text-[var(--tpr-muted)]">
+                  {settings.blockedDisplayMode === 'placeholder' ? '折叠显示屏蔽态' : '彻底隐藏'} ·{' '}
+                  {settings.showR18 ? '允许 R18' : '屏蔽 R18'} · {blocklist.tags.length} 个屏蔽标签
+                </span>
+              </div>
+              <p className="mt-0 mb-3 text-[12.5px] text-[var(--tpr-muted)]">
+                决定命中屏蔽规则的作品在文章库、搜索结果与首页抽卡中的呈现方式，更改会立即持久化并同步。
+              </p>
+              <fieldset
+                className="m-0 grid grid-cols-1 gap-3 border-0 p-0 sm:grid-cols-2"
+                aria-label="被屏蔽作品展示方式"
+              >
+                <button
+                  type="button"
+                  aria-pressed={settings.blockedDisplayMode === 'placeholder'}
+                  disabled={!ready}
+                  onClick={() => void persist({ blockedDisplayMode: 'placeholder' })}
+                  className={`tpr-mode-choice-card ${
+                    settings.blockedDisplayMode === 'placeholder' ? 'is-selected' : ''
+                  }`}
+                >
+                  <div className="flex w-full items-center justify-between gap-2">
+                    <span className="text-[13.5px] font-semibold text-[var(--tpr-fg)]">
+                      显示为已屏蔽状态
+                    </span>
+                    <span className="tpr-radio-dot" aria-hidden="true" />
+                  </div>
+                  <span className="text-[12.5px] leading-relaxed text-[var(--tpr-fg-2)]">
+                    在列表中折叠为实色素笺屏蔽卡片，明确标出是否涉及 R18
+                    或命中屏蔽标签，支持单条临时展开。
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  aria-pressed={settings.blockedDisplayMode === 'hide'}
+                  disabled={!ready}
+                  onClick={() => void persist({ blockedDisplayMode: 'hide' })}
+                  className={`tpr-mode-choice-card ${
+                    settings.blockedDisplayMode === 'hide' ? 'is-selected' : ''
+                  }`}
+                >
+                  <div className="flex w-full items-center justify-between gap-2">
+                    <span className="text-[13.5px] font-semibold text-[var(--tpr-fg)]">
+                      彻底隐藏
+                    </span>
+                    <span className="tpr-radio-dot" aria-hidden="true" />
+                  </div>
+                  <span className="text-[12.5px] leading-relaxed text-[var(--tpr-fg-2)]">
+                    从文章库、搜索结果、抽卡池与精选列表中完全移除；当结果全被隐藏时在空态提供弱提示与一键临时查看。
+                  </span>
+                </button>
+              </fieldset>
+            </div>
+
+            {/* 全局 R18 显示开关 */}
+            <div className="flex items-start justify-between gap-4 rounded-lg border border-[var(--tpr-border-soft)] bg-[var(--tpr-surface-warm)] px-4 py-3.5">
+              <label className="flex flex-1 cursor-pointer select-none items-start gap-3">
+                <input
+                  type="checkbox"
+                  className="tpr-checkbox mt-0.5"
+                  checked={settings.showR18}
+                  disabled={!ready}
+                  onChange={(event) => void persist({ showR18: event.target.checked })}
+                />
+                <span className="grid gap-0.5">
+                  <span className="text-[13.5px] font-semibold text-[var(--tpr-fg)]">
+                    全局显示 R18 分级作品
+                  </span>
+                  <span className="text-[12.5px] text-[var(--tpr-muted)]">
+                    默认开启。关闭后，文章库、首页抽卡、精选推荐、收藏夹与顶栏搜索默认隐藏含 R18
+                    情节标签的作品；页面内仍可临时覆盖本次显示。
+                  </span>
+                </span>
+              </label>
+              <span
+                className={`tpr-font-mono-num shrink-0 rounded px-2 py-0.5 text-[12px] ${
+                  settings.showR18
+                    ? 'bg-[var(--tpr-accent-soft)] text-[var(--tpr-accent-text)]'
+                    : 'bg-[var(--tpr-surface)] text-[var(--tpr-muted)] border border-[var(--tpr-border-soft)]'
+                }`}
+              >
+                {settings.showR18 ? '默认显示' : '默认隐藏'}
+              </span>
+            </div>
+
             {/* 已屏蔽列表 */}
             <div>
               <div className="mb-2 flex items-center justify-between">

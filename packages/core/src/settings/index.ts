@@ -27,6 +27,11 @@ export type UiStyleId = 'paper' | 'minimal' | 'night';
 
 export const UI_STYLES = ['paper', 'minimal', 'night'] as const;
 
+/** 被屏蔽作品的展示方式：placeholder = 折叠显示屏蔽态占位，hide = 彻底隐藏 */
+export type BlockedDisplayMode = 'placeholder' | 'hide';
+
+export const BLOCKED_DISPLAY_MODES = ['placeholder', 'hide'] as const;
+
 /** 壁纸槽位：主界面与文章页各一份 */
 export interface WallpaperSettings {
   /** 存储在 `$APPDATA/wallpapers/` 下的文件名；空串 = 未设置 */
@@ -68,6 +73,10 @@ export interface AppSettings {
   autoImportDatabaseUpdate: boolean;
   /** 文章详情页显示“编辑”入口，直达编辑器（默认关闭） */
   showArticleEditorLink: boolean;
+  /** 是否默认显示含 R18 情节标签的作品（默认 true，向下兼容旧配置） */
+  showR18: boolean;
+  /** 被屏蔽作品展示方式：placeholder = 折叠占位，hide = 彻底隐藏（默认 placeholder） */
+  blockedDisplayMode: BlockedDisplayMode;
   /** 阅读排版（字体、字号、行距、段间距） */
   reading: ReadingTypographySettings;
   /** 导入到本机的字体元数据；字体文件由桌面端存在 `$APPDATA/fonts/` */
@@ -89,6 +98,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoCheckDatabaseUpdate: true,
   autoImportDatabaseUpdate: false,
   showArticleEditorLink: false,
+  showR18: true,
+  blockedDisplayMode: 'placeholder',
   reading: { ...DEFAULT_READING_TYPOGRAPHY },
   fonts: [],
 };
@@ -124,6 +135,10 @@ function asPalette(value: unknown): PaletteId {
 
 function asUiStyle(value: unknown): UiStyleId {
   return (UI_STYLES as readonly string[]).includes(String(value)) ? (value as UiStyleId) : 'paper';
+}
+
+function asBlockedDisplayMode(value: unknown): BlockedDisplayMode {
+  return value === 'placeholder' || value === 'hide' ? value : DEFAULT_SETTINGS.blockedDisplayMode;
 }
 
 function parseWallpaper(value: unknown): WallpaperSettings {
@@ -199,6 +214,8 @@ export function parseSettings(value: unknown): AppSettings | null {
       typeof raw.showArticleEditorLink === 'boolean'
         ? raw.showArticleEditorLink
         : DEFAULT_SETTINGS.showArticleEditorLink,
+    showR18: typeof raw.showR18 === 'boolean' ? raw.showR18 : DEFAULT_SETTINGS.showR18,
+    blockedDisplayMode: asBlockedDisplayMode(raw.blockedDisplayMode),
     reading,
     fonts,
   };
@@ -289,6 +306,8 @@ function sanitize(input: AppSettings): AppSettings {
       typeof input.showArticleEditorLink === 'boolean'
         ? input.showArticleEditorLink
         : DEFAULT_SETTINGS.showArticleEditorLink,
+    showR18: typeof input.showR18 === 'boolean' ? input.showR18 : DEFAULT_SETTINGS.showR18,
+    blockedDisplayMode: asBlockedDisplayMode(input.blockedDisplayMode),
     reading,
     fonts,
   };

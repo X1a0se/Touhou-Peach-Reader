@@ -15,6 +15,7 @@ interface BlocklistContextValue {
   ready: boolean;
   tags: BlockedTagView[];
   ids: string[];
+  idSet: ReadonlySet<string>;
   names: string[];
   has(id: string): boolean;
   toggle(tag: { id: string; name: string }): Promise<boolean>;
@@ -86,16 +87,25 @@ export function BlocklistProvider({ children }: { children: ReactNode }) {
     [services, snapshot, version],
   );
 
-  const value: BlocklistContextValue = {
-    ready,
-    tags,
-    ids: tags.map((tag) => tag.id),
-    names: tags.map((tag) => tag.name),
-    has: (id) => tags.some((tag) => tag.id === id),
-    toggle,
-    remove,
-    clear,
-  };
+  const ids = useMemo(() => tags.map((tag) => tag.id), [tags]);
+  const idSet = useMemo<ReadonlySet<string>>(() => new Set(ids), [ids]);
+  const names = useMemo(() => tags.map((tag) => tag.name), [tags]);
+  const has = useCallback((id: string) => idSet.has(id), [idSet]);
+
+  const value = useMemo<BlocklistContextValue>(
+    () => ({
+      ready,
+      tags,
+      ids,
+      idSet,
+      names,
+      has,
+      toggle,
+      remove,
+      clear,
+    }),
+    [ready, tags, ids, idSet, names, has, toggle, remove, clear],
+  );
 
   return <BlocklistContext.Provider value={value}>{children}</BlocklistContext.Provider>;
 }

@@ -1,9 +1,20 @@
-import type { DBSnapshot, SearchItem, SearchPersonRef, SearchResultRow } from '@tpr/core';
+import type {
+  DBSnapshot,
+  SearchItem,
+  SearchPersonRef,
+  SearchResultRow,
+  WorkBlockStatus,
+} from '@tpr/core';
 import { groupSearchItems, hasR18PlotTag, resolveTags } from '@tpr/core';
 import { HighlightedText } from '@tpr/ui';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { WordCount } from '../components/WordCount.js';
+import {
+  BlockedWorkCard,
+  BlockedWorkCompactRow,
+  TempExpandedBanner,
+} from '../components/work/BlockedWorkState.js';
 import { BookCover } from '../components/work/BookCover.js';
 import { DualTagList } from '../components/work/DualTagList.js';
 import { FavButton } from '../components/work/FavButton.js';
@@ -441,14 +452,17 @@ function SearchResultList({
   databaseDir,
   viewMode,
   onPersonSelect,
+  blockStatusByKey,
 }: {
   rows: readonly SearchResultRow[];
   snapshot: DBSnapshot | null;
   databaseDir: string | undefined;
   viewMode: SearchViewMode;
   onPersonSelect?: ((person: SearchPersonRef) => void) | undefined;
+  blockStatusByKey?: ReadonlyMap<string, WorkBlockStatus> | undefined;
 }) {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const [tempExpandedKeys, setTempExpandedKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [visibleCount, setVisibleCount] = useState(RESULTS_PAGE_SIZE);
 
   const toggle = (id: string) => {
@@ -460,37 +474,99 @@ function SearchResultList({
     });
   };
 
+  const toggleTempExpand = (key: string) => {
+    setTempExpandedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
   const visibleRows = rows.slice(0, visibleCount);
   const remaining = rows.length - visibleRows.length;
 
   return (
     <div className="flex flex-col gap-4">
       <div className={viewMode === 'grid' ? 'tpr-results-grid' : 'tpr-results-list'}>
-        {visibleRows.map((row) =>
-          row.kind === 'item' ? (
-            <ResultCard
-              key={`${row.item.kind}:${row.item.id}`}
-              item={row.item}
-              snapshot={snapshot}
-              databaseDir={databaseDir}
-              viewMode={viewMode}
-              onPersonSelect={onPersonSelect}
-            />
-          ) : (
-            <SeriesGroupCard
-              key={`series:${row.series.id}`}
-              series={row.series}
-              items={row.items}
-              seriesItem={row.seriesItem}
-              snapshot={snapshot}
-              databaseDir={databaseDir}
-              viewMode={viewMode}
-              expanded={expanded.has(row.series.id)}
-              onToggle={() => toggle(row.series.id)}
-              onPersonSelect={onPersonSelect}
-            />
-          ),
-        )}
+        {visibleRows.map((row) => {
+          if (row.kind === 'item') {
+            const key = `${row.item.kind}:${row.item.id}`;
+            const bs = blockStatusByKey?.get(key);
+            if (bs?.blocked && !tempExpandedKeys.has(key)) {
+              return viewMode === 'list' ? (
+                <BlockedWorkCompactRow
+                  key={key}
+                  title={row.item.title}
+                  blockStatus={bs}
+                  onExpandTemp={() => toggleTempExpand(key)}
+                />
+              ) : (
+                <BlockedWorkCard
+                  key={key}
+                  title={row.item.title}
+                  blockStatus={bs}
+                  onExpandTemp={() => toggleTempExpand(key)}
+                />
+              );
+            }
+            return (
+              <div key={key} className="flex flex-col">
+                {bs?.blocked ? (
+                  <TempExpandedBanner blockStatus={bs} onCollapse={() => toggleTempExpand(key)} />
+                ) : null}
+                <ResultCard
+                  item={row.item}
+                  snapshot={snapshot}
+                  databaseDir={databaseDir}
+                  viewMode={viewMode}
+                  onPersonSelect={onPersonSelect}
+                />
+              </div>
+            );
+          }
+
+          const seriesKey = `series:${row.series.id}`;
+          const seriesBs = blockStatusByKey?.get(seriesKey);
+          if (seriesBs?.blocked && !tempExpandedKeys.has(seriesKey)) {
+            return viewMode === 'list' ? (
+              <BlockedWorkCompactRow
+                key={seriesKey}
+                title={`系列：${row.series.title}`}
+                blockStatus={seriesBs}
+                onExpandTemp={() => toggleTempExpand(seriesKey)}
+              />
+            ) : (
+              <BlockedWorkCard
+                key={seriesKey}
+                title={`系列：${row.series.title}`}
+                blockStatus={seriesBs}
+                onExpandTemp={() => toggleTempExpand(seriesKey)}
+              />
+            );
+          }
+          return (
+            <div key={seriesKey} className="flex flex-col">
+              {seriesBs?.blocked ? (
+                <TempExpandedBanner
+                  blockStatus={seriesBs}
+                  onCollapse={() => toggleTempExpand(seriesKey)}
+                />
+              ) : null}
+              <SeriesGroupCard
+                series={row.series}
+                items={row.items}
+                seriesItem={row.seriesItem}
+                snapshot={snapshot}
+                databaseDir={databaseDir}
+                viewMode={viewMode}
+                expanded={expanded.has(row.series.id)}
+                onToggle={() => toggle(row.series.id)}
+                onPersonSelect={onPersonSelect}
+              />
+            </div>
+          );
+        })}
       </div>
       {remaining > 0 ? (
         <div className="flex justify-center pt-1">
@@ -515,11 +591,13 @@ export function SearchResults({
   snapshot,
   viewMode = 'list',
   onPersonSelect,
+  blockStatusByKey,
 }: {
   items: readonly SearchItem[];
   snapshot: DBSnapshot | null;
   viewMode?: SearchViewMode;
   onPersonSelect?: ((person: SearchPersonRef) => void) | undefined;
+  blockStatusByKey?: ReadonlyMap<string, WorkBlockStatus> | undefined;
 }) {
   const services = useServices();
   const databaseDir = services.library.current()?.dir;
@@ -542,6 +620,7 @@ export function SearchResults({
       databaseDir={databaseDir}
       viewMode={viewMode}
       onPersonSelect={onPersonSelect}
+      blockStatusByKey={blockStatusByKey}
     />
   );
 }

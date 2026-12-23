@@ -1,5 +1,7 @@
 import {
   type DBSnapshot,
+  evaluateWorkBlockStatus,
+  filterArticles,
   hasR18PlotTag,
   randomOne,
   resolveTags,
@@ -9,9 +11,12 @@ import {
 import type { ArticleMeta } from '@tpr/schema';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
+import { useBlocklist } from '../../blocklist/BlocklistProvider.js';
 import { useServices } from '../../context.js';
 import { useFavorites } from '../../favorites/FavoritesProvider.js';
+import { useSettingsContext } from '../../settings/SettingsProvider.js';
 import { WordCount } from '../WordCount.js';
+import { BlockedWorkCard, TempExpandedBanner } from '../work/BlockedWorkState.js';
 import { BookCover } from '../work/BookCover.js';
 import { DualTagList } from '../work/DualTagList.js';
 import { FavButton } from '../work/FavButton.js';
@@ -41,24 +46,52 @@ export function GachaDiscoveryStage({ snapshot }: GachaDiscoveryStageProps) {
   const services = useServices();
   const navigate = useNavigate();
   const favorites = useFavorites();
+  const blocklist = useBlocklist();
+  const { settings } = useSettingsContext();
   const loadedDir = services.library.current()?.dir;
 
   const [poolFilter, setPoolFilter] = useState<PoolFilter>('all');
-  const [mode, setMode] = useState<'single' | 'ten'>('single');
-  const [singlePick, setSinglePick] = useState<ArticleMeta | null>(() => randomOne(snapshot));
-  const [tenResult, setTenResult] = useState<TenPullResult | null>(null);
-  const [drawCount, setDrawCount] = useState(() => (snapshot.articles.length > 0 ? 1 : 0));
-  const [drawKey, setDrawKey] = useState(0);
+  const [r18Override, setR18Override] = useState<boolean | null>(null);
+  const [tempExpandedIds, setTempExpandedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const showR18 = r18Override ?? settings.showR18;
+  const isR18Overridden = r18Override !== null && r18Override !== settings.showR18;
+  const displayMode = settings.blockedDisplayMode;
 
   const filteredSnapshot = useMemo<DBSnapshot>(() => {
-    if (poolFilter === 'all') return snapshot;
-    const filtered = snapshot.articles.filter((article) =>
-      poolFilter === 'oneshot'
-        ? article.type === 'short' && !article.seriesId
-        : Boolean(article.seriesId) || article.type === 'series-entry',
-    );
+    const base =
+      displayMode === 'hide'
+        ? filterArticles(snapshot, snapshot.articles, {
+            blockedTagIds: blocklist.idSet,
+            hideR18: !showR18,
+          })
+        : snapshot.articles;
+    const filtered =
+      poolFilter === 'all'
+        ? base
+        : base.filter((article) =>
+            poolFilter === 'oneshot'
+              ? article.type === 'short' && !article.seriesId
+              : Boolean(article.seriesId) || article.type === 'series-entry',
+          );
     return { ...snapshot, articles: filtered };
-  }, [snapshot, poolFilter]);
+  }, [snapshot, poolFilter, blocklist.idSet, showR18, displayMode]);
+
+  const toggleTempExpand = (articleId: string) => {
+    setTempExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(articleId)) next.delete(articleId);
+      else next.add(articleId);
+      return next;
+    });
+  };
+
+  const [mode, setMode] = useState<'single' | 'ten'>('single');
+  const [singlePick, setSinglePick] = useState<ArticleMeta | null>(() =>
+    randomOne(filteredSnapshot),
+  );
+  const [tenResult, setTenResult] = useState<TenPullResult | null>(null);
+  const [drawCount, setDrawCount] = useState(() => (filteredSnapshot.articles.length > 0 ? 1 : 0));
+  const [drawKey, setDrawKey] = useState(0);
 
   // 切换数据库或筛选条件时刷新当前展示
   useEffect(() => {
@@ -175,7 +208,36 @@ export function GachaDiscoveryStage({ snapshot }: GachaDiscoveryStageProps) {
           </div>
 
           <div className="flex flex-wrap items-center gap-3 text-[12.5px] text-[var(--tpr-muted)]">
+            <button
+              type="button"
+              aria-pressed={showR18}
+              onClick={() => {
+                const next = !showR18;
+                setR18Override(next === settings.showR18 ? null : next);
+              }}
+              className={`tpr-filter-toggle min-h-[30px] text-[12px] ${showR18 ? 'is-active' : ''}`}
+              title={`全局设置：${settings.showR18 ? '默认显示 R18' : '默认隐藏 R18'}；点击可本次临时覆盖抽卡池`}
+            >
+              <span className="tpr-filter-toggle-dot" aria-hidden="true" />
+              <span>
+                {isR18Overridden
+                  ? showR18
+                    ? '含 R18（本次）'
+                    : '隐藏 R18（本次）'
+                  : showR18
+                    ? '含 R18'
+                    : '隐藏 R18（全局）'}
+              </span>
+            </button>
             <span className="tpr-font-mono-num">当前卡池 {poolCount} 篇</span>
+            {blocklist.ids.length > 0 ? (
+              <>
+                <span aria-hidden="true" className="text-[var(--tpr-border)]">
+                  |
+                </span>
+                <span className="tpr-font-mono-num">已排除 {blocklist.ids.length} 个屏蔽标签</span>
+              </>
+            ) : null}
             <span aria-hidden="true" className="text-[var(--tpr-border)]">
               |
             </span>
@@ -192,6 +254,21 @@ export function GachaDiscoveryStage({ snapshot }: GachaDiscoveryStageProps) {
           ) : mode === 'single' && singlePick ? (
             (() => {
               const article = singlePick;
+              const blockStatus = evaluateWorkBlockStatus(article, snapshot, {
+                blockedTagIds: blocklist.idSet,
+                hideR18: !showR18,
+              });
+              const isTempExpanded = tempExpandedIds.has(article.id);
+              if (blockStatus.blocked && !isTempExpanded) {
+                return (
+                  <BlockedWorkCard
+                    key={`${article.id}-${drawKey}`}
+                    title={article.title}
+                    blockStatus={blockStatus}
+                    onExpandTemp={() => toggleTempExpand(article.id)}
+                  />
+                );
+              }
               const series = article.seriesId
                 ? snapshot.maps.series.get(article.seriesId)
                 : undefined;
@@ -218,7 +295,7 @@ export function GachaDiscoveryStage({ snapshot }: GachaDiscoveryStageProps) {
               return (
                 <article
                   key={`${article.id}-${drawKey}`}
-                  className="tpr-paper-card tpr-work-card-interactive tpr-gacha-reveal flex flex-col gap-5 border-[var(--tpr-accent-border)] p-5 sm:flex-row sm:p-6"
+                  className="tpr-paper-card tpr-work-card-interactive tpr-gacha-reveal flex flex-col overflow-hidden border-[var(--tpr-accent-border)]"
                   style={{ '--stagger-i': 0 } as React.CSSProperties}
                   // biome-ignore lint/a11y/noNoninteractiveTabindex: DESIGN.md §4.2 整卡点击与键盘可达性规范
                   tabIndex={0}
@@ -232,73 +309,81 @@ export function GachaDiscoveryStage({ snapshot }: GachaDiscoveryStageProps) {
                     handleCardKeyDown(event, () => navigate(`/article/${article.id}`))
                   }
                 >
-                  <div className="shrink-0 self-start">
-                    <BookCover
-                      title={article.title}
-                      author={authorName}
-                      isSeries={Boolean(series)}
-                      r18={r18}
-                      coverUrl={coverUrl}
-                      size="lg"
+                  {blockStatus.blocked && isTempExpanded ? (
+                    <TempExpandedBanner
+                      blockStatus={blockStatus}
+                      onCollapse={() => toggleTempExpand(article.id)}
                     />
-                  </div>
-
-                  <div className="flex min-w-0 flex-1 flex-col justify-between gap-3">
-                    <div className="flex flex-col gap-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <WorkStatusBadge
-                            kind={kind}
-                            chapters={series?.articleIds.length}
-                            r18={r18}
-                          />
-                          <WordCount
-                            ids={[article.id]}
-                            className="tpr-font-mono-num text-[12.5px] text-[var(--tpr-muted)]"
-                          />
-                          {!coverUrl ? (
-                            <span className="text-[11.5px] text-[var(--tpr-muted)]">
-                              · 无封面素笺
-                            </span>
-                          ) : null}
-                        </div>
-                        <FavButton
-                          active={isFav}
-                          onToggle={() => void favorites.toggle('article', article.id)}
-                        />
-                      </div>
-
-                      <div>
-                        <h3 className="tpr-font-display m-0 text-[20px] font-bold leading-snug text-[var(--tpr-fg)]">
-                          {article.title}
-                        </h3>
-                        {creators ? (
-                          <p className="mt-1 mb-0 text-[13.5px] text-[var(--tpr-muted)]">
-                            {creators}
-                          </p>
-                        ) : null}
-                      </div>
-
-                      <R18Summary
-                        summary={article.summary}
+                  ) : null}
+                  <div className="flex flex-col gap-5 p-5 sm:flex-row sm:p-6">
+                    <div className="shrink-0 self-start">
+                      <BookCover
+                        title={article.title}
+                        author={authorName}
+                        isSeries={Boolean(series)}
                         r18={r18}
-                        clampClass="tpr-clamp-3"
-                        textClass="text-[14.5px] leading-relaxed"
+                        coverUrl={coverUrl}
+                        size="lg"
                       />
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--tpr-border-soft)] pt-2.5">
-                      <DualTagList tags={tags} maxVisible={5} />
-                      <button
-                        type="button"
-                        className="tpr-btn-primary min-h-[36px] px-4 text-[13.5px]"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          navigate(`/article/${article.id}`);
-                        }}
-                      >
-                        <span>开始阅读</span>
-                      </button>
+                    <div className="flex min-w-0 flex-1 flex-col justify-between gap-3">
+                      <div className="flex flex-col gap-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <WorkStatusBadge
+                              kind={kind}
+                              chapters={series?.articleIds.length}
+                              r18={r18}
+                            />
+                            <WordCount
+                              ids={[article.id]}
+                              className="tpr-font-mono-num text-[12.5px] text-[var(--tpr-muted)]"
+                            />
+                            {!coverUrl ? (
+                              <span className="text-[11.5px] text-[var(--tpr-muted)]">
+                                · 无封面素笺
+                              </span>
+                            ) : null}
+                          </div>
+                          <FavButton
+                            active={isFav}
+                            onToggle={() => void favorites.toggle('article', article.id)}
+                          />
+                        </div>
+
+                        <div>
+                          <h3 className="tpr-font-display m-0 text-[20px] font-bold leading-snug text-[var(--tpr-fg)]">
+                            {article.title}
+                          </h3>
+                          {creators ? (
+                            <p className="mt-1 mb-0 text-[13.5px] text-[var(--tpr-muted)]">
+                              {creators}
+                            </p>
+                          ) : null}
+                        </div>
+
+                        <R18Summary
+                          summary={article.summary}
+                          r18={r18}
+                          clampClass="tpr-clamp-3"
+                          textClass="text-[14.5px] leading-relaxed"
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--tpr-border-soft)] pt-2.5">
+                        <DualTagList tags={tags} maxVisible={5} />
+                        <button
+                          type="button"
+                          className="tpr-btn-primary min-h-[36px] px-4 text-[13.5px]"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            navigate(`/article/${article.id}`);
+                          }}
+                        >
+                          <span>开始阅读</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </article>
@@ -314,6 +399,22 @@ export function GachaDiscoveryStage({ snapshot }: GachaDiscoveryStageProps) {
 
               <div className="tpr-gacha-ten-grid">
                 {tenResult.picks.map((article, index) => {
+                  const blockStatus = evaluateWorkBlockStatus(article, snapshot, {
+                    blockedTagIds: blocklist.idSet,
+                    hideR18: !showR18,
+                  });
+                  const isTempExpanded = tempExpandedIds.has(article.id);
+                  if (blockStatus.blocked && !isTempExpanded) {
+                    return (
+                      <BlockedWorkCard
+                        key={`${article.id}-${drawKey}`}
+                        title={article.title}
+                        blockStatus={blockStatus}
+                        onExpandTemp={() => toggleTempExpand(article.id)}
+                        compact
+                      />
+                    );
+                  }
                   const series = article.seriesId
                     ? snapshot.maps.series.get(article.seriesId)
                     : undefined;
@@ -344,7 +445,7 @@ export function GachaDiscoveryStage({ snapshot }: GachaDiscoveryStageProps) {
                   return (
                     <article
                       key={`${article.id}-${drawKey}`}
-                      className="tpr-paper-card tpr-work-card-interactive tpr-gacha-reveal flex gap-3.5 p-4"
+                      className="tpr-paper-card tpr-work-card-interactive tpr-gacha-reveal flex flex-col overflow-hidden"
                       style={{ '--stagger-i': index } as React.CSSProperties}
                       // biome-ignore lint/a11y/noNoninteractiveTabindex: DESIGN.md §4.2 整卡点击与键盘可达性规范
                       tabIndex={0}
@@ -358,68 +459,76 @@ export function GachaDiscoveryStage({ snapshot }: GachaDiscoveryStageProps) {
                         handleCardKeyDown(event, () => navigate(`/article/${article.id}`))
                       }
                     >
-                      <div className="shrink-0 self-start">
-                        <BookCover
-                          title={article.title}
-                          author={authorName}
-                          isSeries={Boolean(series)}
-                          r18={r18}
-                          coverUrl={coverUrl}
-                          size="sm"
+                      {blockStatus.blocked && isTempExpanded ? (
+                        <TempExpandedBanner
+                          blockStatus={blockStatus}
+                          onCollapse={() => toggleTempExpand(article.id)}
                         />
-                      </div>
-
-                      <div className="flex min-w-0 flex-1 flex-col justify-between gap-2.5">
-                        <div>
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                              <WorkStatusBadge
-                                kind={kind}
-                                chapters={series?.articleIds.length}
-                                r18={r18}
-                                compact
-                              />
-                              <WordCount
-                                ids={[article.id]}
-                                className="tpr-font-mono-num whitespace-nowrap text-[11.5px] text-[var(--tpr-muted)]"
-                              />
-                            </div>
-                            <FavButton
-                              active={isFav}
-                              onToggle={() => void favorites.toggle('article', article.id)}
-                            />
-                          </div>
-
-                          <h3 className="tpr-font-display tpr-truncate mt-1.5 mb-0 text-[16px] font-bold leading-snug text-[var(--tpr-fg)]">
-                            {article.title}
-                          </h3>
-                          {creators ? (
-                            <p className="tpr-truncate mt-0.5 mb-0 text-[12.5px] text-[var(--tpr-muted)]">
-                              {creators}
-                            </p>
-                          ) : null}
-                          <div className="mt-1.5">
-                            <R18Summary
-                              summary={article.summary}
-                              r18={r18}
-                              clampClass="tpr-clamp-2"
-                              textClass="text-[13px]"
-                            />
-                          </div>
+                      ) : null}
+                      <div className="flex gap-3.5 p-4">
+                        <div className="shrink-0 self-start">
+                          <BookCover
+                            title={article.title}
+                            author={authorName}
+                            isSeries={Boolean(series)}
+                            r18={r18}
+                            coverUrl={coverUrl}
+                            size="sm"
+                          />
                         </div>
 
-                        <div className="flex items-center justify-between gap-2 border-t border-[var(--tpr-border-soft)] pt-2">
-                          <DualTagList tags={tags} maxVisible={3} className="min-w-0" />
-                          <button
-                            type="button"
-                            className="shrink-0 whitespace-nowrap border-0 bg-transparent p-0 text-[12.5px] font-medium text-[var(--tpr-accent-text)] hover:underline"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              navigate(`/article/${article.id}`);
-                            }}
-                          >
-                            阅读 →
-                          </button>
+                        <div className="flex min-w-0 flex-1 flex-col justify-between gap-2.5">
+                          <div>
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                                <WorkStatusBadge
+                                  kind={kind}
+                                  chapters={series?.articleIds.length}
+                                  r18={r18}
+                                  compact
+                                />
+                                <WordCount
+                                  ids={[article.id]}
+                                  className="tpr-font-mono-num whitespace-nowrap text-[11.5px] text-[var(--tpr-muted)]"
+                                />
+                              </div>
+                              <FavButton
+                                active={isFav}
+                                onToggle={() => void favorites.toggle('article', article.id)}
+                              />
+                            </div>
+
+                            <h3 className="tpr-font-display tpr-truncate mt-1.5 mb-0 text-[16px] font-bold leading-snug text-[var(--tpr-fg)]">
+                              {article.title}
+                            </h3>
+                            {creators ? (
+                              <p className="tpr-truncate mt-0.5 mb-0 text-[12.5px] text-[var(--tpr-muted)]">
+                                {creators}
+                              </p>
+                            ) : null}
+                            <div className="mt-1.5">
+                              <R18Summary
+                                summary={article.summary}
+                                r18={r18}
+                                clampClass="tpr-clamp-2"
+                                textClass="text-[13px]"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 border-t border-[var(--tpr-border-soft)] pt-2">
+                            <DualTagList tags={tags} maxVisible={3} className="min-w-0" />
+                            <button
+                              type="button"
+                              className="shrink-0 whitespace-nowrap border-0 bg-transparent p-0 text-[12.5px] font-medium text-[var(--tpr-accent-text)] hover:underline"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                navigate(`/article/${article.id}`);
+                              }}
+                            >
+                              阅读 →
+                            </button>
+                          </div>
                         </div>
                       </div>
                     </article>
