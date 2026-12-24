@@ -1,9 +1,9 @@
 import type { DBSnapshot, Editor } from '@tpr/core';
-import { sortByUpdatedAtDesc } from '@tpr/core';
-import type { Tag, TagCategory } from '@tpr/schema';
+import { countAuthorImpact, sortByUpdatedAtDesc } from '@tpr/core';
+import type { Author, Tag, TagCategory } from '@tpr/schema';
 import { isR18Tag, normalizeName } from '@tpr/schema';
 import { R18Badge } from '@tpr/ui';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useServices } from '../../context.js';
 import { editDraftId, findDraftForTarget } from '../../editor/drafts.js';
 import { filterByQuery, joinSearchParts, matchesQuery } from '../../editor/filter.js';
@@ -139,6 +139,8 @@ export function AuthorsPanel({
   const [openToken, setOpenToken] = useState(0);
   const [listQuery, setListQuery] = useState('');
   const [draftNotice, setDraftNotice] = useState<string | null>(null);
+  const [mergeSourceId, setMergeSourceId] = useState<string | null>(null);
+  const [mergingAuthor, setMergingAuthor] = useState(false);
   const reduced = useReducedMotion(useSettingsContext().settings.reduceMotion);
   const titleEnterRef = useEditorEnter<HTMLLabelElement>(
     editing ? editorEnter('author', editing.id ?? 'new', openToken) : null,
@@ -443,32 +445,44 @@ export function AuthorsPanel({
           </div>
 
           <div className="tpr-editor-action-footer">
-            <div>
+            <div className="flex flex-wrap items-center gap-2">
               {editing.id ? (
-                <button
-                  type="button"
-                  className="tpr-btn-danger-ghost min-h-[34px] px-3 text-[12.5px]"
-                  onClick={() => {
-                    if (!window.confirm('删除作者会从所有文章/系列中移除引用，继续？')) return;
-                    const deletedId = editing.id;
-                    if (!deletedId) return;
-                    void (async () => {
-                      const ok = await run(
-                        async () => {
-                          await editor.deleteAuthor(deletedId);
-                          recent.forget([deletedId]);
-                        },
-                        '作者已删除',
-                        { kind: 'notice', id: deletedId },
-                      );
-                      if (!ok) return;
-                      box.discard(editDraftId('author', deletedId));
-                      closeForm();
-                    })();
-                  }}
-                >
-                  删除作者
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="tpr-btn-danger-ghost min-h-[34px] px-3 text-[12.5px]"
+                    onClick={() => {
+                      if (!window.confirm('删除作者会从所有文章/系列中移除引用，继续？')) return;
+                      const deletedId = editing.id;
+                      if (!deletedId) return;
+                      void (async () => {
+                        const ok = await run(
+                          async () => {
+                            await editor.deleteAuthor(deletedId);
+                            recent.forget([deletedId]);
+                          },
+                          '作者已删除',
+                          { kind: 'notice', id: deletedId },
+                        );
+                        if (!ok) return;
+                        box.discard(editDraftId('author', deletedId));
+                        closeForm();
+                      })();
+                    }}
+                  >
+                    删除作者
+                  </button>
+                  <button
+                    type="button"
+                    className="tpr-btn-secondary-accent min-h-[34px] px-3 text-[12.5px]"
+                    disabled={snapshot.authors.length < 2}
+                    onClick={() => {
+                      if (editing.id) setMergeSourceId(editing.id);
+                    }}
+                  >
+                    合并到其他作者…
+                  </button>
+                </>
               ) : null}
             </div>
             <div className="flex items-center gap-2">
@@ -488,6 +502,246 @@ export function AuthorsPanel({
       ) : (
         <EntityEmptyState text="从左侧选择一位作者进行编辑，或点击「新建作者」。" />
       )}
+
+      {mergeSourceId ? (
+        <MergeAuthorDialog
+          snapshot={snapshot}
+          sourceId={mergeSourceId}
+          busy={mergingAuthor}
+          onCancel={() => setMergeSourceId(null)}
+          onConfirm={(targetId) => {
+            const source = snapshot.maps.authors.get(mergeSourceId);
+            const target = snapshot.maps.authors.get(targetId);
+            if (!source || !target || mergingAuthor) return;
+            setMergingAuthor(true);
+            void run(
+              async () => {
+                await editor.mergeAuthors(source.id, target.id);
+                recent.forget([source.id]);
+              },
+              `已将「${source.canonicalName}」合并到「${target.canonicalName}」`,
+              { kind: 'notice', id: target.id },
+            )
+              .then((ok) => {
+                if (!ok) return;
+                box.discard(editDraftId('author', source.id));
+                setMergeSourceId(null);
+                closeForm();
+              })
+              .finally(() => setMergingAuthor(false));
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function MergeAuthorDialog({
+  snapshot,
+  sourceId,
+  busy,
+  onCancel,
+  onConfirm,
+}: {
+  snapshot: DBSnapshot;
+  sourceId: string;
+  busy: boolean;
+  onCancel(): void;
+  onConfirm(targetId: string): void;
+}) {
+  const titleId = useId();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [query, setQuery] = useState('');
+  const [targetId, setTargetId] = useState('');
+
+  const source = snapshot.maps.authors.get(sourceId) ?? null;
+  const impact = useMemo(() => countAuthorImpact(snapshot, sourceId), [snapshot, sourceId]);
+
+  const candidates = useMemo(
+    () =>
+      sortByUpdatedAtDesc(
+        snapshot.authors.filter(
+          (author) =>
+            author.id !== sourceId &&
+            (author.id === targetId ||
+              matchesQuery(joinSearchParts([author.canonicalName, ...author.aliases]), query)),
+        ),
+      ),
+    [snapshot.authors, sourceId, targetId, query],
+  );
+
+  const target: Author | null = targetId ? (snapshot.maps.authors.get(targetId) ?? null) : null;
+
+  useEffect(() => {
+    panelRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape' && !busy) onCancel();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [busy, onCancel]);
+
+  if (!source) return null;
+
+  return (
+    <div className="tpr-dialog-mask tpr-dialog-backdrop">
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        className="tpr-dialog-panel tpr-paper-dialog max-w-[540px] outline-none"
+      >
+        <div className="flex items-start justify-between gap-3 border-b border-[var(--tpr-border-soft)] bg-[var(--tpr-surface)] px-5 py-4">
+          <div className="flex min-w-0 flex-col gap-1">
+            <p className="tpr-font-mono-num m-0 text-[11px] font-semibold tracking-[0.1em] text-[var(--tpr-meta)] uppercase">
+              MERGE DUPLICATE AUTHOR
+            </p>
+            <h2
+              id={titleId}
+              className="tpr-font-display m-0 text-[17px] font-bold text-[var(--tpr-fg)]"
+            >
+              将「{source.canonicalName}」合并到其他作者
+            </h2>
+            <p className="m-0 text-[12.5px] text-[var(--tpr-muted)]">
+              源作者的主名与全部别名将并入目标作者的别名列表，全库引用自动改指目标作者后删除源作者。
+            </p>
+          </div>
+          <button
+            type="button"
+            className="tpr-btn-icon-only shrink-0"
+            aria-label="关闭合并作者弹窗"
+            disabled={busy}
+            onClick={onCancel}
+          >
+            <svg
+              className="h-4 w-4"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+
+        <div className="flex flex-col gap-4 bg-[var(--tpr-bg)] p-5">
+          {/* Impact Summary */}
+          <div className="rounded-lg border border-[var(--tpr-warn-border)] bg-[var(--tpr-warn-soft)] p-3.5 text-[12.5px] text-[var(--tpr-fg)]">
+            <div className="font-semibold text-[var(--tpr-warn-fg)]">受影响范围确认</div>
+            <ul className="m-0 mt-1.5 flex flex-col gap-1 pl-4 text-[12.5px] text-[var(--tpr-fg-2)]">
+              <li>
+                受影响文章：
+                <strong className="tpr-font-mono-num text-[var(--tpr-fg)]">
+                  {impact.articleCount}
+                </strong>{' '}
+                篇 （作者引用 {impact.articleAuthorRefs} 处 · 译者引用{' '}
+                {impact.articleTranslatorRefs} 处）
+              </li>
+              <li>
+                受影响系列：
+                <strong className="tpr-font-mono-num text-[var(--tpr-fg)]">
+                  {impact.seriesCount}
+                </strong>{' '}
+                个 （作者引用 {impact.seriesAuthorRefs} 处 · 译者引用 {impact.seriesTranslatorRefs}{' '}
+                处）
+              </li>
+              <li>
+                合并后「{source.canonicalName}」
+                {source.aliases.length > 0 ? `及其 ${source.aliases.length} 个别名` : ''}
+                将转为目标作者的别名，源作者实体将被永久删除。
+              </li>
+            </ul>
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <span className="text-[12.5px] font-semibold text-[var(--tpr-fg-2)]">
+              选择目标保留作者
+            </span>
+            <ListSearchInput
+              value={query}
+              onChange={setQuery}
+              ariaLabel="搜索目标作者"
+              placeholder="搜索目标作者规范名或别名…"
+              className="h-[34px] text-[12.5px]"
+            />
+            <div className="max-h-[210px] divide-y divide-[var(--tpr-border-soft)] overflow-y-auto rounded-lg border border-[var(--tpr-border)] bg-[var(--tpr-surface)]">
+              {candidates.length === 0 ? (
+                <p className="m-0 px-3 py-4 text-center text-[12px] text-[var(--tpr-muted)]">
+                  没有匹配的目标作者。
+                </p>
+              ) : (
+                candidates.map((author) => {
+                  const selected = targetId === author.id;
+                  return (
+                    <label
+                      key={author.id}
+                      className={`flex cursor-pointer items-center gap-2.5 px-3 py-2 text-[12.5px] transition-colors ${
+                        selected
+                          ? 'bg-[var(--tpr-accent-soft)]'
+                          : 'hover:bg-[var(--tpr-surface-warm)]'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="merge-author-target"
+                        className="h-3.5 w-3.5 shrink-0 accent-[var(--tpr-accent)]"
+                        checked={selected}
+                        onChange={() => setTargetId(author.id)}
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="tpr-truncate block font-semibold text-[var(--tpr-fg)]">
+                          {author.canonicalName}
+                        </span>
+                        <span className="tpr-truncate block text-[11px] text-[var(--tpr-muted)]">
+                          {author.aliases.length > 0
+                            ? `别名：${author.aliases.join('、')}`
+                            : '无别名'}
+                        </span>
+                      </span>
+                    </label>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between gap-2 border-t border-[var(--tpr-border)] bg-[var(--tpr-surface)] px-5 py-3.5">
+          <span className="tpr-truncate text-[12px] text-[var(--tpr-muted)]">
+            {target ? `目标：「${target.canonicalName}」` : '请选择一位目标作者'}
+          </span>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              className="tpr-btn-ghost min-h-[34px] px-3 text-[12.5px]"
+              disabled={busy}
+              onClick={onCancel}
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              className="tpr-btn-primary min-h-[34px] px-4 text-[12.5px]"
+              disabled={!target || busy}
+              onClick={() => {
+                if (target) onConfirm(target.id);
+              }}
+            >
+              {busy ? '合并中…' : '确认合并'}
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

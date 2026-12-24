@@ -1224,3 +1224,22 @@ export async function readImageBlobToFile(
     targetPath,
   );
 }
+
+/** 读取所有已知字节数的图片大小（用于孤儿图片扫描释放空间估算）。 */
+export async function readImageByteSizes(
+  platform: Platform,
+  dir: string,
+): Promise<Map<string, number>> {
+  const rows = await platform.sql.query(
+    dbPathOf(platform, dir),
+    'SELECT id, COALESCE(byte_size, length(data)) AS bytes FROM images',
+  );
+  const sizes = new Map<string, number>();
+  for (const row of rows) {
+    const raw = row.bytes;
+    if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0) {
+      sizes.set(rowText(row, 'id'), raw);
+    }
+  }
+  return sizes;
+}

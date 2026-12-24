@@ -79,6 +79,11 @@ function EditorPageBody() {
     mode: BatchImportMode;
     seriesId?: string;
   } | null>(null);
+  const [batchRequest, setBatchRequest] = useState<{
+    seriesId?: string;
+    articleIds: string[];
+    token: number;
+  } | null>(null);
   const reduced = useReducedMotion(useSettingsContext().settings.reduceMotion);
   const receiptSeq = useRef(0);
   const [receiptEvent, setReceiptEvent] = useState<EditorEnter | null>(null);
@@ -244,6 +249,19 @@ function EditorPageBody() {
       setTab('articles');
       setFocus({ kind: 'articles', id: result.firstArticleId, token: Date.now() });
     }
+  };
+
+  const batchEditSeriesArticles = (seriesId: string): void => {
+    const series = snapshot.maps.series.get(seriesId);
+    if (!series) return;
+    const validIds = series.articleIds.filter((id) => snapshot.maps.articles.has(id));
+    if (validIds.length === 0) return;
+    setTab('articles');
+    setQuery('');
+    setSearchOpen(false);
+    setError(null);
+    setNotice(null);
+    setBatchRequest({ seriesId, articleIds: validIds, token: Date.now() });
   };
 
   const tabCount = (key: EditorTab): number => {
@@ -536,6 +554,7 @@ function EditorPageBody() {
             editor={services.editor}
             visibleIds={search ? search.ids.articles : null}
             focus={focus?.kind === 'articles' ? focus : null}
+            batchRequest={batchRequest}
             onOpenSeries={openSeriesFromArticle}
             onOpenBatchImport={openBatchImport}
           />
@@ -549,6 +568,7 @@ function EditorPageBody() {
             focus={focus?.kind === 'series' ? focus : null}
             onOpenArticle={openArticleFromSeries}
             onOpenBatchImport={openBatchImport}
+            onBatchEditSeries={batchEditSeriesArticles}
           />
         ) : null}
         {tab === 'authors' ? (

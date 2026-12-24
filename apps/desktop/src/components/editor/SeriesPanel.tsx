@@ -80,6 +80,7 @@ export function SeriesPanel({
   focus = null,
   onOpenArticle,
   onOpenBatchImport,
+  onBatchEditSeries,
 }: {
   snapshot: DBSnapshot;
   run: Run;
@@ -88,6 +89,7 @@ export function SeriesPanel({
   focus?: { id: string; token: number } | null;
   onOpenArticle?: ((id: string) => void) | undefined;
   onOpenBatchImport?: (opts?: { mode?: 'files' | 'split'; seriesId?: string }) => void;
+  onBatchEditSeries?: ((seriesId: string) => void) | undefined;
 }) {
   const services = useServices();
   const recent = useRecent();
@@ -297,6 +299,9 @@ export function SeriesPanel({
           draftStore={store}
           onOpenArticle={onOpenArticle}
           onOpenBatchImport={onOpenBatchImport}
+          onBatchEditSeries={
+            editing && onBatchEditSeries ? () => onBatchEditSeries(editing.id) : undefined
+          }
           onCancel={closeForm}
           onDraftSaved={box.refresh}
           isDraftDiscarded={box.wasDiscarded}
@@ -362,6 +367,7 @@ function SeriesForm({
   draftStore,
   onOpenArticle,
   onOpenBatchImport,
+  onBatchEditSeries,
   onSubmit,
   onCancel,
   onDelete,
@@ -377,6 +383,7 @@ function SeriesForm({
   onOpenBatchImport?:
     | ((opts?: { mode?: 'files' | 'split'; seriesId?: string }) => void)
     | undefined;
+  onBatchEditSeries?: (() => void) | undefined;
   onSubmit(draft: Parameters<Editor['saveSeries']>[0], items: SeriesMetaSyncItem[]): Promise<void>;
   onCancel(): void;
   onDelete?: (() => Promise<void>) | undefined;
@@ -751,7 +758,7 @@ function SeriesForm({
       <ScrollToBottomButton targetRef={bottomSentinelRef} scrollContainerRef={scrollContainerRef} />
 
       <div className="tpr-editor-action-footer">
-        <div>
+        <div className="flex flex-wrap items-center gap-2">
           {onDelete ? (
             <button
               type="button"
@@ -759,6 +766,16 @@ function SeriesForm({
               onClick={() => void onDelete()}
             >
               删除系列
+            </button>
+          ) : null}
+          {initial && onBatchEditSeries ? (
+            <button
+              type="button"
+              className="tpr-btn-secondary-accent min-h-[34px] px-3 text-[12.5px]"
+              disabled={initial.articleIds.length === 0}
+              onClick={onBatchEditSeries}
+            >
+              批量编辑系列内文章（{initial.articleIds.length} 篇）
             </button>
           ) : null}
         </div>
