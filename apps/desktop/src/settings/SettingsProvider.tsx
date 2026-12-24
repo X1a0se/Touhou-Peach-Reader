@@ -15,6 +15,7 @@ export interface SettingsState {
   readFailed: boolean;
   fontRevision: number;
   save(patch: SettingsPatch): Promise<void>;
+  syncFromService(): void;
 }
 
 const SettingsContext = createContext<SettingsState | null>(null);
@@ -114,8 +115,14 @@ export function SettingsProvider({
     setSettings(next);
   };
 
+  const syncFromService = (): void => {
+    setSettings(services.settings.get());
+  };
+
   return (
-    <SettingsContext.Provider value={{ settings, ready, readFailed, fontRevision, save }}>
+    <SettingsContext.Provider
+      value={{ settings, ready, readFailed, fontRevision, save, syncFromService }}
+    >
       {children}
     </SettingsContext.Provider>
   );

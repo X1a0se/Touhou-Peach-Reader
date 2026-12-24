@@ -1,5 +1,6 @@
 import type { Platform } from '@tpr/platform';
 import { type AnnotationsService, createAnnotations } from './annotations.js';
+import { createPersonalBackupService, type PersonalBackupService } from './backup.js';
 import { type BlocklistService, createBlocklist } from './blocklist.js';
 import { createLibrary, type Library } from './db/library.js';
 import { createEditor, type Editor } from './editor/index.js';
@@ -29,6 +30,7 @@ export interface Services {
   readonly reading: ReadingService;
   readonly annotations: AnnotationsService;
   readonly blocklist: BlocklistService;
+  readonly backup: PersonalBackupService;
   readonly search: SearchService;
   readonly editor: Editor;
   readonly merge: MergeService;
@@ -41,14 +43,27 @@ export function createServices(platform: Platform): Services {
   const library = createLibrary(platform);
   const settings = createSettings(platform);
   const logger = createLogger(platform);
+  const databaseId = (): string | null => library.current()?.databaseId ?? null;
+  const favorites = createFavorites(platform, databaseId);
+  const reading = createReading(platform, databaseId);
+  const blocklist = createBlocklist(platform, databaseId);
+  const backup = createPersonalBackupService({
+    platform,
+    databaseId,
+    favorites,
+    reading,
+    blocklist,
+    settings,
+  });
   return {
     platform,
     app: { getName, getVersion },
     library,
-    favorites: createFavorites(platform, () => library.current()?.databaseId ?? null),
-    reading: createReading(platform, () => library.current()?.databaseId ?? null),
-    annotations: createAnnotations(platform, () => library.current()?.databaseId ?? null),
-    blocklist: createBlocklist(platform, () => library.current()?.databaseId ?? null),
+    favorites,
+    reading,
+    annotations: createAnnotations(platform, databaseId),
+    blocklist,
+    backup,
     search: createSearchService(library),
     editor: createEditor(platform, library),
     merge: createMergeService(platform, library),

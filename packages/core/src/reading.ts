@@ -71,6 +71,8 @@ export interface ReadingService {
   removeHistoryMany(ids: readonly string[]): Promise<number>;
   clearHistory(): Promise<void>;
   flush(): Promise<void>;
+  /** 用备份/合并后的阅读状态整体替换并立即持久化。 */
+  replaceAll(next: ReadingState): Promise<ReadingState>;
 }
 
 export const HISTORY_LIMIT = 500;
@@ -394,6 +396,14 @@ export function createReading(platform: Platform, databaseId: () => string | nul
     async flush() {
       cancelPendingSave();
       await persist();
+    },
+
+    async replaceAll(next) {
+      await ensureLoaded();
+      cancelPendingSave();
+      state = normalizeReadingState(next);
+      await persist();
+      return state;
     },
   };
 }
