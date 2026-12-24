@@ -11,6 +11,7 @@ export interface SearchState {
   /** 本次查询解析出的作者/译者（用于人物检索横幅与空结果提示） */
   people: PersonMatch[];
   total: number;
+  blockedCount: number;
   tookMs: number;
   indexSize: number;
   error: string | null;
@@ -23,6 +24,7 @@ const EMPTY: SearchState = {
   items: [],
   people: [],
   total: 0,
+  blockedCount: 0,
   tookMs: 0,
   indexSize: 0,
   error: null,
@@ -39,19 +41,28 @@ export interface SearchController extends SearchState {
   setTags(values: readonly string[]): void;
 }
 
+export interface UseSearchExtraOptions {
+  blockedTags?: readonly string[];
+  blockedTagIds?: readonly string[];
+  authorIds?: readonly string[];
+  translatorIds?: readonly string[];
+  allowExcludeOnly?: boolean;
+}
+
 const DEBOUNCE_MS = 150;
 const NO_TAGS: readonly string[] = [];
 
 /**
  * 搜索页状态（design §11.7）：文本输入 150 ms 防抖、筛选/标签切换即时执行 + 序号防过期。
  * `enabled=false`（库还没载入）时不做任何事。
- * `excludeTags`/`excludeTagIds` 来自用户拉黑的标签，默认不参与结果。
+ * `excludeTags`/`excludeTagIds` 支持本次临时排除或全局屏蔽；`extra` 支持全局屏蔽计数、作者/译者交集过滤与仅排除模式。
  */
 export function useSearch(
   services: Services,
   enabled: boolean,
   excludeTags: readonly string[] = NO_TAGS,
   excludeTagIds: readonly string[] = NO_TAGS,
+  extra?: UseSearchExtraOptions,
 ): SearchController {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<FilterKind>('all');
@@ -59,6 +70,12 @@ export function useSearch(
   const [state, setState] = useState<SearchState>(EMPTY);
   const seq = useRef(0);
   const lastQueryRef = useRef(query);
+
+  const blockedTags = extra?.blockedTags ?? NO_TAGS;
+  const blockedTagIds = extra?.blockedTagIds ?? NO_TAGS;
+  const authorIds = extra?.authorIds ?? NO_TAGS;
+  const translatorIds = extra?.translatorIds ?? NO_TAGS;
+  const allowExcludeOnly = extra?.allowExcludeOnly === true;
 
   // 索引只在库可用时建一次；若已预热则不闪回 indexing 状态
   useEffect(() => {
@@ -95,7 +112,14 @@ export function useSearch(
     const current = seq.current + 1;
     seq.current = current;
 
-    if (trimmed.length === 0 && tags.length === 0) {
+    const hasCriteria =
+      trimmed.length > 0 ||
+      tags.length > 0 ||
+      authorIds.length > 0 ||
+      translatorIds.length > 0 ||
+      (allowExcludeOnly && (excludeTags.length > 0 || excludeTagIds.length > 0));
+
+    if (!hasCriteria) {
       setState(EMPTY);
       return;
     }
@@ -106,11 +130,14 @@ export function useSearch(
         .search(trimmed, {
           filter,
           tags,
-          // 取全量命中再按系列折叠，避免 50 条默认上限把同一系列的部分章节提前截断；
-          // 正文片段仍只在 core 侧读前 20 篇，结果列表由 SearchResults 分批渲染。
           limit: Number.MAX_SAFE_INTEGER,
           ...(excludeTags.length > 0 ? { excludeTags } : {}),
           ...(excludeTagIds.length > 0 ? { excludeTagIds } : {}),
+          ...(blockedTags.length > 0 ? { blockedTags } : {}),
+          ...(blockedTagIds.length > 0 ? { blockedTagIds } : {}),
+          ...(authorIds.length > 0 ? { authorIds } : {}),
+          ...(translatorIds.length > 0 ? { translatorIds } : {}),
+          ...(allowExcludeOnly ? { allowExcludeOnly: true } : {}),
         })
         .then((result) => {
           if (seq.current !== current) return;
@@ -119,6 +146,7 @@ export function useSearch(
             items: result.items,
             people: result.people,
             total: result.total,
+            blockedCount: result.blockedCount ?? 0,
             tookMs: result.tookMs,
             indexSize: result.indexSize,
             error: null,
@@ -143,7 +171,20 @@ export function useSearch(
 
     const timer = setTimeout(execute, DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [query, filter, tags, excludeTags, excludeTagIds, enabled, services]);
+  }, [
+    query,
+    filter,
+    tags,
+    excludeTags,
+    excludeTagIds,
+    blockedTags,
+    blockedTagIds,
+    authorIds,
+    translatorIds,
+    allowExcludeOnly,
+    enabled,
+    services,
+  ]);
 
   const changeQuery = useCallback((value: string) => setQuery(value), []);
   const changeFilter = useCallback((value: FilterKind) => setFilter(value), []);
