@@ -1,6 +1,8 @@
+import { WORD_COUNT_RANGES, type WordCountRange } from '@tpr/core';
+
 export type StatusFilter = 'all' | 'short' | 'ongoing' | 'completed';
 export type ProgressFilter = 'all' | 'unread' | 'reading' | 'done';
-export type SortMode = 'updated' | 'recent' | 'title-asc';
+export type SortMode = 'updated' | 'recent' | 'title-asc' | 'words-asc' | 'words-desc';
 export type ViewMode = 'card' | 'list';
 export type PageSize = 12 | 24 | 999;
 
@@ -8,6 +10,7 @@ export interface ArticlesFilterState {
   readonly query: string;
   readonly statusFilter: StatusFilter;
   readonly progressFilter: ProgressFilter;
+  readonly wordCountRange: WordCountRange;
   readonly onlyTranslated: boolean;
   readonly showR18: boolean;
   readonly sortMode: SortMode;
@@ -23,6 +26,7 @@ export const DEFAULT_ARTICLES_FILTER_STATE: ArticlesFilterState = {
   query: '',
   statusFilter: 'all',
   progressFilter: 'all',
+  wordCountRange: 'all',
   onlyTranslated: false,
   showR18: true,
   sortMode: 'updated',
@@ -47,19 +51,35 @@ const VALID_PROGRESS_FILTERS: ReadonlySet<string> = new Set<ProgressFilter>([
   'reading',
   'done',
 ]);
-const VALID_SORT_MODES: ReadonlySet<string> = new Set<SortMode>(['updated', 'recent', 'title-asc']);
+const VALID_WORD_COUNT_RANGES: ReadonlySet<string> = new Set<WordCountRange>(
+  WORD_COUNT_RANGES.map((option) => option.value),
+);
+const VALID_SORT_MODES: ReadonlySet<string> = new Set<SortMode>([
+  'updated',
+  'recent',
+  'title-asc',
+  'words-asc',
+  'words-desc',
+]);
 const VALID_PAGE_SIZES: ReadonlySet<number> = new Set<PageSize>([12, 24, 999]);
 
 const URL_PARAM_KEYS = [
   'q',
   'status',
   'progress',
+  'words',
   'translated',
   'r18',
   'sort',
   'pageSize',
   'page',
 ] as const;
+
+function parseWordCountRange(value: unknown): WordCountRange {
+  return typeof value === 'string' && VALID_WORD_COUNT_RANGES.has(value)
+    ? (value as WordCountRange)
+    : DEFAULT_ARTICLES_FILTER_STATE.wordCountRange;
+}
 
 function parseStatusFilter(value: unknown): StatusFilter {
   return typeof value === 'string' && VALID_STATUS_FILTERS.has(value)
@@ -117,6 +137,7 @@ export function parseArticlesSearchParams(params: URLSearchParams): ArticlesFilt
     query,
     statusFilter: parseStatusFilter(params.get('status')),
     progressFilter: parseProgressFilter(params.get('progress')),
+    wordCountRange: parseWordCountRange(params.get('words')),
     onlyTranslated: translatedRaw === '1' || translatedRaw === 'true',
     showR18: !(r18Raw === '0' || r18Raw === 'false'),
     sortMode: parseSortMode(params.get('sort')),
@@ -133,6 +154,9 @@ export function serializeArticlesSearchParams(state: ArticlesFilterState): URLSe
   }
   if (state.progressFilter !== DEFAULT_ARTICLES_FILTER_STATE.progressFilter) {
     params.set('progress', state.progressFilter);
+  }
+  if (state.wordCountRange !== DEFAULT_ARTICLES_FILTER_STATE.wordCountRange) {
+    params.set('words', state.wordCountRange);
   }
   if (state.onlyTranslated) params.set('translated', '1');
   if (!state.showR18) params.set('r18', '0');
@@ -196,6 +220,7 @@ export function loadArticlesSessionState(
       query: typeof obj.query === 'string' ? obj.query : DEFAULT_ARTICLES_FILTER_STATE.query,
       statusFilter: parseStatusFilter(obj.statusFilter),
       progressFilter: parseProgressFilter(obj.progressFilter),
+      wordCountRange: parseWordCountRange(obj.wordCountRange),
       onlyTranslated:
         typeof obj.onlyTranslated === 'boolean'
           ? obj.onlyTranslated

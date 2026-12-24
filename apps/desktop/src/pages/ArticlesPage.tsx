@@ -3,11 +3,16 @@ import {
   type BlockedDisplayMode,
   type DBSnapshot,
   evaluateWorkBlockStatus,
+  filterByWordCountRange,
   groupArticlesBySeries,
   hasR18PlotTag,
   partitionBlockedWorks,
   resolveTags,
+  sortByWordCount,
+  sumWordCounts,
+  WORD_COUNT_RANGES,
   type WorkBlockStatus,
+  type WordCountRange,
 } from '@tpr/core';
 import type { ArticleMeta } from '@tpr/schema';
 import { useEffect, useMemo, useState } from 'react';
@@ -52,6 +57,7 @@ import {
   type ViewMode,
 } from '../library/articlesState.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
+import { useWordCounts } from '../library/useWordCounts.js';
 import { useReading } from '../reading/ReadingProvider.js';
 import { useSettingsContext } from '../settings/SettingsProvider.js';
 
@@ -503,6 +509,7 @@ export function ArticlesPage() {
   const [query, setQuery] = useState(initialState.query);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>(initialState.statusFilter);
   const [progressFilter, setProgressFilter] = useState<ProgressFilter>(initialState.progressFilter);
+  const [wordCountRange, setWordCountRange] = useState<WordCountRange>(initialState.wordCountRange);
   const [onlyTranslated, setOnlyTranslated] = useState(initialState.onlyTranslated);
   const [r18Override, setR18Override] = useState<boolean | null>(() =>
     searchParams.has('r18') ? initialState.showR18 : null,
@@ -526,6 +533,7 @@ export function ArticlesPage() {
       setQuery(resolved.query);
       setStatusFilter(resolved.statusFilter);
       setProgressFilter(resolved.progressFilter);
+      setWordCountRange(resolved.wordCountRange);
       setOnlyTranslated(resolved.onlyTranslated);
       if (searchParams.has('r18')) {
         setR18Override(resolved.showR18);
@@ -653,9 +661,43 @@ export function ArticlesPage() {
 
   const { blockedCount, blockedByR18Count } = partitioned;
 
-  const rows = useMemo(
+  const baseRows = useMemo(
     () => (snapshot ? groupArticlesBySeries(snapshot, articles) : []),
     [snapshot, articles],
+  );
+
+  const needsWordCounts =
+    wordCountRange !== 'all' || sortMode === 'words-asc' || sortMode === 'words-desc';
+  const candidateArticleIds = useMemo(
+    () => (needsWordCounts ? articles.map((article) => article.id) : []),
+    [articles, needsWordCounts],
+  );
+  const { counts: wordCounts, loading: wordCountsLoading } = useWordCounts(
+    candidateArticleIds,
+    needsWordCounts,
+  );
+
+  const rows = useMemo(() => {
+    if (!needsWordCounts) return baseRows;
+    const rowWordCount = (row: ArticleListRow): number | undefined =>
+      row.kind === 'article'
+        ? wordCounts.get(row.item.article.id)
+        : sumWordCounts(
+            row.items.map((item) => item.article.id),
+            wordCounts,
+          );
+    const ranged =
+      wordCountRange === 'all' || wordCountsLoading
+        ? baseRows
+        : filterByWordCountRange(baseRows, wordCountRange, rowWordCount);
+    if (sortMode === 'words-asc') return sortByWordCount(ranged, 'asc', rowWordCount);
+    if (sortMode === 'words-desc') return sortByWordCount(ranged, 'desc', rowWordCount);
+    return ranged;
+  }, [baseRows, needsWordCounts, sortMode, wordCountRange, wordCounts, wordCountsLoading]);
+
+  const matchedArticleCount = useMemo(
+    () => rows.reduce((sum, row) => sum + (row.kind === 'article' ? 1 : row.items.length), 0),
+    [rows],
   );
 
   const totalRows = rows.length;
@@ -677,6 +719,7 @@ export function ArticlesPage() {
       query,
       statusFilter,
       progressFilter,
+      wordCountRange,
       onlyTranslated,
       showR18,
       sortMode,
@@ -687,6 +730,7 @@ export function ArticlesPage() {
       query,
       statusFilter,
       progressFilter,
+      wordCountRange,
       onlyTranslated,
       showR18,
       sortMode,
@@ -724,6 +768,7 @@ export function ArticlesPage() {
     query.trim().length > 0 ||
     statusFilter !== 'all' ||
     progressFilter !== 'all' ||
+    wordCountRange !== 'all' ||
     onlyTranslated ||
     isR18Overridden;
 
@@ -731,6 +776,7 @@ export function ArticlesPage() {
     setQuery('');
     setStatusFilter('all');
     setProgressFilter('all');
+    setWordCountRange('all');
     setOnlyTranslated(false);
     setR18Override(null);
     setDisplayModeOverride(null);
@@ -762,8 +808,11 @@ export function ArticlesPage() {
               文章库
             </h1>
             <span className="tpr-font-mono-num rounded-md border border-[var(--tpr-border-soft)] bg-[var(--tpr-surface-warm)] px-2 py-0.5 text-[12.5px] text-[var(--tpr-fg-2)]">
-              命中 {articles.length} 篇
+              命中 {matchedArticleCount} 篇
             </span>
+            {wordCountsLoading ? (
+              <span className="text-[12px] text-[var(--tpr-muted)]">正在统计字数…</span>
+            ) : null}
           </div>
           <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[13.5px] text-[var(--tpr-muted)]">
             <span className="tpr-font-mono-num">
@@ -800,6 +849,8 @@ export function ArticlesPage() {
               <option value="updated">按最近更新</option>
               <option value="recent">按最近阅读</option>
               <option value="title-asc">按题名排序</option>
+              <option value="words-asc">按字数从少到多</option>
+              <option value="words-desc">按字数从多到少</option>
             </select>
             <svg
               className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-[var(--tpr-muted)]"
@@ -965,6 +1016,28 @@ export function ArticlesPage() {
                 ))}
               </div>
             </div>
+            <div className="flex items-center gap-2">
+              <span className="whitespace-nowrap text-[12px] font-medium text-[var(--tpr-muted)]">
+                字数
+              </span>
+              <div className="tpr-seg-group" role="tablist" aria-label="按字数区间筛选">
+                {WORD_COUNT_RANGES.map((item) => (
+                  <button
+                    key={item.value}
+                    type="button"
+                    role="tab"
+                    aria-selected={wordCountRange === item.value}
+                    onClick={() => {
+                      setWordCountRange(item.value);
+                      setPage(1);
+                    }}
+                    className={`tpr-seg-btn ${wordCountRange === item.value ? 'is-active' : ''}`}
+                  >
+                    {item.value === 'all' ? '全部' : item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -1060,6 +1133,21 @@ export function ArticlesPage() {
                   </button>
                 </span>
               ) : null}
+              {wordCountRange !== 'all' ? (
+                <span className="tpr-active-pill">
+                  <span>
+                    字数：{WORD_COUNT_RANGES.find((f) => f.value === wordCountRange)?.label}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="移除字数筛选"
+                    onClick={() => setWordCountRange('all')}
+                    className="tpr-active-pill-remove"
+                  >
+                    ×
+                  </button>
+                </span>
+              ) : null}
               {onlyTranslated ? (
                 <span className="tpr-active-pill">
                   <span>仅看译文</span>
@@ -1139,8 +1227,8 @@ export function ArticlesPage() {
         </div>
       ) : null}
 
-      {status === 'ready' && snapshot && articles.length === 0 ? (
-        displayMode === 'hide' && blockedCount > 0 ? (
+      {status === 'ready' && snapshot && rows.length === 0 ? (
+        articles.length === 0 && displayMode === 'hide' && blockedCount > 0 ? (
           <BlockedHiddenEmptyState
             blockedCount={blockedCount}
             blockedByR18Count={blockedByR18Count}

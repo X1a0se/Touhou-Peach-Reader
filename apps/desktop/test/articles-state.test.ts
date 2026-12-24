@@ -40,9 +40,10 @@ describe('文章库 URL searchParams 序列化与恢复', () => {
       query: '博丽灵梦',
       statusFilter: 'ongoing',
       progressFilter: 'reading',
+      wordCountRange: 'medium',
       onlyTranslated: true,
       showR18: false,
-      sortMode: 'title-asc',
+      sortMode: 'words-desc',
       pageSize: 24,
       page: 3,
     };
@@ -52,9 +53,10 @@ describe('文章库 URL searchParams 序列化与恢复', () => {
     expect(params.get('q')).toBe('博丽灵梦');
     expect(params.get('status')).toBe('ongoing');
     expect(params.get('progress')).toBe('reading');
+    expect(params.get('words')).toBe('medium');
     expect(params.get('translated')).toBe('1');
     expect(params.get('r18')).toBe('0');
-    expect(params.get('sort')).toBe('title-asc');
+    expect(params.get('sort')).toBe('words-desc');
     expect(params.get('pageSize')).toBe('24');
     expect(params.get('page')).toBe('3');
 
@@ -90,6 +92,7 @@ describe('文章库按 databaseId 隔离的 sessionStorage 与状态合并', () 
       query: '红魔馆',
       statusFilter: 'completed',
       progressFilter: 'done',
+      wordCountRange: 'long',
       onlyTranslated: true,
       showR18: true,
       sortMode: 'recent',
@@ -135,6 +138,7 @@ describe('文章库按 databaseId 隔离的 sessionStorage 与状态合并', () 
       query: '秘封',
       statusFilter: 'ongoing',
       progressFilter: 'unread',
+      wordCountRange: 'short',
       onlyTranslated: false,
       showR18: false,
       sortMode: 'recent',

@@ -2,11 +2,16 @@ import {
   type BlockedDisplayMode,
   evaluateWorkBlockStatus,
   type FilterKind,
+  filterByWordCountRange,
   filterTags,
   type SearchItem,
   type SearchPersonRef,
+  sortByWordCount,
   summarizeBlockedCounts,
+  sumWordCounts,
+  WORD_COUNT_RANGES,
   type WorkBlockStatus,
+  type WordCountRange,
 } from '@tpr/core';
 import { isR18Tag } from '@tpr/schema';
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -16,6 +21,7 @@ import { useReportRouteLoading } from '../components/motion/RouteLoadingContext.
 import { BlockedHiddenEmptyState } from '../components/work/BlockedWorkState.js';
 import { useServices } from '../context.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
+import { useWordCounts } from '../library/useWordCounts.js';
 import { canonicalPath } from '../motion/interaction.js';
 import { useDelayedFlag } from '../motion/useDelayedFlag.js';
 import { useLocalFlash } from '../motion/useLocalEnter.js';
@@ -37,6 +43,8 @@ import { normalizeSelectedTags, toggleSelectedTag } from '../search/tags.js';
 import { useSearch } from '../search/useSearch.js';
 import { useSettingsContext } from '../settings/SettingsProvider.js';
 
+type SearchSortMode = 'relevance' | 'words-asc' | 'words-desc';
+
 const FILTERS: ReadonlyArray<{ value: FilterKind; label: string }> = [
   { value: 'all', label: '全部' },
   { value: 'short', label: '短篇' },
@@ -55,6 +63,8 @@ export function SearchPage() {
   const [applyBlocklist, setApplyBlocklist] = useState(true);
   const [displayModeOverride, setDisplayModeOverride] = useState<BlockedDisplayMode | null>(null);
   const [viewMode, setViewMode] = useState<SearchViewMode>('list');
+  const [wordCountRange, setWordCountRange] = useState<WordCountRange>('all');
+  const [sortMode, setSortMode] = useState<SearchSortMode>('relevance');
   const displayMode = displayModeOverride ?? settings.blockedDisplayMode;
   const search = useSearch(services, libraryStatus === 'ready');
   const [params, setParams] = useSearchParams();
@@ -397,10 +407,61 @@ export function SearchPage() {
     return { visibleItems, statusByKey, blockedCount, blockedByR18Count };
   }, [search.items, snapshot, applyBlocklist, blocklist.idSet, settings.showR18, displayMode]);
 
+  const needsWordCounts =
+    wordCountRange !== 'all' || sortMode === 'words-asc' || sortMode === 'words-desc';
+
+  const resultArticleIds = useMemo(() => {
+    if (!needsWordCounts || !snapshot) return [] as string[];
+    const ids: string[] = [];
+    for (const item of evaluatedSearch.visibleItems) {
+      if (item.kind === 'article') {
+        ids.push(item.id);
+      } else if (item.kind === 'series') {
+        const series = snapshot.maps.series.get(item.id);
+        if (series) ids.push(...series.articleIds);
+      }
+    }
+    return ids;
+  }, [needsWordCounts, evaluatedSearch.visibleItems, snapshot]);
+
+  const { counts: wordCounts, loading: wordCountsLoading } = useWordCounts(
+    resultArticleIds,
+    needsWordCounts,
+  );
+
+  const displayedItems = useMemo(() => {
+    if (!needsWordCounts || !snapshot) return evaluatedSearch.visibleItems;
+    const itemWordCount = (item: SearchItem): number | undefined => {
+      if (item.kind === 'article') return wordCounts.get(item.id);
+      if (item.kind === 'series') {
+        const series = snapshot.maps.series.get(item.id);
+        return series ? sumWordCounts(series.articleIds, wordCounts) : undefined;
+      }
+      return undefined;
+    };
+    const ranged =
+      wordCountRange === 'all' || wordCountsLoading
+        ? evaluatedSearch.visibleItems
+        : filterByWordCountRange(evaluatedSearch.visibleItems, wordCountRange, itemWordCount);
+    if (sortMode === 'words-asc') return sortByWordCount(ranged, 'asc', itemWordCount);
+    if (sortMode === 'words-desc') return sortByWordCount(ranged, 'desc', itemWordCount);
+    return ranged;
+  }, [
+    needsWordCounts,
+    evaluatedSearch.visibleItems,
+    snapshot,
+    sortMode,
+    wordCountRange,
+    wordCounts,
+    wordCountsLoading,
+  ]);
+
   const resetSearch = () => {
     changeQuery('');
     changeTags([]);
     search.setFilter('all');
+    setWordCountRange('all');
+    setSortMode('relevance');
     setActivePerson(null);
     setDisplayModeOverride(null);
   };
@@ -468,7 +529,7 @@ export function SearchPage() {
               onClick={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
               onFocus={() => setFocused(true)}
               onBlur={() => window.setTimeout(() => setFocused(false), 120)}
-              placeholder="搜索标题、正文、作者、译者，或输入 # 联想标签…"
+              placeholder="搜索标题、正文、作者、译者，输入 # 筛选或 -# 临时排除标签…"
               role="combobox"
               aria-label="搜索关键词"
               aria-autocomplete="list"
@@ -526,9 +587,13 @@ export function SearchPage() {
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--tpr-border-soft)] bg-[var(--tpr-bg)] px-3.5 py-2 text-[12px] text-[var(--tpr-muted)]">
                 <div className="flex min-w-0 items-center gap-2">
                   <span className="tpr-font-mono-num font-semibold text-[var(--tpr-accent-text)]">
-                    #{suggestion.fragment}
+                    {suggestion.exclude ? `-#${suggestion.fragment}` : `#${suggestion.fragment}`}
                   </span>
-                  <span>已按角色、剧情与状态标签实时联想</span>
+                  <span>
+                    {suggestion.exclude
+                      ? '临时排除标签（仅本次搜索生效，不改动全局屏蔽）'
+                      : '已按角色、剧情与状态标签实时联想 · 支持 -#标签名 临时排除'}
+                  </span>
                 </div>
                 <div className="tpr-font-mono-num flex items-center gap-2 text-[11px]">
                   <span className="rounded border border-[var(--tpr-border)] bg-[var(--tpr-surface)] px-1.5 py-0.5">
@@ -836,6 +901,15 @@ export function SearchPage() {
                 </span>
               </span>
               <span className="inline-flex items-center gap-1.5">
+                <kbd className="tpr-font-mono-num rounded border border-[var(--tpr-border)] bg-[var(--tpr-surface)] px-1.5 py-0.5 text-[11px] text-[var(--tpr-accent-text)]">
+                  -#
+                </kbd>
+                <span>
+                  输入 <strong className="font-semibold text-[var(--tpr-fg)]">-#标签名</strong>{' '}
+                  临时排除指定标签（不改动全局屏蔽列表）
+                </span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
                 <span className="h-1.5 w-1.5 rounded-full bg-[var(--tpr-accent)]" />
                 <span>已选多个标签默认按「同时包含」交集缩小范围</span>
               </span>
@@ -863,8 +937,13 @@ export function SearchPage() {
                     ref={countRef}
                     className="tpr-font-mono-num text-[14.5px] font-semibold text-[var(--tpr-fg)]"
                   >
-                    找到 {evaluatedSearch.visibleItems.length} 条结果
+                    {wordCountRange !== 'all' && !wordCountsLoading
+                      ? `筛选后 ${displayedItems.length} / 共 ${evaluatedSearch.visibleItems.length} 条结果`
+                      : `找到 ${evaluatedSearch.visibleItems.length} 条结果`}
                   </span>
+                  {wordCountsLoading ? (
+                    <span className="text-[12px] text-[var(--tpr-muted)]">正在统计字数…</span>
+                  ) : null}
                   {evaluatedSearch.blockedCount > 0 ? (
                     <span className="tpr-stats-chip-blocked">
                       <span>
@@ -878,60 +957,135 @@ export function SearchPage() {
               )}
             </div>
 
-            <fieldset className="tpr-seg-group border-0" aria-label="切换结果视图">
-              <button
-                type="button"
-                aria-pressed={viewMode === 'list'}
-                onClick={() => setViewMode('list')}
-                className={`tpr-seg-btn flex items-center gap-1.5 ${viewMode === 'list' ? 'is-active' : ''}`}
-              >
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative flex items-center">
+                <label htmlFor="search-word-range" className="sr-only">
+                  按字数区间筛选
+                </label>
+                <select
+                  id="search-word-range"
+                  value={wordCountRange}
+                  onChange={(event) => setWordCountRange(event.target.value as WordCountRange)}
+                  aria-label="按字数区间筛选"
+                  className="tpr-paper-select min-h-[32px] text-[12.5px]"
+                >
+                  {WORD_COUNT_RANGES.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
                 <svg
-                  className="h-3.5 w-3.5"
+                  className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-[var(--tpr-muted)]"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
-                  strokeWidth="1.85"
+                  strokeWidth="1.8"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   aria-hidden="true"
                 >
-                  <line x1="8" y1="6" x2="21" y2="6" />
-                  <line x1="8" y1="12" x2="21" y2="12" />
-                  <line x1="8" y1="18" x2="21" y2="18" />
-                  <circle cx="4" cy="6" r="1" />
-                  <circle cx="4" cy="12" r="1" />
-                  <circle cx="4" cy="18" r="1" />
+                  <polyline points="6 9 12 15 18 9" />
                 </svg>
-                <span>列表</span>
-              </button>
-              <button
-                type="button"
-                aria-pressed={viewMode === 'grid'}
-                onClick={() => setViewMode('grid')}
-                className={`tpr-seg-btn flex items-center gap-1.5 ${viewMode === 'grid' ? 'is-active' : ''}`}
-              >
+              </div>
+
+              <div className="relative flex items-center">
+                <label htmlFor="search-sort" className="sr-only">
+                  结果排序方式
+                </label>
+                <select
+                  id="search-sort"
+                  value={sortMode}
+                  onChange={(event) => setSortMode(event.target.value as SearchSortMode)}
+                  aria-label="结果排序方式"
+                  className="tpr-paper-select min-h-[32px] text-[12.5px]"
+                >
+                  <option value="relevance">默认相关度</option>
+                  <option value="words-asc">字数从少到多</option>
+                  <option value="words-desc">字数从多到少</option>
+                </select>
                 <svg
-                  className="h-3.5 w-3.5"
+                  className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-[var(--tpr-muted)]"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
-                  strokeWidth="1.85"
+                  strokeWidth="1.8"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   aria-hidden="true"
                 >
-                  <rect x="3" y="3" width="7.5" height="7.5" rx="1.5" />
-                  <rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5" />
-                  <rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5" />
-                  <rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5" />
+                  <polyline points="6 9 12 15 18 9" />
                 </svg>
-                <span>网格</span>
-              </button>
-            </fieldset>
+              </div>
+
+              <fieldset className="tpr-seg-group border-0" aria-label="切换结果视图">
+                <button
+                  type="button"
+                  aria-pressed={viewMode === 'list'}
+                  onClick={() => setViewMode('list')}
+                  className={`tpr-seg-btn flex items-center gap-1.5 ${viewMode === 'list' ? 'is-active' : ''}`}
+                >
+                  <svg
+                    className="h-3.5 w-3.5"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.85"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <line x1="8" y1="6" x2="21" y2="6" />
+                    <line x1="8" y1="12" x2="21" y2="12" />
+                    <line x1="8" y1="18" x2="21" y2="18" />
+                    <circle cx="4" cy="6" r="1" />
+                    <circle cx="4" cy="12" r="1" />
+                    <circle cx="4" cy="18" r="1" />
+                  </svg>
+                  <span>列表</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={viewMode === 'grid'}
+                  onClick={() => setViewMode('grid')}
+                  className={`tpr-seg-btn flex items-center gap-1.5 ${viewMode === 'grid' ? 'is-active' : ''}`}
+                >
+                  <svg
+                    className="h-3.5 w-3.5"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.85"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <rect x="3" y="3" width="7.5" height="7.5" rx="1.5" />
+                    <rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5" />
+                    <rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5" />
+                    <rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5" />
+                  </svg>
+                  <span>网格</span>
+                </button>
+              </fieldset>
+            </div>
           </div>
 
           {showDelayedResultSkeleton ? (
             <SearchResultsSkeleton viewMode={viewMode} count={3} />
+          ) : displayedItems.length === 0 ? (
+            <div className="tpr-paper-card flex flex-col items-center gap-3 px-6 py-10 text-center">
+              <p className="m-0 text-[14px] text-[var(--tpr-muted)]">
+                当前字数区间下没有符合条件的检索结果。
+              </p>
+              <button
+                type="button"
+                onClick={() => setWordCountRange('all')}
+                className="tpr-btn-secondary-accent min-h-[34px] px-3.5 text-[12.5px]"
+              >
+                清除字数筛选
+              </button>
+            </div>
           ) : (
             <div
               className={resultsEntering ? 'tpr-search-results-entering' : undefined}
@@ -942,7 +1096,7 @@ export function SearchPage() {
               }}
             >
               <SearchResults
-                items={evaluatedSearch.visibleItems}
+                items={displayedItems}
                 snapshot={snapshot}
                 viewMode={viewMode}
                 onPersonSelect={selectPerson}
