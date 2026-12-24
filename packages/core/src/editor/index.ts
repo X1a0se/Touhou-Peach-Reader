@@ -22,9 +22,20 @@ import {
   tagIdFor,
 } from '@tpr/schema';
 import type { Library } from '../db/library.js';
-import { writeImageBlob } from '../db/sql/store.js';
+import { readImageByteSizes, writeImageBlob } from '../db/sql/store.js';
+import {
+  type AuthorMergeImpact,
+  applyBatchArticleEdit,
+  applyBatchDeleteArticles,
+  type BatchArticleEditPatch,
+  type BatchArticleEditResult,
+  findOrphanImages,
+  mergeAuthors as mergeAuthorsInDb,
+  type OrphanImagesReport,
+} from './maintenance.js';
 
 export * from './document-import.js';
+export * from './maintenance.js';
 
 export interface ArticleDraft {
   id?: string;
@@ -95,12 +106,21 @@ export interface ImageDraft {
 export interface Editor {
   saveArticle(draft: ArticleDraft): Promise<string>;
   deleteArticle(id: string): Promise<void>;
+  /** 批量编辑多篇文章的标签、作者/译者或所属系列；单次事务落盘。 */
+  batchEditArticles(
+    articleIds: readonly string[],
+    patch: BatchArticleEditPatch,
+  ): Promise<BatchArticleEditResult>;
+  /** 批量删除多篇文章，同步清理系列目录与精选推荐。 */
+  batchDeleteArticles(articleIds: readonly string[]): Promise<number>;
   saveSeries(draft: SeriesDraft): Promise<string>;
   deleteSeries(id: string): Promise<void>;
   /** 按显式清单把系列当前值写到文章上；返回实际改动条数。 */
   applySeriesMetaSync(seriesId: string, items: readonly SeriesMetaSyncItem[]): Promise<number>;
   saveAuthor(draft: AuthorDraft): Promise<string>;
   deleteAuthor(id: string): Promise<void>;
+  /** 将 sourceId 合并到 targetId：主名与别名并入 target.aliases，改写全库文章/系列引用后删除源作者。 */
+  mergeAuthors(sourceId: string, targetId: string): Promise<AuthorMergeImpact>;
   saveTag(draft: TagDraft): Promise<string>;
   deleteTag(id: string): Promise<void>;
   /** 把同类别的一个或多个标签合并到目标标签；目标 id 不变，源标签被删除 */
@@ -108,6 +128,10 @@ export interface Editor {
   saveImage(draft: ImageDraft): Promise<string>;
   updateImage(id: string, patch: { kind?: ImageKind; caption?: string }): Promise<void>;
   deleteImage(id: string): Promise<void>;
+  /** 批量删除多张图片并清理可能残留的引用。 */
+  deleteImages(ids: readonly string[]): Promise<number>;
+  /** 扫描当前数据库中未被任何文章/系列封面、插图或正文内嵌图引用的图片。 */
+  scanOrphanImages(): Promise<OrphanImagesReport>;
   saveFeatured(
     targetType: 'article' | 'series',
     targetId: string,
@@ -322,6 +346,33 @@ export function createEditor(platform: Platform, library: Library): Editor {
       });
     },
 
+    async batchEditArticles(articleIds, patch) {
+      let result: BatchArticleEditResult = { updatedCount: 0, updatedIds: [] };
+      await library.applyEdit((db) => {
+        const outcome = applyBatchArticleEdit(db, articleIds, patch, now());
+        Object.assign(db, {
+          articles: outcome.db.articles,
+          series: outcome.db.series,
+        });
+        result = outcome.result;
+      });
+      return result;
+    },
+
+    async batchDeleteArticles(articleIds) {
+      let deletedCount = 0;
+      await library.applyEdit((db) => {
+        const outcome = applyBatchDeleteArticles(db, articleIds, now());
+        Object.assign(db, {
+          articles: outcome.db.articles,
+          series: outcome.db.series,
+          featured: outcome.db.featured,
+        });
+        deletedCount = outcome.deletedCount;
+      });
+      return deletedCount;
+    },
+
     async saveSeries(draft) {
       const title = requireTitle(draft.title, '系列');
       const id = draft.id ?? newSeriesId();
@@ -476,6 +527,27 @@ export function createEditor(platform: Platform, library: Library): Editor {
           series.authorIds = series.authorIds.filter((authorId) => authorId !== id);
         }
       });
+    },
+
+    async mergeAuthors(sourceId, targetId) {
+      let impact: AuthorMergeImpact = {
+        articleCount: 0,
+        seriesCount: 0,
+        articleAuthorRefs: 0,
+        articleTranslatorRefs: 0,
+        seriesAuthorRefs: 0,
+        seriesTranslatorRefs: 0,
+      };
+      await library.applyEdit((db) => {
+        const outcome = mergeAuthorsInDb(db, sourceId, targetId, now());
+        Object.assign(db, {
+          authors: outcome.db.authors,
+          articles: outcome.db.articles,
+          series: outcome.db.series,
+        });
+        impact = outcome.impact;
+      });
+      return impact;
     },
 
     async saveTag(draft) {
@@ -676,6 +748,50 @@ export function createEditor(platform: Platform, library: Library): Editor {
           }
         }
       });
+    },
+
+    async deleteImages(ids) {
+      const targetSet = new Set(ids.map(trim).filter(Boolean));
+      if (targetSet.size === 0) return 0;
+      let deletedCount = 0;
+      await library.applyEdit((db) => {
+        const before = db.images.length;
+        db.images = db.images.filter((image) => !targetSet.has(image.id));
+        deletedCount = before - db.images.length;
+        if (deletedCount === 0) return;
+        for (const article of db.articles) {
+          if (article.coverImageId && targetSet.has(article.coverImageId)) {
+            delete article.coverImageId;
+          }
+          if (article.illustrationImageIds !== undefined) {
+            article.illustrationImageIds = article.illustrationImageIds.filter(
+              (imageId) => !targetSet.has(imageId),
+            );
+          }
+        }
+        for (const series of db.series) {
+          if (series.coverImageId && targetSet.has(series.coverImageId)) {
+            delete series.coverImageId;
+          }
+          if (series.illustrationImageIds !== undefined) {
+            series.illustrationImageIds = series.illustrationImageIds.filter(
+              (imageId) => !targetSet.has(imageId),
+            );
+          }
+        }
+      });
+      return deletedCount;
+    },
+
+    async scanOrphanImages() {
+      const loaded = current();
+      const snapshot = library.snapshot();
+      if (!snapshot) throw new Error('尚未打开数据库，无法扫描');
+      const [articleContents, imageByteSizes] = await Promise.all([
+        loaded.contents.readMany(snapshot.articles.map((article) => article.id)),
+        readImageByteSizes(platform, loaded.dir),
+      ]);
+      return findOrphanImages(snapshot, { articleContents, imageByteSizes });
     },
 
     async saveFeatured(targetType, targetId, recommendations) {

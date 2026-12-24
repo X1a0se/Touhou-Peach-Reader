@@ -1,10 +1,10 @@
-import type { DBSnapshot, Editor } from '@tpr/core';
+import type { DBSnapshot, Editor, OrphanImagesReport } from '@tpr/core';
 import { sortByUpdatedAtDesc } from '@tpr/core';
 import type { CreditsEntry, ImageKind, Recommendation } from '@tpr/schema';
-import { useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useServices } from '../../context.js';
 import { filterByQuery, joinSearchParts } from '../../editor/filter.js';
-import { prepareImageUpload, uploadNotice } from '../../editor/image-upload.js';
+import { formatBytes, prepareImageUpload, uploadNotice } from '../../editor/image-upload.js';
 import { useRecent } from '../../editor/RecentProvider.js';
 import { useDraftAutosave, useDraftBox, useDraftStore } from '../../editor/useDraft.js';
 import { imageSource } from '../../lib/images.js';
@@ -16,7 +16,7 @@ import { FeaturedTargetPicker } from '../FeaturedTargetPicker.js';
 import { ImageFilePicker } from '../ImageFilePicker.js';
 import { ListSearchInput } from '../ListSearchInput.js';
 import { RecommendationList } from '../Recommendation.js';
-import { Field, IMAGE_KIND_LABEL, type Run, useFocusJump } from './shared.js';
+import { errorText, Field, IMAGE_KIND_LABEL, type Run, useFocusJump } from './shared.js';
 
 const IMAGE_KINDS: ImageKind[] = ['cover', 'illustration', 'captioned', 'other'];
 
@@ -43,10 +43,62 @@ export function ImagesPanel({
   const [listQuery, setListQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(snapshot.images[0]?.id ?? null);
   const [drafts, setDrafts] = useState<Record<string, { kind: ImageKind; caption: string }>>({});
+  const [scanningOrphans, setScanningOrphans] = useState(false);
+  const [cleaningOrphans, setCleaningOrphans] = useState(false);
+  const [orphanReport, setOrphanReport] = useState<OrphanImagesReport | null>(null);
+  const [scanNotice, setScanNotice] = useState<{ kind: 'info' | 'danger'; text: string } | null>(
+    null,
+  );
   const loaded = services.library.current();
   const reduced = useReducedMotion(settings.reduceMotion);
   const toUrl = (image: { id: string; file: string }) =>
     loaded ? imageSource(services.platform, loaded.dir, image) : '';
+
+  const scanOrphans = async (): Promise<void> => {
+    if (scanningOrphans) return;
+    setScanningOrphans(true);
+    setScanNotice(null);
+    try {
+      const report = await editor.scanOrphanImages();
+      if (report.orphans.length === 0) {
+        setScanNotice({
+          kind: 'info',
+          text: `扫描完成（共检查 ${snapshot.images.length} 张图片、${report.scannedArticles} 篇文章正文）：未发现未使用图片。`,
+        });
+      } else {
+        setOrphanReport(report);
+      }
+    } catch (cause) {
+      setScanNotice({ kind: 'danger', text: `扫描未使用图片失败：${errorText(cause)}` });
+    } finally {
+      setScanningOrphans(false);
+    }
+  };
+
+  const cleanOrphans = async (ids: readonly string[], estimatedBytes: number): Promise<void> => {
+    if (ids.length === 0 || cleaningOrphans) return;
+    setCleaningOrphans(true);
+    let deletedCount = 0;
+    try {
+      const ok = await run(
+        async () => {
+          deletedCount = await editor.deleteImages(ids);
+          recent.forget([...ids]);
+        },
+        () => `已清理 ${deletedCount} 张未使用图片（约释放 ${formatBytes(estimatedBytes)}）`,
+        { kind: 'notice', id: 'clean-orphan-images' },
+      );
+      if (ok) {
+        setOrphanReport(null);
+        setScanNotice(null);
+        if (selectedId && ids.includes(selectedId)) {
+          setSelectedId(null);
+        }
+      }
+    } finally {
+      setCleaningOrphans(false);
+    }
+  };
 
   const baseImages = recent.order(
     'image',
@@ -116,8 +168,41 @@ export function ImagesPanel({
                 图片直接写入 .tpr 数据库，不经过草稿箱；支持封面、插图、配图与其他用途分类
               </p>
             </div>
-            <CompressImagesSwitch compact />
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                className="tpr-btn-secondary-accent min-h-[32px] px-3 text-[12.5px]"
+                disabled={scanningOrphans || snapshot.images.length === 0}
+                onClick={() => void scanOrphans()}
+              >
+                <svg
+                  className="h-[14px] w-[14px]"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="11" cy="11" r="8" />
+                  <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                </svg>
+                <span>{scanningOrphans ? '扫描中…' : '扫描未使用图片'}</span>
+              </button>
+              <CompressImagesSwitch compact />
+            </div>
           </div>
+
+          {scanNotice ? (
+            <div
+              className={`tpr-status-banner py-2 text-[12.5px] ${
+                scanNotice.kind === 'danger' ? 'tpr-status-banner--danger' : ''
+              }`}
+            >
+              <span>{scanNotice.text}</span>
+            </div>
+          ) : null}
 
           <ImageFilePicker file={file} disabled={busy || !settingsReady} onChange={setFile} />
 
@@ -318,6 +403,228 @@ export function ImagesPanel({
                 请在左侧选择一张图片进行编辑。
               </p>
             )}
+          </div>
+        </div>
+      </div>
+
+      {orphanReport ? (
+        <OrphanImagesDialog
+          report={orphanReport}
+          toUrl={toUrl}
+          busy={cleaningOrphans}
+          onCancel={() => setOrphanReport(null)}
+          onConfirm={(ids, bytes) => void cleanOrphans(ids, bytes)}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function OrphanImagesDialog({
+  report,
+  toUrl,
+  busy,
+  onCancel,
+  onConfirm,
+}: {
+  report: OrphanImagesReport;
+  toUrl: (image: { id: string; file: string }) => string;
+  busy: boolean;
+  onCancel(): void;
+  onConfirm(ids: string[], bytes: number): void;
+}) {
+  const titleId = useId();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [selected, setSelected] = useState<Set<string>>(
+    () => new Set(report.orphans.map((item) => item.image.id)),
+  );
+
+  useEffect(() => {
+    panelRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape' && !busy) onCancel();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [busy, onCancel]);
+
+  const toggle = (id: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const selectedItems = report.orphans.filter((item) => selected.has(item.image.id));
+  const selectedBytes = selectedItems.reduce((sum, item) => sum + item.bytes, 0);
+  const hasEstimatedSelected = selectedItems.some((item) => item.estimated);
+
+  return (
+    <div className="tpr-dialog-mask tpr-dialog-backdrop">
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        className="tpr-dialog-panel tpr-paper-dialog max-w-[640px] outline-none"
+      >
+        <div className="flex items-start justify-between gap-3 border-b border-[var(--tpr-border-soft)] bg-[var(--tpr-surface)] px-5 py-4">
+          <div className="flex min-w-0 flex-col gap-1">
+            <p className="tpr-font-mono-num m-0 text-[11px] font-semibold tracking-[0.1em] text-[var(--tpr-meta)] uppercase">
+              ORPHAN IMAGE CLEANUP
+            </p>
+            <h2
+              id={titleId}
+              className="tpr-font-display m-0 text-[18px] font-bold text-[var(--tpr-fg)]"
+            >
+              发现 {report.orphans.length} 张未使用图片
+            </h2>
+            <p className="m-0 text-[12.5px] text-[var(--tpr-muted)]">
+              已检查全库文章/系列封面、插图及 {report.scannedArticles} 篇文章正文内嵌引用。共可释放{' '}
+              <strong className="tpr-font-mono-num text-[var(--tpr-fg)]">
+                {report.hasEstimated ? '约 ' : ''}
+                {formatBytes(report.totalBytes)}
+              </strong>
+              。
+            </p>
+          </div>
+          <button
+            type="button"
+            className="tpr-btn-icon-only shrink-0"
+            aria-label="关闭未使用图片弹窗"
+            disabled={busy}
+            onClick={onCancel}
+          >
+            <svg
+              className="h-4 w-4"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--tpr-border-soft)] bg-[var(--tpr-surface-warm)] px-5 py-2 text-[12px]">
+          <span className="tpr-font-mono-num text-[var(--tpr-fg-2)]">
+            已勾选 {selectedItems.length} / {report.orphans.length} 张 · 预计释放{' '}
+            {hasEstimatedSelected ? '约 ' : ''}
+            {formatBytes(selectedBytes)}
+          </span>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              className="cursor-pointer border-0 bg-transparent p-0 text-[12px] text-[var(--tpr-muted)] hover:text-[var(--tpr-fg)] hover:underline"
+              onClick={() => setSelected(new Set(report.orphans.map((item) => item.image.id)))}
+            >
+              全选
+            </button>
+            <button
+              type="button"
+              className="cursor-pointer border-0 bg-transparent p-0 text-[12px] text-[var(--tpr-muted)] hover:text-[var(--tpr-fg)] hover:underline"
+              onClick={() =>
+                setSelected((prev) => {
+                  const next = new Set<string>();
+                  for (const item of report.orphans) {
+                    if (!prev.has(item.image.id)) next.add(item.image.id);
+                  }
+                  return next;
+                })
+              }
+            >
+              反选
+            </button>
+            <button
+              type="button"
+              className="cursor-pointer border-0 bg-transparent p-0 text-[12px] text-[var(--tpr-muted)] hover:text-[var(--tpr-fg)] hover:underline"
+              onClick={() => setSelected(new Set())}
+            >
+              全不选
+            </button>
+          </div>
+        </div>
+
+        <div className="flex max-h-[360px] flex-col divide-y divide-[var(--tpr-border-soft)] overflow-y-auto bg-[var(--tpr-bg)]">
+          {report.orphans.map((item) => {
+            const checked = selected.has(item.image.id);
+            return (
+              <label
+                key={item.image.id}
+                className="flex cursor-pointer items-center gap-3 px-5 py-2.5 transition-colors hover:bg-[var(--tpr-surface-warm)]"
+              >
+                <input
+                  type="checkbox"
+                  className="tpr-checkbox h-4 w-4 shrink-0"
+                  checked={checked}
+                  onChange={() => toggle(item.image.id)}
+                />
+                <div className="flex h-11 w-14 shrink-0 items-center justify-center overflow-hidden rounded border border-[var(--tpr-border)] bg-[var(--tpr-surface)] p-0.5">
+                  <img
+                    src={toUrl(item.image)}
+                    alt={item.image.caption ?? item.image.file}
+                    className="max-h-full max-w-full object-contain"
+                  />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <span className="tpr-truncate tpr-font-mono-num text-[12.5px] font-medium text-[var(--tpr-fg)]">
+                      {item.image.file}
+                    </span>
+                    <span className="tpr-badge-oneshot h-[19px] shrink-0 px-1.5 text-[10.5px]">
+                      {IMAGE_KIND_LABEL[item.image.kind]}
+                    </span>
+                  </div>
+                  <p className="tpr-truncate m-0 mt-0.5 text-[11.5px] text-[var(--tpr-muted)]">
+                    {item.image.caption || '无图注'}
+                  </p>
+                </div>
+                <span className="tpr-font-mono-num shrink-0 text-[12px] text-[var(--tpr-fg-2)]">
+                  {item.estimated ? '约 ' : ''}
+                  {formatBytes(item.bytes)}
+                </span>
+              </label>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center justify-between gap-3 border-t border-[var(--tpr-border)] bg-[var(--tpr-surface)] px-5 py-3.5">
+          <span className="text-[12px] text-[var(--tpr-warn-fg)]">
+            清理后将永久删除所选图片，此操作不可撤销。
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              className="tpr-btn-ghost min-h-[34px] px-3 text-[12.5px]"
+              disabled={busy}
+              onClick={onCancel}
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              className="tpr-btn-danger-solid min-h-[34px] px-4 text-[12.5px]"
+              disabled={selectedItems.length === 0 || busy}
+              onClick={() =>
+                onConfirm(
+                  selectedItems.map((item) => item.image.id),
+                  selectedBytes,
+                )
+              }
+            >
+              {busy ? '清理中…' : `清理所选图片（${selectedItems.length}）`}
+            </button>
           </div>
         </div>
       </div>

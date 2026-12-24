@@ -70,6 +70,11 @@ function EditorPageBody() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [activeHit, setActiveHit] = useState(0);
   const [focus, setFocus] = useState<{ kind: EditorKind; id: string; token: number } | null>(null);
+  const [batchRequest, setBatchRequest] = useState<{
+    seriesId?: string;
+    articleIds: string[];
+    token: number;
+  } | null>(null);
   const reduced = useReducedMotion(useSettingsContext().settings.reduceMotion);
   const receiptSeq = useRef(0);
   const [receiptEvent, setReceiptEvent] = useState<EditorEnter | null>(null);
@@ -204,6 +209,19 @@ function EditorPageBody() {
     setError(null);
     setNotice(null);
     setFocus({ kind: 'series', id, token: Date.now() });
+  };
+
+  const batchEditSeriesArticles = (seriesId: string): void => {
+    const series = snapshot.maps.series.get(seriesId);
+    if (!series) return;
+    const validIds = series.articleIds.filter((id) => snapshot.maps.articles.has(id));
+    if (validIds.length === 0) return;
+    setTab('articles');
+    setQuery('');
+    setSearchOpen(false);
+    setError(null);
+    setNotice(null);
+    setBatchRequest({ seriesId, articleIds: validIds, token: Date.now() });
   };
 
   const tabCount = (key: EditorTab): number => {
@@ -474,6 +492,7 @@ function EditorPageBody() {
             editor={services.editor}
             visibleIds={search ? search.ids.articles : null}
             focus={focus?.kind === 'articles' ? focus : null}
+            batchRequest={batchRequest}
             onOpenSeries={openSeriesFromArticle}
           />
         ) : null}
@@ -485,6 +504,7 @@ function EditorPageBody() {
             visibleIds={search ? search.ids.series : null}
             focus={focus?.kind === 'series' ? focus : null}
             onOpenArticle={openArticleFromSeries}
+            onBatchEditSeries={batchEditSeriesArticles}
           />
         ) : null}
         {tab === 'authors' ? (
