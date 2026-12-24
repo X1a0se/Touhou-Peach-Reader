@@ -8,6 +8,11 @@ import {
   TagsPanel,
 } from '../components/editor/AuthorsAndTagsPanels.js';
 import {
+  BatchImportDialog,
+  type BatchImportMode,
+  type BatchImportResult,
+} from '../components/editor/BatchImportDialog.js';
+import {
   type CreditsDraftPayload,
   CreditsPanel,
   type FeaturedDraftPayload,
@@ -70,6 +75,10 @@ function EditorPageBody() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [activeHit, setActiveHit] = useState(0);
   const [focus, setFocus] = useState<{ kind: EditorKind; id: string; token: number } | null>(null);
+  const [batchImport, setBatchImport] = useState<{
+    mode: BatchImportMode;
+    seriesId?: string;
+  } | null>(null);
   const reduced = useReducedMotion(useSettingsContext().settings.reduceMotion);
   const receiptSeq = useRef(0);
   const [receiptEvent, setReceiptEvent] = useState<EditorEnter | null>(null);
@@ -204,6 +213,37 @@ function EditorPageBody() {
     setError(null);
     setNotice(null);
     setFocus({ kind: 'series', id, token: Date.now() });
+  };
+
+  const openBatchImport = (opts?: { mode?: BatchImportMode; seriesId?: string }): void => {
+    setError(null);
+    setNotice(null);
+    setBatchImport({
+      mode: opts?.mode ?? 'files',
+      ...(opts?.seriesId ? { seriesId: opts.seriesId } : {}),
+    });
+  };
+
+  const handleBatchImportComplete = (result: BatchImportResult): void => {
+    setBatchImport(null);
+    const imgText = result.imageCount > 0 ? `、${result.imageCount} 张内嵌插图` : '';
+    const seriesText = result.seriesTitle ? `，并按序加入系列《${result.seriesTitle}》` : '';
+    setNotice(`批量导入完成：已创建 ${result.createdCount} 篇文章${imgText}${seriesText}`);
+    receiptSeq.current += 1;
+    setReceiptEvent(
+      editorEnter(
+        'notice',
+        result.seriesId ?? result.firstArticleId ?? 'batch',
+        receiptSeq.current,
+      ),
+    );
+    if (result.seriesId) {
+      setTab('series');
+      setFocus({ kind: 'series', id: result.seriesId, token: Date.now() });
+    } else if (result.firstArticleId) {
+      setTab('articles');
+      setFocus({ kind: 'articles', id: result.firstArticleId, token: Date.now() });
+    }
   };
 
   const tabCount = (key: EditorTab): number => {
@@ -355,6 +395,28 @@ function EditorPageBody() {
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => openBatchImport({ mode: tab === 'series' ? 'split' : 'files' })}
+              className="tpr-btn-secondary-accent min-h-[34px] px-3 text-[12.5px]"
+            >
+              <svg
+                className="h-[14px] w-[14px] shrink-0"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <polyline points="14 2 14 8 20 8" />
+                <line x1="12" y1="18" x2="12" y2="12" />
+                <polyline points="9 15 12 12 15 15" />
+              </svg>
+              <span>批量导入</span>
+            </button>
             <Link
               to="/export"
               className="tpr-btn-secondary-accent min-h-[34px] px-3 text-[12.5px] no-underline"
@@ -475,6 +537,7 @@ function EditorPageBody() {
             visibleIds={search ? search.ids.articles : null}
             focus={focus?.kind === 'articles' ? focus : null}
             onOpenSeries={openSeriesFromArticle}
+            onOpenBatchImport={openBatchImport}
           />
         ) : null}
         {tab === 'series' ? (
@@ -485,6 +548,7 @@ function EditorPageBody() {
             visibleIds={search ? search.ids.series : null}
             focus={focus?.kind === 'series' ? focus : null}
             onOpenArticle={openArticleFromSeries}
+            onOpenBatchImport={openBatchImport}
           />
         ) : null}
         {tab === 'authors' ? (
@@ -533,6 +597,16 @@ function EditorPageBody() {
           />
         ) : null}
       </div>
+      {batchImport ? (
+        <BatchImportDialog
+          snapshot={snapshot}
+          editor={services.editor}
+          initialMode={batchImport.mode}
+          {...(batchImport.seriesId ? { initialSeriesId: batchImport.seriesId } : {})}
+          onClose={() => setBatchImport(null)}
+          onComplete={handleBatchImportComplete}
+        />
+      ) : null}
     </div>
   );
 }

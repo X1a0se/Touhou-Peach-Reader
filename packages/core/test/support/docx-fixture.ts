@@ -97,17 +97,18 @@ async function deflateRaw(bytes: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-/** 把若干 XML 条目压成 docx；条目名可用 DOCX_ENTRY 或任意字符串。 */
+/** 把若干 XML 或二进制条目压成 docx；条目名可用 DOCX_ENTRY、rels 或 word/media/*。 */
 export async function makeDocxEntries(
-  entries: { name: string; xml: string }[],
+  entries: Array<{ name: string; xml?: string; data?: Uint8Array; method?: 0 | 8 }>,
 ): Promise<Uint8Array> {
   const zipped: ZipFixtureEntry[] = [];
   for (const entry of entries) {
-    const raw = encoder.encode(entry.xml);
+    const raw = entry.data ?? encoder.encode(entry.xml ?? '');
+    const method = entry.method ?? 8;
     zipped.push({
       name: entry.name,
-      data: await deflateRaw(raw),
-      method: 8,
+      data: method === 8 ? await deflateRaw(raw) : raw,
+      method,
       originalSize: raw.byteLength,
     });
   }

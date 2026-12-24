@@ -91,6 +91,7 @@ export function ArticlesPanel({
   visibleIds = null,
   focus = null,
   onOpenSeries,
+  onOpenBatchImport,
 }: {
   snapshot: DBSnapshot;
   run: Run;
@@ -98,6 +99,7 @@ export function ArticlesPanel({
   visibleIds?: Set<string> | null;
   focus?: { id: string; token: number } | null;
   onOpenSeries?: (seriesId: string) => void;
+  onOpenBatchImport?: (opts?: { mode?: 'files' | 'split'; seriesId?: string }) => void;
 }) {
   const library = useLibraryContext();
   const services = useServices();
@@ -207,7 +209,7 @@ export function ArticlesPanel({
     <div className="tpr-editor-master-detail">
       {/* Left Master List Pane */}
       <aside className="tpr-editor-list-pane" aria-label="文章列表栏">
-        <div className="border-b border-[var(--tpr-border-soft)] p-3">
+        <div className="flex flex-col gap-2 border-b border-[var(--tpr-border-soft)] p-3">
           <button
             type="button"
             className="tpr-btn-primary min-h-[34px] w-full text-[13px]"
@@ -228,6 +230,30 @@ export function ArticlesPanel({
             </svg>
             <span>新建文章</span>
           </button>
+          {onOpenBatchImport ? (
+            <button
+              type="button"
+              className="tpr-btn-secondary-accent min-h-[32px] w-full text-[12.5px]"
+              onClick={() => onOpenBatchImport({ mode: 'files' })}
+            >
+              <svg
+                className="h-[14px] w-[14px]"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <polyline points="14 2 14 8 20 8" />
+                <line x1="12" y1="18" x2="12" y2="12" />
+                <polyline points="9 15 12 12 15 15" />
+              </svg>
+              <span>批量导入</span>
+            </button>
+          ) : null}
         </div>
 
         {draftNotice ? (
@@ -602,15 +628,38 @@ function ArticleForm({
     }
     setImportBusy(true);
     setImportNotice(null);
-    void importDocument(file)
-      .then((result) => {
-        setContent(result.text);
-        const notice = result.notices.length > 0 ? `；${result.notices.join('；')}` : '';
-        const size = formatBytes(result.bytes);
-        setImportNotice(
-          `已导入 ${file.name}：${result.format.toUpperCase()} · ${result.paragraphs} 段 · ${size}${notice}`,
-        );
-      })
+    void (async () => {
+      const result = await importDocument(file);
+      setContent(result.text);
+      const extras: string[] = [];
+      if (result.suggestedTitle && title.trim() === '') {
+        setTitle(result.suggestedTitle);
+        extras.push('已自动填入建议标题');
+      }
+      if (result.images && result.images.length > 0) {
+        const savedIds: string[] = [];
+        for (const image of result.images) {
+          const imageId = await services.editor.saveImage({
+            bytes: image.bytes,
+            ext: image.ext,
+            kind: 'illustration',
+            ...(image.alt ? { caption: image.alt } : {}),
+          });
+          savedIds.push(imageId);
+        }
+        if (savedIds.length > 0) {
+          await refresh();
+          setIllustrationImageIds((prev) => [...new Set([...prev, ...savedIds])]);
+          extras.push(`已提取 ${savedIds.length} 张内嵌图片并挂为文章插图`);
+        }
+      }
+      const allNotices = [...result.notices, ...extras];
+      const notice = allNotices.length > 0 ? `；${allNotices.join('；')}` : '';
+      const size = formatBytes(result.bytes);
+      setImportNotice(
+        `已导入 ${file.name}：${result.format.toUpperCase()} · ${result.paragraphs} 段 · ${size}${notice}`,
+      );
+    })()
       .catch((error: unknown) => setImportNotice(`导入失败：${errorText(error)}`))
       .finally(() => setImportBusy(false));
   };
@@ -836,7 +885,7 @@ function ArticleForm({
                   正文内容（Markdown 等宽文本域）
                 </span>
                 <span className="text-[11.5px] text-[var(--tpr-muted)]">
-                  导入的 .txt / .docx 只取纯文字（不含图片与表格样式）
+                  支持 .txt / .md / .docx；.md 自动提取首行标题，.docx 内嵌图片自动入库并挂为插图
                 </span>
               </div>
               <button
@@ -860,7 +909,7 @@ function ArticleForm({
                   <line x1="12" y1="18" x2="12" y2="12" />
                   <polyline points="9 15 12 12 15 15" />
                 </svg>
-                <span>{importBusy ? '导入中…' : '导入 .txt / .docx'}</span>
+                <span>{importBusy ? '导入中…' : '导入 .txt / .md / .docx'}</span>
               </button>
               <input
                 ref={documentInputRef}
