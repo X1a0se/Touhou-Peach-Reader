@@ -213,9 +213,23 @@ export function createFavorites(platform: Platform, databaseId: () => string | n
     const tmp = `${file}.tmp`;
     const payload =
       groups.length > 0 ? { favorites: state, favoriteGroups: groups } : { favorites: state };
-    await platform.fs.writeText(tmp, `${JSON.stringify(payload, null, 2)}\n`);
-    await platform.fs.rename(tmp, file);
-    revision += 1;
+    const text = `${JSON.stringify(payload, null, 2)}\n`;
+    const delays = [50, 150, 300];
+    let lastError: unknown;
+    for (let attempt = 0; attempt <= delays.length; attempt += 1) {
+      try {
+        await platform.fs.writeText(tmp, text);
+        await platform.fs.rename(tmp, file);
+        revision += 1;
+        return;
+      } catch (error) {
+        lastError = error;
+        const delay = delays[attempt];
+        if (delay === undefined) break;
+        await new Promise((resolve) => setTimeout(resolve, delay));
+      }
+    }
+    throw lastError;
   }
 
   async function ensureLoaded(): Promise<void> {
@@ -302,17 +316,28 @@ export function createFavorites(platform: Platform, databaseId: () => string | n
     async toggle(kind, id) {
       await ensureLoaded();
       const key = kind === 'article' ? 'articles' : 'series';
+      const prevState: FavoritesState = {
+        articles: [...state.articles],
+        series: [...state.series],
+      };
+      const prevGroups = groups.map(cloneGroup);
       const current = state[key];
-      if (current.includes(id)) {
+      const nextFav = !current.includes(id);
+      if (!nextFav) {
         state[key] = current.filter((item) => item !== id);
         removeFromAllGroups(kind, id);
-        await persist();
-        return false;
+      } else {
+        // 新加入的放最前（最近收藏在最上）
+        state[key] = [id, ...current];
       }
-      // 新加入的放最前（最近收藏在最上）
-      state[key] = [id, ...current];
-      await persist();
-      return true;
+      try {
+        await persist();
+        return nextFav;
+      } catch (error) {
+        state = prevState;
+        groups = prevGroups;
+        throw error;
+      }
     },
 
     async remove(kind, id) {

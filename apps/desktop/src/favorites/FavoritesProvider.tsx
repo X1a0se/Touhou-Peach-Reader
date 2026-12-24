@@ -59,6 +59,13 @@ export function FavoritesProvider({ children }: { children: ReactNode }) {
   const [promptNewName, setPromptNewName] = useState('');
   const [promptError, setPromptError] = useState<string | null>(null);
   const [promptBusy, setPromptBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!actionError) return;
+    const timer = window.setTimeout(() => setActionError(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [actionError]);
 
   const refresh = useCallback(() => setVersion((value) => value + 1), []);
 
@@ -88,20 +95,28 @@ export function FavoritesProvider({ children }: { children: ReactNode }) {
 
   const toggle = useCallback(
     async (kind: FavoriteKind, id: string, options?: ToggleFavoriteOptions) => {
-      await services.favorites.load();
-      const next = await services.favorites.toggle(kind, id);
-      refresh();
-      const shouldPrompt = next && options?.promptGroup !== false && !isOnFavoritesRoute();
-      if (shouldPrompt) {
-        const title =
-          kind === 'article'
-            ? (snapshot?.maps.articles.get(id)?.title ?? id)
-            : (snapshot?.maps.series.get(id)?.title ?? id);
-        setPromptNewName('');
-        setPromptError(null);
-        setPromptTarget({ kind, id, title });
+      setActionError(null);
+      try {
+        await services.favorites.load();
+        const next = await services.favorites.toggle(kind, id);
+        refresh();
+        const shouldPrompt = next && options?.promptGroup !== false && !isOnFavoritesRoute();
+        if (shouldPrompt) {
+          const title =
+            kind === 'article'
+              ? (snapshot?.maps.articles.get(id)?.title ?? id)
+              : (snapshot?.maps.series.get(id)?.title ?? id);
+          setPromptNewName('');
+          setPromptError(null);
+          setPromptTarget({ kind, id, title });
+        }
+        return next;
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : String(cause);
+        console.error('[favorites] 切换收藏状态失败', cause);
+        setActionError(`收藏操作失败：${message}`);
+        return services.favorites.isFavorite(kind, id);
       }
-      return next;
     },
     [services, refresh, snapshot],
   );
@@ -339,11 +354,31 @@ export function FavoritesProvider({ children }: { children: ReactNode }) {
     </div>
   ) : null;
 
+  const errorToast = actionError ? (
+    <div
+      role="alert"
+      className="fixed right-6 bottom-6 z-[95] flex max-w-[440px] items-center gap-3 rounded-lg border border-[var(--tpr-danger-border)] bg-[var(--tpr-danger-soft)] px-4 py-3 text-[13px] text-[var(--tpr-danger-fg)] shadow-[var(--tpr-elev-pop)]"
+    >
+      <span className="min-w-0 flex-1 break-words">{actionError}</span>
+      <button
+        type="button"
+        aria-label="关闭错误提示"
+        onClick={() => setActionError(null)}
+        className="shrink-0 border-0 bg-transparent p-0 text-[15px] leading-none text-current opacity-80 hover:opacity-100"
+      >
+        ×
+      </button>
+    </div>
+  ) : null;
+
   return (
     <FavoritesContext.Provider value={value}>
       {children}
       {promptDialog && typeof document !== 'undefined'
         ? createPortal(promptDialog, document.body)
+        : null}
+      {errorToast && typeof document !== 'undefined'
+        ? createPortal(errorToast, document.body)
         : null}
     </FavoritesContext.Provider>
   );

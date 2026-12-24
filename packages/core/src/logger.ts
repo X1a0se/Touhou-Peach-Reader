@@ -190,6 +190,7 @@ export function createLogger(platform: Platform, options: LoggerOptions = {}): L
   let currentText = '';
   let previousText = '';
   let dirty = false;
+  let persisting = false;
   let flushTimer: ReturnType<typeof setTimeout> | null = null;
   let writeChain: Promise<void> = Promise.resolve();
 
@@ -246,6 +247,7 @@ export function createLogger(platform: Platform, options: LoggerOptions = {}): L
     const snapshotPrevious = rotated ? previousText : null;
 
     return enqueueWrite(async () => {
+      persisting = true;
       try {
         await platform.fs.mkdir(logDir);
         if (snapshotPrevious !== null) {
@@ -254,6 +256,8 @@ export function createLogger(platform: Platform, options: LoggerOptions = {}): L
         await platform.fs.writeText(currentPath, snapshotCurrent);
       } catch {
         // 磁盘写入失败静默忽略，防止递归日志
+      } finally {
+        persisting = false;
       }
     });
   };
@@ -328,6 +332,11 @@ export function createLogger(platform: Platform, options: LoggerOptions = {}): L
     sessionCount += 1;
     if (level === 'error') errorCount += 1;
     else if (level === 'warn') warnCount += 1;
+
+    if (persisting) {
+      // 日志自身写盘过程中触发的 IPC 错误不再次触发落盘，避免 EACCES 时无限递归刷盘
+      return;
+    }
 
     currentText += `${formatLogEntry(entry)}\n`;
     dirty = true;

@@ -488,6 +488,102 @@
   user-select: none;
 }
 
+/* Reader-Friendly Merge Paragraph Diff & Image Conflict Preview (Solid Paper Tokens Only) */
+.tpr-merge-img-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid var(--tpr-border-soft);
+  background-color: var(--tpr-surface);
+}
+
+.tpr-diff-legend-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 9999px;
+  flex: none;
+}
+
+.tpr-diff-legend-dot.is-local {
+  background-color: var(--tpr-danger-fg);
+}
+
+.tpr-diff-legend-dot.is-incoming {
+  background-color: var(--tpr-success);
+}
+
+.tpr-diff-prose {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 340px;
+  overflow: auto;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--tpr-border-soft);
+  background-color: var(--tpr-surface);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.tpr-diff-chunk {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tpr-diff-chunk-head {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--tpr-muted);
+  padding: 2px 4px;
+}
+
+.tpr-diff-para {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+}
+
+.tpr-diff-para.is-context {
+  color: var(--tpr-muted);
+  background-color: transparent;
+  padding: 4px 10px;
+}
+
+.tpr-diff-para.is-local {
+  background-color: var(--tpr-danger-soft);
+  border: 1px solid var(--tpr-danger-border);
+  color: var(--tpr-danger-fg);
+}
+
+.tpr-diff-para.is-incoming {
+  background-color: var(--tpr-success-soft);
+  border: 1px solid var(--tpr-success-border);
+  color: var(--tpr-success);
+}
+
+.tpr-diff-para-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  margin-top: 2px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  background-color: var(--tpr-surface);
+  border: 1px solid currentColor;
+}
+
 /* Export Mode Selector Cards */
 .tpr-mode-card {
   display: flex;
