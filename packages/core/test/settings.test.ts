@@ -428,3 +428,68 @@ describe('settings: 新手引导完成标记', () => {
     expect(loaded.theme).toBe('dark');
   });
 });
+
+describe('settings: 全局 R18 显示开关', () => {
+  it('showR18-default: 默认开启，旧配置缺少该字段时回退开启', async () => {
+    const platform = createMemoryPlatform({ dataDir: '/app' });
+    expect((await createSettings(platform).load()).showR18).toBe(true);
+
+    const legacy = createMemoryPlatform({
+      dataDir: '/app',
+      files: { '/app/settings.json': '{"theme":"dark"}' },
+    });
+    expect((await createSettings(legacy).load()).showR18).toBe(true);
+  });
+
+  it('showR18-roundtrip: 关闭后持久化并在重启后保持关闭', async () => {
+    const platform = createMemoryPlatform({ dataDir: '/app' });
+    const first = createSettings(platform);
+    await first.load();
+    await first.save({ showR18: false });
+
+    const loaded = await createSettings(platform).load();
+    expect(loaded.showR18).toBe(false);
+    expect(JSON.parse(await platform.fs.readText('/app/settings.json')).showR18).toBe(false);
+  });
+
+  it('showR18-parse: 非布尔值回退默认开启，显式布尔值保留', () => {
+    expect(parseSettings({ showR18: 'no' })?.showR18).toBe(true);
+    expect(parseSettings({ showR18: 0 })?.showR18).toBe(true);
+    expect(parseSettings({ showR18: false })?.showR18).toBe(false);
+    expect(parseSettings({ showR18: true })?.showR18).toBe(true);
+  });
+});
+
+describe('settings: 被屏蔽作品展示方式（placeholder / hide）', () => {
+  it('blockedDisplayMode-default: 默认 placeholder，旧配置缺字段自动回退 placeholder', async () => {
+    const platform = createMemoryPlatform({ dataDir: '/app' });
+    expect((await createSettings(platform).load()).blockedDisplayMode).toBe('placeholder');
+
+    const legacy = createMemoryPlatform({
+      dataDir: '/app',
+      files: { '/app/settings.json': '{"theme":"dark","showR18":false}' },
+    });
+    expect((await createSettings(legacy).load()).blockedDisplayMode).toBe('placeholder');
+  });
+
+  it('blockedDisplayMode-roundtrip: 切换为 hide 后持久化，重启仍保持', async () => {
+    const platform = createMemoryPlatform({ dataDir: '/app' });
+    const first = createSettings(platform);
+    await first.load();
+    await first.save({ blockedDisplayMode: 'hide' });
+
+    const loaded = await createSettings(platform).load();
+    expect(loaded.blockedDisplayMode).toBe('hide');
+    expect(JSON.parse(await platform.fs.readText('/app/settings.json')).blockedDisplayMode).toBe(
+      'hide',
+    );
+  });
+
+  it('blockedDisplayMode-parse: 非法枚举值回退 placeholder', () => {
+    expect(parseSettings({ blockedDisplayMode: 'blur' })?.blockedDisplayMode).toBe('placeholder');
+    expect(parseSettings({ blockedDisplayMode: 'hide' })?.blockedDisplayMode).toBe('hide');
+    expect(parseSettings({ blockedDisplayMode: 'placeholder' })?.blockedDisplayMode).toBe(
+      'placeholder',
+    );
+  });
+});

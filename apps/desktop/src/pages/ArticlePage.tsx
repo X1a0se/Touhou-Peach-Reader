@@ -1,6 +1,7 @@
 import {
   countWords,
   DEFAULT_SETTINGS,
+  evaluateWorkBlockStatus,
   formatWordCount,
   getArticleNeighbors,
   getArticleView,
@@ -11,11 +12,16 @@ import {
 import { Markdown } from '@tpr/ui';
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
+import { useBlocklist } from '../blocklist/BlocklistProvider.js';
 import { DelayedSkeleton } from '../components/motion/PaperSkeletons.js';
 import { useReportRouteLoading } from '../components/motion/RouteLoadingContext.js';
+import {
+  BlockedInterceptionView,
+  TempExpandedBanner,
+} from '../components/work/BlockedWorkState.js';
 import { BookCover } from '../components/work/BookCover.js';
 import { DualTagList } from '../components/work/DualTagList.js';
-import { firstAuthorName } from '../components/work/helpers.js';
+import { firstAuthorName, formatCreators } from '../components/work/helpers.js';
 import { WorkStatusBadge } from '../components/work/WorkStatusBadge.js';
 import { useServices } from '../context.js';
 import { useFavorites } from '../favorites/FavoritesProvider.js';
@@ -97,7 +103,11 @@ export function ArticlePage() {
   const services = useServices();
   const { snapshot, status } = useLibraryContext();
   const { settings, save } = useSettingsContext();
+  const blocklist = useBlocklist();
   const favorites = useFavorites();
+  const [unlockedArticleIds, setUnlockedArticleIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const {
     ready: readingReady,
     visit: visitReading,
@@ -625,6 +635,43 @@ export function ArticlePage() {
   }
 
   const { article } = view;
+  const blockStatus = snapshot
+    ? evaluateWorkBlockStatus(article, snapshot, {
+        blockedTagIds: blocklist.idSet,
+        hideR18: !settings.showR18,
+      })
+    : null;
+  const isBlockedUnlocked = unlockedArticleIds.has(article.id);
+
+  if (blockStatus?.blocked && !isBlockedUnlocked) {
+    const creatorsText = snapshot
+      ? formatCreators(snapshot, article.authorIds, article.translatorIds)
+      : '';
+    const statusLabel = view.series
+      ? `系列 · ${view.series.title}`
+      : article.type === 'short'
+        ? '短篇'
+        : '系列章节';
+    return (
+      <div className="tpr-reader-shell flex items-center justify-center py-6">
+        <BlockedInterceptionView
+          title={article.title}
+          creators={creatorsText}
+          statusLabel={statusLabel}
+          blockStatus={blockStatus}
+          onConfirm={() =>
+            setUnlockedArticleIds((prev) => {
+              const next = new Set(prev);
+              next.add(article.id);
+              return next;
+            })
+          }
+          onBack={goBack}
+        />
+      </div>
+    );
+  }
+
   const toUrl = (image: ImageRef) =>
     loaded ? imageSource(services.platform, loaded.dir, image) : '';
   const coverUrl = view.cover ? toUrl(view.cover) : null;
@@ -674,6 +721,22 @@ export function ArticlePage() {
           style={{ width: `${livePct}%` }}
         />
       </div>
+
+      {blockStatus?.blocked && isBlockedUnlocked ? (
+        <div className="relative z-20">
+          <TempExpandedBanner
+            blockStatus={blockStatus}
+            collapseLabel="恢复屏蔽拦截"
+            onCollapse={() =>
+              setUnlockedArticleIds((prev) => {
+                const next = new Set(prev);
+                next.delete(article.id);
+                return next;
+              })
+            }
+          />
+        </div>
+      ) : null}
 
       {/* Minimal Auto-Hiding Top Bar */}
       <header

@@ -18,6 +18,7 @@ import { useServices } from '../context.js';
 import { useFavorites } from '../favorites/FavoritesProvider.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
 import { useReading } from '../reading/ReadingProvider.js';
+import { useSettingsContext } from '../settings/SettingsProvider.js';
 
 type CategoryTab = 'all' | 'article' | 'series';
 type SortKey = 'favorited' | 'lastRead' | 'progress';
@@ -150,11 +151,14 @@ export function FavoritesPage() {
   const { entries, remove, toggle } = useFavorites();
   const { snapshot } = useLibraryContext();
   const reading = useReading();
+  const { settings } = useSettingsContext();
   const loaded = services.library.current();
 
   const [activeTab, setActiveTab] = useState<CategoryTab>('all');
   const [keyword, setKeyword] = useState('');
-  const [showR18, setShowR18] = useState(true);
+  const [r18Override, setR18Override] = useState<boolean | null>(null);
+  const showR18 = r18Override ?? settings.showR18;
+  const isR18Overridden = r18Override !== null && r18Override !== settings.showR18;
   const [staleOnly, setStaleOnly] = useState(false);
   const [sortBy, setSortBy] = useState<SortKey>('favorited');
   const [viewMode, setViewMode] = useState<ViewMode>('card');
@@ -282,12 +286,12 @@ export function FavoritesPage() {
   const filtered = filterList(false);
   const wouldMatchWithR18 = !showR18 && filtered.length === 0 && filterList(true).length > 0;
 
-  const hasActiveFilters = keyword.trim().length > 0 || staleOnly || !showR18;
+  const hasActiveFilters = keyword.trim().length > 0 || staleOnly || isR18Overridden;
 
   const resetFilters = () => {
     setKeyword('');
     setStaleOnly(false);
-    setShowR18(true);
+    setR18Override(null);
     setActiveTab('all');
   };
 
@@ -579,11 +583,22 @@ export function FavoritesPage() {
                 type="button"
                 className={`tpr-filter-toggle ${showR18 ? 'is-active' : ''}`}
                 aria-pressed={showR18}
-                title="切换是否显示 R-18 分级收藏"
-                onClick={() => setShowR18((prev) => !prev)}
+                title={`全局设置：${settings.showR18 ? '默认显示 R-18' : '默认隐藏 R-18'}；点击可本次临时覆盖`}
+                onClick={() => {
+                  const next = !showR18;
+                  setR18Override(next === settings.showR18 ? null : next);
+                }}
               >
                 <span className="tpr-filter-toggle-dot" aria-hidden="true" />
-                <span>{showR18 ? '显示 R-18' : `已隐藏 R-18 (${r18HiddenCount})`}</span>
+                <span>
+                  {isR18Overridden
+                    ? showR18
+                      ? '显示 R-18（本次）'
+                      : `已隐藏 R-18（本次 · ${r18HiddenCount}）`
+                    : showR18
+                      ? '显示 R-18'
+                      : `已隐藏 R-18（全局 · ${r18HiddenCount}）`}
+                </span>
               </button>
 
               <div className="relative inline-flex items-center">
@@ -700,14 +715,14 @@ export function FavoritesPage() {
                   </button>
                 </span>
               ) : null}
-              {!showR18 ? (
+              {isR18Overridden ? (
                 <span className="tpr-active-pill">
-                  <span>已隐藏 R-18</span>
+                  <span>{showR18 ? '本次临时显示 R-18' : '本次临时隐藏 R-18'}</span>
                   <button
                     type="button"
                     className="tpr-active-pill-remove"
-                    aria-label="恢复显示 R-18"
-                    onClick={() => setShowR18(true)}
+                    aria-label="恢复全局 R-18 设置"
+                    onClick={() => setR18Override(null)}
                   >
                     ×
                   </button>
@@ -807,10 +822,10 @@ export function FavoritesPage() {
               {wouldMatchWithR18 ? (
                 <button
                   type="button"
-                  onClick={() => setShowR18(true)}
+                  onClick={() => setR18Override(settings.showR18 ? null : true)}
                   className="tpr-btn-secondary-accent min-h-[36px] px-4 text-[13px]"
                 >
-                  显示 R-18 收藏
+                  临时显示 R-18 收藏
                 </button>
               ) : null}
             </div>

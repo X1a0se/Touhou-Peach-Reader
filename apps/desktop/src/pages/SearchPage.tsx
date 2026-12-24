@@ -1,8 +1,19 @@
-import type { FilterKind, SearchPersonRef } from '@tpr/core';
+import {
+  type BlockedDisplayMode,
+  evaluateWorkBlockStatus,
+  type FilterKind,
+  filterTags,
+  type SearchItem,
+  type SearchPersonRef,
+  summarizeBlockedCounts,
+  type WorkBlockStatus,
+} from '@tpr/core';
+import { isR18Tag } from '@tpr/schema';
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigationType, useSearchParams } from 'react-router';
 import { useBlocklist } from '../blocklist/BlocklistProvider.js';
 import { useReportRouteLoading } from '../components/motion/RouteLoadingContext.js';
+import { BlockedHiddenEmptyState } from '../components/work/BlockedWorkState.js';
 import { useServices } from '../context.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
 import { canonicalPath } from '../motion/interaction.js';
@@ -40,17 +51,12 @@ export function SearchPage() {
   const services = useServices();
   const { status: libraryStatus, snapshot } = useLibraryContext();
   const blocklist = useBlocklist();
+  const { settings } = useSettingsContext();
   const [applyBlocklist, setApplyBlocklist] = useState(true);
+  const [displayModeOverride, setDisplayModeOverride] = useState<BlockedDisplayMode | null>(null);
   const [viewMode, setViewMode] = useState<SearchViewMode>('list');
-  const excludeTags = useMemo(
-    () => (applyBlocklist ? blocklist.tags.map((tag) => tag.name) : []),
-    [applyBlocklist, blocklist.tags],
-  );
-  const excludeTagIds = useMemo(
-    () => (applyBlocklist ? blocklist.tags.map((tag) => tag.id) : []),
-    [applyBlocklist, blocklist.tags],
-  );
-  const search = useSearch(services, libraryStatus === 'ready', excludeTags, excludeTagIds);
+  const displayMode = displayModeOverride ?? settings.blockedDisplayMode;
+  const search = useSearch(services, libraryStatus === 'ready');
   const [params, setParams] = useSearchParams();
   const queryParam = params.get('q') ?? '';
   const tagParamKey = JSON.stringify(params.getAll('tag'));
@@ -67,7 +73,6 @@ export function SearchPage() {
   if (nav.current === null || nav.current.key !== location.key) {
     nav.current = { key: location.key, path, previousPath: nav.current?.path ?? null };
   }
-  const { settings } = useSettingsContext();
   const reduced = useReducedMotion(settings.reduceMotion);
   const personIntent = useMemo(() => readPersonIntent(location.state), [location.state]);
   const [activePerson, setActivePerson] = useState<PersonSearchIntent | null>(null);
@@ -280,11 +285,13 @@ export function SearchPage() {
   };
 
   const discoveryTags = useMemo(() => {
-    const allTags = snapshot?.tags ?? [];
+    const allTags = filterTags(snapshot?.tags ?? [], {
+      blockedTagIds: applyBlocklist ? blocklist.ids : undefined,
+    });
     const chars = allTags.filter((t) => t.category === 'character').slice(0, 12);
     const plots = allTags.filter((t) => t.category === 'plot').slice(0, 14);
     return { chars, plots };
-  }, [snapshot]);
+  }, [snapshot, applyBlocklist, blocklist.ids]);
 
   const hasCriteria = search.query.trim().length > 0 || search.tags.length > 0;
   const isIndexing = libraryStatus === 'ready' && search.status === 'indexing';
@@ -320,11 +327,82 @@ export function SearchPage() {
     search.tags.length === 0 &&
     libraryStatus === 'ready';
 
+  const evaluatedSearch = useMemo(() => {
+    const statusByKey = new Map<string, WorkBlockStatus>();
+    const evaluatedItems: { item: SearchItem; blockStatus: WorkBlockStatus }[] = [];
+    const emptySet: ReadonlySet<string> = new Set();
+    const blockedTagIds = applyBlocklist ? blocklist.idSet : emptySet;
+    const hideR18 = !settings.showR18;
+
+    for (const item of search.items) {
+      const key = `${item.kind}:${item.id}`;
+      let blockStatus: WorkBlockStatus = {
+        blocked: false,
+        byR18: false,
+        matchedBlockedTags: [],
+        reasonKind: 'none',
+      };
+      if (snapshot && item.kind === 'article') {
+        const article = snapshot.maps.articles.get(item.id);
+        if (article) {
+          blockStatus = evaluateWorkBlockStatus(article, snapshot, { blockedTagIds, hideR18 });
+        }
+      } else if (snapshot && item.kind === 'series') {
+        const series = snapshot.maps.series.get(item.id);
+        if (series) {
+          blockStatus = evaluateWorkBlockStatus(series, snapshot, { blockedTagIds, hideR18 });
+        }
+      } else if (snapshot && item.kind === 'tag') {
+        const tag = snapshot.maps.tags.get(item.id);
+        const byTag = blockedTagIds.has(item.id);
+        const byR18Tag = Boolean(tag && tag.category === 'plot' && isR18Tag(tag));
+        const byR18 = (hideR18 && byR18Tag) || (byTag && byR18Tag);
+        if (byTag || byR18) {
+          blockStatus = {
+            blocked: true,
+            byR18,
+            matchedBlockedTags: tag ? [{ id: tag.id, name: tag.name, category: tag.category }] : [],
+            reasonKind: byR18 && !byTag ? 'r18-only' : byR18 ? 'r18-only' : 'tags-only',
+          };
+        }
+      }
+      statusByKey.set(key, blockStatus);
+      evaluatedItems.push({ item, blockStatus });
+    }
+
+    // 也为折叠后的系列组头补充系列级屏蔽状态
+    if (snapshot) {
+      for (const item of search.items) {
+        if (item.series?.id) {
+          const sKey = `series:${item.series.id}`;
+          if (!statusByKey.has(sKey)) {
+            const series = snapshot.maps.series.get(item.series.id);
+            if (series) {
+              statusByKey.set(
+                sKey,
+                evaluateWorkBlockStatus(series, snapshot, { blockedTagIds, hideR18 }),
+              );
+            }
+          }
+        }
+      }
+    }
+
+    const { blockedCount, blockedByR18Count } = summarizeBlockedCounts(evaluatedItems);
+    const visibleItems =
+      displayMode === 'hide'
+        ? evaluatedItems.filter((entry) => !entry.blockStatus.blocked).map((entry) => entry.item)
+        : evaluatedItems.map((entry) => entry.item);
+
+    return { visibleItems, statusByKey, blockedCount, blockedByR18Count };
+  }, [search.items, snapshot, applyBlocklist, blocklist.idSet, settings.showR18, displayMode]);
+
   const resetSearch = () => {
     changeQuery('');
     changeTags([]);
     search.setFilter('all');
     setActivePerson(null);
+    setDisplayModeOverride(null);
   };
 
   return (
@@ -770,7 +848,7 @@ export function SearchPage() {
       {showDelayedResultSkeleton ||
       (libraryStatus === 'ready' &&
         hasCriteria &&
-        search.items.length > 0 &&
+        evaluatedSearch.visibleItems.length > 0 &&
         (search.status === 'done' || search.status === 'running')) ? (
         <section aria-label="搜索结果区" className="flex flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--tpr-border)] pb-3">
@@ -780,12 +858,23 @@ export function SearchPage() {
                   正在检索全文索引…
                 </span>
               ) : (
-                <span
-                  ref={countRef}
-                  className="tpr-font-mono-num text-[14.5px] font-semibold text-[var(--tpr-fg)]"
-                >
-                  找到 {search.total} 条结果
-                </span>
+                <>
+                  <span
+                    ref={countRef}
+                    className="tpr-font-mono-num text-[14.5px] font-semibold text-[var(--tpr-fg)]"
+                  >
+                    找到 {evaluatedSearch.visibleItems.length} 条结果
+                  </span>
+                  {evaluatedSearch.blockedCount > 0 ? (
+                    <span className="tpr-stats-chip-blocked">
+                      <span>
+                        {evaluatedSearch.blockedCount} 篇
+                        {displayMode === 'hide' ? '已彻底隐藏' : '处于屏蔽状态'}（含{' '}
+                        {evaluatedSearch.blockedByR18Count} 篇 R18）
+                      </span>
+                    </span>
+                  ) : null}
+                </>
               )}
             </div>
 
@@ -853,10 +942,11 @@ export function SearchPage() {
               }}
             >
               <SearchResults
-                items={search.items}
+                items={evaluatedSearch.visibleItems}
                 snapshot={snapshot}
                 viewMode={viewMode}
                 onPersonSelect={selectPerson}
+                blockStatusByKey={evaluatedSearch.statusByKey}
               />
             </div>
           )}
@@ -867,56 +957,64 @@ export function SearchPage() {
       {!showDelayedResultSkeleton &&
       libraryStatus === 'ready' &&
       search.status === 'done' &&
-      search.total === 0 ? (
-        <div className="tpr-paper-card flex flex-col items-center gap-4 px-6 py-12 text-center">
-          <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-[var(--tpr-border)] bg-[var(--tpr-surface-warm)] text-[var(--tpr-muted)]">
-            <svg
-              className="h-5 w-5"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.65"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <circle cx="11" cy="11" r="7.5" />
-              <path d="M20 20l-3.8-3.8" />
-              <line x1="8.5" y1="11" x2="13.5" y2="11" />
-            </svg>
-          </div>
-          <div className="flex max-w-[460px] flex-col gap-1.5">
-            <h2
-              ref={emptyTitleRef}
-              className="tpr-font-display m-0 text-[20px] font-bold text-[var(--tpr-fg)]"
-            >
-              {missingPerson ? '没有找到这位作者/译者' : '未找到同时满足全部条件的作品'}
-            </h2>
-            <p className="m-0 text-[13.5px] leading-relaxed text-[var(--tpr-muted)]">
-              {missingPerson
-                ? `「${search.query.trim()}」不是库里的${search.filter === 'author' ? '作者' : '译者'}名字。可以改用完整名字，或切到「全部」按内容搜索。`
-                : '当前筛选条件按「同时包含（交集）」匹配，条件组合过严时可能返回 0 项结果。您可以减少标签，或重置后重新检索。'}
-            </p>
-          </div>
-          <div className="mt-1 flex flex-wrap items-center justify-center gap-2.5">
-            {search.tags.length > 0 ? (
+      evaluatedSearch.visibleItems.length === 0 ? (
+        displayMode === 'hide' && evaluatedSearch.blockedCount > 0 ? (
+          <BlockedHiddenEmptyState
+            blockedCount={evaluatedSearch.blockedCount}
+            blockedByR18Count={evaluatedSearch.blockedByR18Count}
+            onTempShowPlaceholder={() => setDisplayModeOverride('placeholder')}
+          />
+        ) : (
+          <div className="tpr-paper-card flex flex-col items-center gap-4 px-6 py-12 text-center">
+            <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-[var(--tpr-border)] bg-[var(--tpr-surface-warm)] text-[var(--tpr-muted)]">
+              <svg
+                className="h-5 w-5"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.65"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="11" cy="11" r="7.5" />
+                <path d="M20 20l-3.8-3.8" />
+                <line x1="8.5" y1="11" x2="13.5" y2="11" />
+              </svg>
+            </div>
+            <div className="flex max-w-[460px] flex-col gap-1.5">
+              <h2
+                ref={emptyTitleRef}
+                className="tpr-font-display m-0 text-[20px] font-bold text-[var(--tpr-fg)]"
+              >
+                {missingPerson ? '没有找到这位作者/译者' : '未找到同时满足全部条件的作品'}
+              </h2>
+              <p className="m-0 text-[13.5px] leading-relaxed text-[var(--tpr-muted)]">
+                {missingPerson
+                  ? `「${search.query.trim()}」不是库里的${search.filter === 'author' ? '作者' : '译者'}名字。可以改用完整名字，或切到「全部」按内容搜索。`
+                  : '当前筛选条件按「同时包含（交集）」匹配，条件组合过严时可能返回 0 项结果。您可以减少标签，或重置后重新检索。'}
+              </p>
+            </div>
+            <div className="mt-1 flex flex-wrap items-center justify-center gap-2.5">
+              {search.tags.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => changeTags([])}
+                  className="tpr-btn-secondary-accent min-h-[36px] px-4 text-[13px]"
+                >
+                  清除已选标签
+                </button>
+              ) : null}
               <button
                 type="button"
-                onClick={() => changeTags([])}
-                className="tpr-btn-secondary-accent min-h-[36px] px-4 text-[13px]"
+                onClick={resetSearch}
+                className="tpr-btn-primary min-h-[36px] px-4 text-[13px]"
               >
-                清除已选标签
+                重置搜索
               </button>
-            ) : null}
-            <button
-              type="button"
-              onClick={resetSearch}
-              className="tpr-btn-primary min-h-[36px] px-4 text-[13px]"
-            >
-              重置搜索
-            </button>
+            </div>
           </div>
-        </div>
+        )
       ) : null}
     </div>
   );

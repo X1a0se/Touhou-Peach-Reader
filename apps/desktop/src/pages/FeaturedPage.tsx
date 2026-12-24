@@ -2,11 +2,13 @@ import {
   type DBSnapshot,
   type FeaturedCard,
   type FeaturedPage as FeaturedPageKind,
+  filterFeaturedCards,
   getFeaturedCards,
 } from '@tpr/core';
 import type { Recommendation } from '@tpr/schema';
 import { useCallback, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
+import { useBlocklist } from '../blocklist/BlocklistProvider.js';
 import { DelayedSkeleton } from '../components/motion/PaperSkeletons.js';
 import { RecommendationBody } from '../components/Recommendation.js';
 import { WordCount } from '../components/WordCount.js';
@@ -23,6 +25,7 @@ import { useFavorites } from '../favorites/FavoritesProvider.js';
 import { imageSource } from '../lib/images.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
 import { useReading } from '../reading/ReadingProvider.js';
+import { useSettingsContext } from '../settings/SettingsProvider.js';
 
 const TITLE: Record<FeaturedPageKind, string> = {
   short: '精选短文',
@@ -443,29 +446,39 @@ export function FeaturedPage({ page }: { page: FeaturedPageKind }) {
   const { snapshot, status } = useLibraryContext();
   const favorites = useFavorites();
   const reading = useReading();
+  const blocklist = useBlocklist();
+  const { settings } = useSettingsContext();
   const loaded = services.library.current();
 
   const shortCards = useMemo(
     () =>
       snapshot && loaded
-        ? getFeaturedCards(
+        ? filterFeaturedCards(
             snapshot,
-            { dir: loaded.dir, join: services.platform.paths.join },
-            'short',
+            getFeaturedCards(
+              snapshot,
+              { dir: loaded.dir, join: services.platform.paths.join },
+              'short',
+            ),
+            { blockedTagIds: blocklist.ids },
           )
         : [],
-    [snapshot, loaded, services.platform.paths.join],
+    [snapshot, loaded, services.platform.paths.join, blocklist.ids],
   );
   const seriesCards = useMemo(
     () =>
       snapshot && loaded
-        ? getFeaturedCards(
+        ? filterFeaturedCards(
             snapshot,
-            { dir: loaded.dir, join: services.platform.paths.join },
-            'series',
+            getFeaturedCards(
+              snapshot,
+              { dir: loaded.dir, join: services.platform.paths.join },
+              'series',
+            ),
+            { blockedTagIds: blocklist.ids },
           )
         : [],
-    [snapshot, loaded, services.platform.paths.join],
+    [snapshot, loaded, services.platform.paths.join, blocklist.ids],
   );
 
   const cards = page === 'short' ? shortCards : seriesCards;
@@ -476,7 +489,9 @@ export function FeaturedPage({ page }: { page: FeaturedPageKind }) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [keyword, setKeyword] = useState('');
   const [unreadOnly, setUnreadOnly] = useState(false);
-  const [showR18, setShowR18] = useState(true);
+  const [r18Override, setR18Override] = useState<boolean | null>(null);
+  const showR18 = r18Override ?? settings.showR18;
+  const isR18Overridden = r18Override !== null && r18Override !== settings.showR18;
   const [selectedAuthor, setSelectedAuthor] = useState('');
   const [selectedTag, setSelectedTag] = useState('');
   const [expandedChapters, setExpandedChapters] = useState<Set<string>>(() => new Set());
@@ -505,6 +520,7 @@ export function FeaturedPage({ page }: { page: FeaturedPageKind }) {
     const plotCounts = new Map<string, number>();
     for (const { card } of enriched) {
       if (card.status !== 'ok') continue;
+      if (!showR18 && card.r18) continue;
       for (const tag of card.tags) {
         if (tag.category === 'character') {
           charCounts.set(tag.name, (charCounts.get(tag.name) ?? 0) + 1);
@@ -522,7 +538,7 @@ export function FeaturedPage({ page }: { page: FeaturedPageKind }) {
       .slice(0, 3)
       .map(([name]) => ({ name, kind: 'plot' as const }));
     return [...topChars, ...topPlots];
-  }, [enriched]);
+  }, [enriched, showR18]);
 
   const filtered = useMemo(() => {
     const q = keyword.trim().replace(/^#/, '').toLowerCase();
@@ -558,14 +574,14 @@ export function FeaturedPage({ page }: { page: FeaturedPageKind }) {
   const hasActiveFilters =
     keyword.trim().length > 0 ||
     unreadOnly ||
-    !showR18 ||
+    isR18Overridden ||
     Boolean(selectedAuthor) ||
     Boolean(selectedTag);
 
   const resetFilters = () => {
     setKeyword('');
     setUnreadOnly(false);
-    setShowR18(true);
+    setR18Override(null);
     setSelectedAuthor('');
     setSelectedTag('');
   };
@@ -714,11 +730,22 @@ export function FeaturedPage({ page }: { page: FeaturedPageKind }) {
                 type="button"
                 className={`tpr-filter-toggle ${showR18 ? 'is-active' : ''}`}
                 aria-pressed={showR18}
-                title="是否展示含 R18 分级的精选作品"
-                onClick={() => setShowR18((prev) => !prev)}
+                title={`全局设置：${settings.showR18 ? '默认显示 R18' : '默认隐藏 R18'}；点击可本次临时覆盖`}
+                onClick={() => {
+                  const next = !showR18;
+                  setR18Override(next === settings.showR18 ? null : next);
+                }}
               >
                 <span className="tpr-filter-toggle-dot" aria-hidden="true" />
-                <span>含 R18</span>
+                <span>
+                  {isR18Overridden
+                    ? showR18
+                      ? '含 R18（本次）'
+                      : '隐藏 R18（本次）'
+                    : showR18
+                      ? '含 R18'
+                      : '隐藏 R18（全局）'}
+                </span>
               </button>
 
               <div className="tpr-seg-group" role="tablist" aria-label="阅读状态过滤">
@@ -775,14 +802,14 @@ export function FeaturedPage({ page }: { page: FeaturedPageKind }) {
                   </button>
                 </span>
               ) : null}
-              {!showR18 ? (
+              {isR18Overridden ? (
                 <span className="tpr-active-pill">
-                  <span>已隐藏 R18</span>
+                  <span>{showR18 ? '本次临时显示 R18' : '本次临时隐藏 R18'}</span>
                   <button
                     type="button"
                     className="tpr-active-pill-remove"
-                    aria-label="恢复显示 R18"
-                    onClick={() => setShowR18(true)}
+                    aria-label="恢复全局 R18 设置"
+                    onClick={() => setR18Override(null)}
                   >
                     ×
                   </button>
