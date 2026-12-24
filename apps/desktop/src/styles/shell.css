@@ -3412,3 +3412,75 @@ dialog.tpr-paper-dialog::backdrop {
     border-top: 1px solid var(--tpr-border-soft);
   }
 }
+
+/* ==========================================================================
+   LocalEditGuardModal (High-Priority Solid Paper Guard, Zero Blur)
+   ========================================================================== */
+.tpr-guard-modal-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.tpr-guard-modal-card {
+  position: relative;
+  z-index: 1;
+  width: min(492px, calc(100vw - 32px));
+  background-color: var(--tpr-surface);
+  border: 1px solid var(--tpr-warn-border);
+  border-radius: 12px;
+  box-shadow: var(--tpr-elev-pop);
+  color: var(--tpr-fg);
+  overflow: hidden;
+}
+
+.tpr-guard-modal-icon-box {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background-color: var(--tpr-warn-soft);
+  border: 1px solid var(--tpr-warn-border);
+  color: var(--tpr-warn);
+}
+
+.tpr-guard-modal-body {
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.tpr-guard-warn-box {
+  border: 1px solid var(--tpr-warn-border);
+  border-radius: 8px;
+  background-color: var(--tpr-warn-soft);
+  color: var(--tpr-warn-fg);
+  padding: 12px 14px;
+}
+
+.tpr-guard-detail-card {
+  border: 1px solid var(--tpr-border);
+  border-radius: 8px;
+  background-color: var(--tpr-surface-warm);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tpr-guard-modal-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px 20px;
+  border-top: 1px solid var(--tpr-border-soft);
+  background-color: var(--tpr-surface-warm);
+}

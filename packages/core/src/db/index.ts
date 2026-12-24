@@ -5,6 +5,7 @@ export * from './featured.js';
 export * from './import.js';
 export * from './layout.js';
 export * from './library.js';
+export * from './local-edit-state.js';
 export * from './normalize.js';
 export * from './read.js';
 export * from './snapshot.js';

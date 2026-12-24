@@ -1,4 +1,9 @@
-import { parseGitHubInput, type UpdateCheck } from '@tpr/core';
+import {
+  formatLocalEditTime,
+  parseGitHubInput,
+  resolveAutoUpdateAction,
+  type UpdateCheck,
+} from '@tpr/core';
 import {
   createContext,
   type ReactNode,
@@ -46,6 +51,9 @@ export interface DatabaseUpdateModalViewProps {
   readonly errorMessage: string | null;
   readonly isRechecking: boolean;
   readonly busy: boolean;
+  readonly hasUnexportedLocalEdits?: boolean;
+  readonly lastEditedAt?: string | null;
+  readonly autoImportPaused?: boolean;
   readonly onPrimary: () => void;
   readonly onDismiss: () => void;
 }
@@ -107,6 +115,9 @@ export function DatabaseUpdateModalView({
   errorMessage,
   isRechecking,
   busy,
+  hasUnexportedLocalEdits = false,
+  lastEditedAt = null,
+  autoImportPaused = false,
   onPrimary,
   onDismiss,
 }: DatabaseUpdateModalViewProps) {
@@ -486,6 +497,24 @@ export function DatabaseUpdateModalView({
             </div>
           ) : null}
 
+          {/* 本地未导出编辑提醒（状态 A / C 显示） */}
+          {hasUnexportedLocalEdits && (status === 'available' || status === 'error') ? (
+            <div className="tpr-guard-warn-box text-[12.5px] leading-relaxed" role="alert">
+              <div className="font-semibold">
+                {autoImportPaused
+                  ? '已暂停自动导入更新：检测到本地有未导出的编辑改动'
+                  : '检测到本地有未导出的编辑改动'}
+              </div>
+              <div className="mt-0.5">
+                上次编辑时间：
+                <span className="tpr-font-mono-num font-semibold">
+                  {formatLocalEditTime(lastEditedAt)}
+                </span>
+                。继续更新前将弹出确认，可选择先导出全库备份或改去合并数据库。
+              </div>
+            </div>
+          ) : null}
+
           {/* 3. 安心小提示（状态 A/B/C 显示） */}
           {showSafetyNote ? (
             <div
@@ -574,6 +603,7 @@ export function DatabaseUpdateProvider({ children }: { readonly children: ReactN
   const [progress, setProgress] = useState<DatabaseUpdateProgress | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isRechecking, setIsRechecking] = useState(false);
+  const [autoImportPaused, setAutoImportPaused] = useState(false);
   const [toast, setToast] = useState<SessionToastState | null>(null);
 
   const toastTimerRef = useRef<number | null>(null);
@@ -711,14 +741,30 @@ export function DatabaseUpdateProvider({ children }: { readonly children: ReactN
             },
           );
           if (cancelled) return;
-          if (result.upToDate || result.assetName === null) return;
+          const hasUpdate = !result.upToDate && result.assetName !== null;
+          const action = resolveAutoUpdateAction({
+            hasUpdate,
+            autoImportEnabled: settings.autoImportDatabaseUpdate,
+            hasUnexportedLocalEdits: services.library.hasUnexportedLocalEdits(),
+          });
+          if (action === 'none') return;
           setActiveSource(defaultSource);
           setUpdate(result);
           setErrorMessage(null);
           setStatus('available');
           setOpen(true);
-          if (settings.autoImportDatabaseUpdate) {
+          if (action === 'auto-import') {
+            setAutoImportPaused(false);
             await applyUpdate(result);
+          } else if (action === 'prompt-dirty-guard') {
+            setAutoImportPaused(true);
+            library.guardOverwrite({
+              sourceLabel: `在线自动更新数据库（${result.latest}）`,
+              onProceed: () => applyUpdate(result),
+              onGoMerge: () => setOpen(false),
+            });
+          } else {
+            setAutoImportPaused(false);
           }
         } catch (cause) {
           // 自动检查失败不打断启动；设置页仍可手动检查。
@@ -737,8 +783,7 @@ export function DatabaseUpdateProvider({ children }: { readonly children: ReactN
     settings.autoImportDatabaseUpdate,
     defaultSource,
     current,
-    library.status,
-    library.busy,
+    library,
     services,
     applyUpdate,
   ]);
@@ -767,9 +812,14 @@ export function DatabaseUpdateProvider({ children }: { readonly children: ReactN
     } else if (status === 'check-error') {
       void recheckSource();
     } else if (update !== null) {
-      void applyUpdate(update);
+      library.guardOverwrite({
+        sourceLabel: `在线更新数据库至 ${update.latest}`,
+        requireConfirmWhenLoaded: false,
+        onProceed: () => applyUpdate(update),
+        onGoMerge: () => setOpen(false),
+      });
     }
-  }, [applyUpdate, dismiss, recheckSource, status, update]);
+  }, [applyUpdate, dismiss, library, recheckSource, status, update]);
 
   const reopenModal = useCallback((): void => {
     clearToast();
@@ -832,6 +882,9 @@ export function DatabaseUpdateProvider({ children }: { readonly children: ReactN
         errorMessage={errorMessage}
         isRechecking={isRechecking}
         busy={library.busy}
+        hasUnexportedLocalEdits={library.hasUnexportedLocalEdits}
+        lastEditedAt={library.localEditState.lastEditedAt}
+        autoImportPaused={autoImportPaused}
         onPrimary={handlePrimary}
         onDismiss={dismiss}
       />
