@@ -1,4 +1,12 @@
-import type { CollectionKey, Conflict, Decision, MergePreview, ProgressUpdate } from '@tpr/core';
+import {
+  buildConflictTextDiffs,
+  type CollectionKey,
+  type Conflict,
+  type Decision,
+  type DuplicateReason,
+  type MergePreview,
+  type ProgressUpdate,
+} from '@tpr/core';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { useServices } from '../context.js';
@@ -39,6 +47,34 @@ const conflictReason = (kind: Conflict['kind']): string => {
   }
 };
 
+const duplicateReasonLabel = (reason: DuplicateReason): string => {
+  switch (reason) {
+    case 'title':
+      return '标题相同';
+    case 'sourceUrl':
+      return '原出处相同';
+    case 'contentHash':
+      return '正文相同';
+    default:
+      return '名称相同';
+  }
+};
+
+const duplicateCollectionLabel = (
+  collection: 'authors' | 'tags' | 'articles' | 'series',
+): string => {
+  switch (collection) {
+    case 'articles':
+      return '文章';
+    case 'series':
+      return '系列';
+    case 'authors':
+      return '作者';
+    default:
+      return '标签';
+  }
+};
+
 const timeLabel = (value: string | undefined): string => {
   if (!value) return '无记录';
   const date = new Date(value);
@@ -58,6 +94,8 @@ export function MergePage() {
   const library = useLibraryContext();
   const [preview, setPreview] = useState<MergePreview | null>(null);
   const [decisions, setDecisions] = useState<Record<string, Decision>>({});
+  const [skippedArticleIds, setSkippedArticleIds] = useState<Set<string>>(() => new Set());
+  const [skippedSeriesIds, setSkippedSeriesIds] = useState<Set<string>>(() => new Set());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<ProgressUpdate | null>(null);
@@ -111,14 +149,20 @@ export function MergePage() {
       // 换包即刻丢掉旧的预览与裁决：准备失败时旧预览也不能再被提交。
       setPreview(null);
       setDecisions({});
+      setSkippedArticleIds(new Set());
+      setSkippedSeriesIds(new Set());
       // 外部路径先复制进 app data；预览只保留解包目录，随后即可删掉暂存的 .tpr。
       staged = await stageTprFile(path);
       const next = await services.merge.prepare(staged, { onProgress: updateProgress });
       setPreview(next);
       setDecisions({});
+      setSkippedArticleIds(new Set());
+      setSkippedSeriesIds(new Set());
     } catch (cause) {
       setPreview(null);
       setDecisions({});
+      setSkippedArticleIds(new Set());
+      setSkippedSeriesIds(new Set());
       setError(describe(cause));
     } finally {
       if (staged && staged !== path) {
@@ -140,6 +184,8 @@ export function MergePage() {
       if (preview) await services.merge.discard(preview);
       setPreview(null);
       setDecisions({});
+      setSkippedArticleIds(new Set());
+      setSkippedSeriesIds(new Set());
       // 浏览器预览没有原生路径：先把 .tpr 落进 app data，再走同一套解包流程。
       staged = services.platform.paths.join(
         services.platform.paths.dataDir,
@@ -150,9 +196,13 @@ export function MergePage() {
       const next = await services.merge.prepare(staged, { onProgress: updateProgress });
       setPreview(next);
       setDecisions({});
+      setSkippedArticleIds(new Set());
+      setSkippedSeriesIds(new Set());
     } catch (cause) {
       setPreview(null);
       setDecisions({});
+      setSkippedArticleIds(new Set());
+      setSkippedSeriesIds(new Set());
       setError(describe(cause));
     } finally {
       // 预览只保留解包目录，暂存的 .tpr 用完即删
@@ -179,6 +229,26 @@ export function MergePage() {
     if (preview) await services.merge.discard(preview);
     setPreview(null);
     setDecisions({});
+    setSkippedArticleIds(new Set());
+    setSkippedSeriesIds(new Set());
+  };
+
+  const toggleSkipArticle = (id: string) => {
+    setSkippedArticleIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSkipSeries = (id: string) => {
+    setSkippedSeriesIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   };
 
   const apply = async () => {
@@ -190,6 +260,10 @@ export function MergePage() {
     try {
       const outcome = await services.merge.apply(preview, decisions, {
         onProgress: updateProgress,
+        skipIncoming: {
+          articleIds: skippedArticleIds,
+          seriesIds: skippedSeriesIds,
+        },
       });
       await library.refresh();
       const receipt = mergeReceiptText(
@@ -205,6 +279,8 @@ export function MergePage() {
       setAppliedSummary(receipt.detail);
       setPreview(null);
       setDecisions({});
+      setSkippedArticleIds(new Set());
+      setSkippedSeriesIds(new Set());
     } catch (cause) {
       setError(describe(cause));
     } finally {
@@ -244,6 +320,28 @@ export function MergePage() {
   const hasImageConflict = report
     ? report.conflicts.some((c) => c.kind === 'binary-different')
     : false;
+  const contentDuplicates = (report?.possibleDuplicates ?? []).filter(
+    (item) => item.collection === 'articles' || item.collection === 'series',
+  );
+  const metadataDuplicates = (report?.possibleDuplicates ?? []).filter(
+    (item) => item.collection === 'authors' || item.collection === 'tags',
+  );
+  const skippableArticleIds = Array.from(
+    new Set(
+      contentDuplicates
+        .filter((item) => item.collection === 'articles')
+        .flatMap((item) => item.incomingOnlyIds ?? []),
+    ),
+  );
+  const skippableSeriesIds = Array.from(
+    new Set(
+      contentDuplicates
+        .filter((item) => item.collection === 'series')
+        .flatMap((item) => item.incomingOnlyIds ?? []),
+    ),
+  );
+  const totalSkippableDuplicates = skippableArticleIds.length + skippableSeriesIds.length;
+  const totalSkippedDuplicates = skippedArticleIds.size + skippedSeriesIds.size;
 
   const handleRequestApply = () => {
     const firstMissing = pendingImageConflicts[0];
@@ -941,6 +1039,129 @@ export function MergePage() {
                         </div>
                       </div>
 
+                      {/* Collapsible Line-Level Text Diff Panel */}
+                      {(() => {
+                        if (isImage || !preview) return null;
+                        const fieldDiffs = buildConflictTextDiffs(
+                          conflict,
+                          preview.draft.baseValues.get(conflict.conflictId),
+                          preview.draft.resolutions.get(conflict.conflictId)?.value,
+                          conflict.collection === 'articles'
+                            ? {
+                                baseContent: preview.baseContents?.get(conflict.id),
+                                incomingContent: preview.contents.get(conflict.id),
+                              }
+                            : undefined,
+                        );
+                        if (fieldDiffs.length === 0) return null;
+                        const totalAddedLines = fieldDiffs.reduce(
+                          (sum, item) => sum + item.diff.added,
+                          0,
+                        );
+                        const totalRemovedLines = fieldDiffs.reduce(
+                          (sum, item) => sum + item.diff.removed,
+                          0,
+                        );
+                        return (
+                          <details className="tpr-details tpr-diff-panel">
+                            <summary>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span>查看差异对比</span>
+                                <span className="tpr-field-pill">
+                                  {fieldDiffs.map((item) => item.label).join(' · ')}
+                                </span>
+                                <span className="tpr-font-mono-num text-[11.5px] font-semibold text-[var(--tpr-success)]">
+                                  +{totalAddedLines}
+                                </span>
+                                <span className="tpr-font-mono-num text-[11.5px] font-semibold text-[var(--tpr-danger-fg)]">
+                                  -{totalRemovedLines}
+                                </span>
+                              </div>
+                              <svg
+                                className="tpr-disclosure-chevron h-4 w-4 shrink-0 text-[var(--tpr-muted)]"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="1.8"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                aria-hidden="true"
+                              >
+                                <polyline points="6 9 12 15 18 9" />
+                              </svg>
+                            </summary>
+                            <div className="flex flex-col gap-3.5 p-3.5">
+                              {fieldDiffs.map((item) => (
+                                <div key={item.field} className="flex flex-col gap-1.5">
+                                  <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                                    <span className="font-semibold text-[var(--tpr-fg)]">
+                                      {item.label}
+                                      <span className="tpr-font-mono-num ml-1.5 font-normal text-[var(--tpr-muted)]">
+                                        {item.field}
+                                      </span>
+                                    </span>
+                                    <div className="flex items-center gap-2">
+                                      <span className="tpr-font-mono-num text-[var(--tpr-danger-fg)]">
+                                        本库 -{item.diff.removed}
+                                      </span>
+                                      <span className="tpr-font-mono-num text-[var(--tpr-success)]">
+                                        对方 +{item.diff.added}
+                                      </span>
+                                    </div>
+                                  </div>
+                                  {item.diff.truncated ? (
+                                    <div className="text-[11.5px] text-[var(--tpr-muted)]">
+                                      文本差异较大，已按整段变更简化展示。
+                                    </div>
+                                  ) : null}
+                                  <div className="tpr-diff-code">
+                                    {item.diff.hunks.map((hunk, hunkIdx) => (
+                                      <div
+                                        // biome-ignore lint/suspicious/noArrayIndexKey: hunk 顺序固定
+                                        key={`${item.field}-hunk-${hunkIdx}`}
+                                      >
+                                        <div className="tpr-diff-hunk-head">
+                                          本库第 {hunk.baseStart} 行（{hunk.baseCount} 行） · 对方第{' '}
+                                          {hunk.incomingStart} 行（{hunk.incomingCount} 行）
+                                        </div>
+                                        {hunk.lines.map((line, lineIdx) => (
+                                          <div
+                                            // biome-ignore lint/suspicious/noArrayIndexKey: 差异行顺序固定
+                                            key={`${item.field}-${hunkIdx}-${lineIdx}`}
+                                            className={`tpr-diff-row ${
+                                              line.kind === 'removed'
+                                                ? 'is-removed'
+                                                : line.kind === 'added'
+                                                  ? 'is-added'
+                                                  : ''
+                                            }`}
+                                          >
+                                            <span className="tpr-diff-ln">
+                                              {line.baseLine ?? ''}
+                                            </span>
+                                            <span className="tpr-diff-ln">
+                                              {line.incomingLine ?? ''}
+                                            </span>
+                                            <span className="tpr-diff-sign">
+                                              {line.kind === 'removed'
+                                                ? '-'
+                                                : line.kind === 'added'
+                                                  ? '+'
+                                                  : ' '}
+                                            </span>
+                                            <span>{line.text || ' '}</span>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </details>
+                        );
+                      })()}
+
                       {/* Decision Toggle Buttons */}
                       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--tpr-border-soft)] pt-3">
                         <span className="text-[12px] text-[var(--tpr-muted)]">
@@ -1034,17 +1255,173 @@ export function MergePage() {
             )}
           </section>
 
+          {/* 3.5 Prominent Suspected Duplicate Articles / Series Warning & Skip Controls */}
+          {contentDuplicates.length > 0 ? (
+            <section
+              className="tpr-paper-card flex flex-col gap-4 border-[var(--tpr-warn-border)] p-5"
+              aria-labelledby="content-duplicates-heading"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--tpr-border-soft)] pb-3.5">
+                <div className="flex flex-col gap-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="tpr-coll-badge tpr-coll-badge--warn">疑似同文不同 ID</span>
+                    <h2
+                      id="content-duplicates-heading"
+                      className="tpr-font-display m-0 text-[18px] font-bold text-[var(--tpr-fg)]"
+                    >
+                      疑似重复的文章与系列（{contentDuplicates.length} 组）
+                    </h2>
+                    {totalSkippedDuplicates > 0 ? (
+                      <span className="tpr-coll-badge tpr-coll-badge--success tpr-font-mono-num">
+                        已勾选跳过 {totalSkippedDuplicates} 项
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="m-0 text-[13px] text-[var(--tpr-fg-2)]">
+                    以下条目 ID
+                    不同，但标题、原出处或正文哈希一致。勾选「跳过导入该疑似重复项」后，对应的新增条目将不会写入目标库。
+                  </p>
+                </div>
+                {totalSkippableDuplicates > 0 ? (
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        setSkippedArticleIds(new Set(skippableArticleIds));
+                        setSkippedSeriesIds(new Set(skippableSeriesIds));
+                      }}
+                      className="tpr-btn-ghost min-h-[32px] text-[12.5px]"
+                    >
+                      全部跳过新增项
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy || totalSkippedDuplicates === 0}
+                      onClick={() => {
+                        setSkippedArticleIds(new Set());
+                        setSkippedSeriesIds(new Set());
+                      }}
+                      className="tpr-btn-ghost min-h-[32px] text-[12.5px]"
+                    >
+                      取消全部跳过
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="flex flex-col gap-3">
+                {contentDuplicates.map((item) => {
+                  const isArticle = item.collection === 'articles';
+                  const baseIds = item.baseIds ?? [];
+                  const incomingOnlyIds = item.incomingOnlyIds ?? [];
+                  return (
+                    <div
+                      key={`${item.collection}-${item.ids.join(',')}`}
+                      className="rounded-xl border border-[var(--tpr-warn-border)] bg-[var(--tpr-bg)] p-4"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="tpr-coll-badge tpr-coll-badge--warn">
+                          {duplicateCollectionLabel(item.collection)}
+                        </span>
+                        {(item.reasons ?? []).map((reason) => (
+                          <span key={reason} className="tpr-field-pill">
+                            {duplicateReasonLabel(reason)}
+                          </span>
+                        ))}
+                        <span className="tpr-font-mono-num text-[12px] text-[var(--tpr-muted)]">
+                          匹配特征：{item.normalizedName}
+                        </span>
+                      </div>
+
+                      {baseIds.length > 0 ? (
+                        <div className="mt-2.5 flex flex-col gap-1">
+                          <div className="text-[11.5px] font-semibold text-[var(--tpr-muted)]">
+                            本地书库已有：
+                          </div>
+                          {baseIds.map((id) => (
+                            <div
+                              key={id}
+                              className="flex flex-wrap items-center gap-2 text-[13px] text-[var(--tpr-fg)]"
+                            >
+                              <span className="font-medium">{item.labels?.[id] ?? id}</span>
+                              <span className="tpr-font-mono-num text-[11.5px] text-[var(--tpr-muted)]">
+                                {id}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      ) : null}
+
+                      {incomingOnlyIds.length > 0 ? (
+                        <div className="mt-3 flex flex-col gap-2 border-t border-[var(--tpr-border-soft)] pt-2.5">
+                          <div className="text-[11.5px] font-semibold text-[var(--tpr-accent-text)]">
+                            待合并包新增（可勾选跳过导入）：
+                          </div>
+                          {incomingOnlyIds.map((id) => {
+                            const checked = isArticle
+                              ? skippedArticleIds.has(id)
+                              : skippedSeriesIds.has(id);
+                            return (
+                              <label
+                                key={id}
+                                className="flex cursor-pointer flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--tpr-border-soft)] bg-[var(--tpr-surface)] px-3 py-2"
+                              >
+                                <div className="flex min-w-0 items-center gap-2.5">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    disabled={busy}
+                                    onChange={() =>
+                                      isArticle ? toggleSkipArticle(id) : toggleSkipSeries(id)
+                                    }
+                                    className="tpr-checkbox"
+                                  />
+                                  <div className="min-w-0">
+                                    <div className="text-[13.5px] font-medium text-[var(--tpr-fg)]">
+                                      {item.labels?.[id] ?? id}
+                                    </div>
+                                    <div className="tpr-font-mono-num text-[11.5px] text-[var(--tpr-muted)]">
+                                      {id}
+                                    </div>
+                                  </div>
+                                </div>
+                                <span
+                                  className={`tpr-coll-badge ${
+                                    checked ? 'tpr-coll-badge--success' : ''
+                                  }`}
+                                >
+                                  {checked ? '已勾选：跳过导入' : '跳过导入该疑似重复项'}
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div className="tpr-font-mono-num mt-2 text-[12px] text-[var(--tpr-muted)]">
+                          关联 ID：{item.ids.join('、')}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          ) : null}
+
           {/* 4. Collapsible Auxiliary Checks */}
           <section className="flex flex-col gap-3" aria-label="辅助检查与提醒">
             <details
-              open={(report?.possibleDuplicates.length ?? 0) > 0}
+              open={metadataDuplicates.length > 0}
               className="tpr-paper-card tpr-details overflow-hidden"
             >
               <summary className="flex select-none items-center justify-between gap-3 border-b border-[var(--tpr-border-soft)] bg-[var(--tpr-surface-warm)] px-5 py-3.5">
                 <div className="flex items-center gap-2.5">
-                  <span className="text-[14px] font-semibold text-[var(--tpr-fg)]">疑似重复项</span>
+                  <span className="text-[14px] font-semibold text-[var(--tpr-fg)]">
+                    疑似重复作者与标签
+                  </span>
                   <span className="tpr-field-pill">
-                    possibleDuplicates · {report?.possibleDuplicates.length ?? 0}
+                    possibleDuplicates · {metadataDuplicates.length}
                   </span>
                 </div>
                 <svg
@@ -1061,16 +1438,16 @@ export function MergePage() {
                 </svg>
               </summary>
               <div className="p-5 text-[13.5px]">
-                {report && report.possibleDuplicates.length > 0 ? (
+                {metadataDuplicates.length > 0 ? (
                   <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                    {report.possibleDuplicates.map((item) => (
+                    {metadataDuplicates.map((item) => (
                       <div
-                        key={`${item.collection}-${item.normalizedName}`}
+                        key={`${item.collection}-${item.normalizedName}-${item.ids.join(',')}`}
                         className="rounded-lg border border-[var(--tpr-border-soft)] bg-[var(--tpr-bg)] p-3.5"
                       >
                         <div className="flex items-center gap-2">
                           <span className="tpr-coll-badge">
-                            {item.collection === 'authors' ? '作者' : '标签'}
+                            {duplicateCollectionLabel(item.collection)}
                           </span>
                           <span className="font-medium text-[var(--tpr-fg)]">
                             {item.normalizedName}
@@ -1083,7 +1460,7 @@ export function MergePage() {
                     ))}
                   </div>
                 ) : (
-                  <p className="m-0 text-[var(--tpr-muted)]">没有按名称撞车的实体。</p>
+                  <p className="m-0 text-[var(--tpr-muted)]">没有按名称撞车的作者或标签。</p>
                 )}
               </div>
             </details>
@@ -1138,10 +1515,13 @@ export function MergePage() {
             <div className="flex min-w-0 flex-col gap-1">
               <div className="text-[14px] font-semibold text-[var(--tpr-fg)]">
                 {totalConflicts === 0
-                  ? `准备就绪：将新增 ${totalAdded} 项、自动更新 ${totalUpdated} 项`
+                  ? `准备就绪：将新增 ${Math.max(0, totalAdded - totalSkippedDuplicates)} 项、自动更新 ${totalUpdated} 项`
                   : `共 ${totalConflicts} 项冲突（${incomingChosenCount} 项采用对方，${
                       totalConflicts - incomingChosenCount
                     } 项保留本地）`}
+                {totalSkippedDuplicates > 0
+                  ? ` · 跳过 ${totalSkippedDuplicates} 项疑似重复新增`
+                  : ''}
               </div>
               <div className="flex items-center gap-1.5 text-[12.5px] text-[var(--tpr-muted)]">
                 <svg
@@ -1246,8 +1626,12 @@ export function MergePage() {
             <div className="tpr-paper-dialog-body">
               <p className="m-0">
                 本次合并将把《{report.incoming.name}》合入《{report.base.name}》，写入新增{' '}
-                {totalAdded} 项、自动更新 {totalUpdated} 项，并对 {incomingChosenCount}{' '}
-                项冲突采用导入包版本覆盖本地记录。确认后将通过原子事务提交，写入期间请勿关闭应用。
+                {Math.max(0, totalAdded - totalSkippedDuplicates)} 项、自动更新 {totalUpdated}{' '}
+                项，并对 {incomingChosenCount} 项冲突采用导入包版本覆盖本地记录
+                {totalSkippedDuplicates > 0
+                  ? `，同时跳过 ${totalSkippedDuplicates} 项已勾选的疑似重复新增条目`
+                  : ''}
+                。确认后将通过原子事务提交，写入期间请勿关闭应用。
               </p>
               <div className="tpr-paper-dialog-note">
                 已选「采用导入包」的条目将覆盖本地同 ID

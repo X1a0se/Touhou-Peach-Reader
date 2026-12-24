@@ -855,3 +855,191 @@ describe('merge: 任务 1–5 的回归（裁决落地、系列、精选/鸣谢�
     expect(result.report.updated.images).toBe(0);
   });
 });
+
+describe('merge: 疑似重复文章/系列检测与跳过导入', () => {
+  it('检测文章不同 ID 但归一化标题、sourceUrl 或正文 SHA-256 相同的疑似重复', async () => {
+    const baseRaw = makeDatabase();
+    const existingArticle = baseRaw.articles[0];
+    if (!existingArticle) throw new Error('missing article');
+    existingArticle.title = '红魔馆的午后茶会';
+    existingArticle.sourceUrl = 'https://tieba.baidu.com/p/123456/';
+
+    const incomingRaw = clone(baseRaw);
+    // 1. 同归一化标题（含全角空格与大小写差异）
+    const dupByTitle = makeArticle({
+      id: 'a_duptitle00000001',
+      title: '　红魔馆的午后茶会  ',
+      sourceUrl: 'https://example.com/other-1',
+    });
+    // 2. 同 sourceUrl（末尾无斜杠，归一化后应命中）
+    const dupByUrl = makeArticle({
+      id: 'a_dupurl0000000002',
+      title: '完全不同的搬运标题',
+      sourceUrl: 'https://TIEBA.BAIDU.COM/p/123456',
+    });
+    // 3. 同正文 SHA-256（标题和 sourceUrl 都不同）
+    const dupByContent = makeArticle({
+      id: 'a_dupbody000000003',
+      title: '另一个马甲标题',
+      sourceUrl: 'https://example.com/other-3',
+    });
+    incomingRaw.articles.push(dupByTitle, dupByUrl, dupByContent);
+
+    const sharedBody = '# 相同的正文内容\n\n这是多人协作时重复录入的正文。\n';
+    const baseTexts = defaultTexts(baseRaw);
+    baseTexts.set(existingArticle.id, sharedBody);
+    const incomingTexts = defaultTexts(incomingRaw);
+    incomingTexts.set(existingArticle.id, sharedBody);
+    incomingTexts.set(dupByContent.id, sharedBody);
+
+    const result = await mergeDatabases(
+      side(baseRaw, new Map(), baseTexts),
+      side(incomingRaw, new Map(), incomingTexts),
+    );
+
+    const articleDups = result.report.possibleDuplicates.filter(
+      (item) => item.collection === 'articles',
+    );
+    const titleDup = articleDups.find((item) => item.ids.includes(dupByTitle.id));
+    expect(titleDup?.reasons).toContain('title');
+    expect(titleDup?.baseIds).toEqual([existingArticle.id]);
+    expect(titleDup?.incomingOnlyIds).toEqual([dupByTitle.id]);
+
+    const urlDup = articleDups.find((item) => item.ids.includes(dupByUrl.id));
+    expect(urlDup?.reasons).toContain('sourceUrl');
+    expect(urlDup?.incomingOnlyIds).toEqual([dupByUrl.id]);
+
+    const bodyDup = articleDups.find((item) => item.ids.includes(dupByContent.id));
+    expect(bodyDup?.reasons).toContain('contentHash');
+    expect(bodyDup?.incomingOnlyIds).toEqual([dupByContent.id]);
+  });
+
+  it('检测系列不同 ID 但归一化标题或 sourceUrl 相同，且多规则命中时合并为同一组', async () => {
+    const baseRaw = makeDatabase();
+    const existingSeries = baseRaw.series[0];
+    if (!existingSeries) throw new Error('missing series');
+    existingSeries.title = '秘封俱乐部夜行录';
+    existingSeries.sourceUrl = 'https://example.com/series/hifuu/';
+
+    const incomingRaw = clone(baseRaw);
+    const dupSeriesBoth = makeSeries({
+      id: 's_dupboth000000001',
+      title: ' 秘封俱乐部夜行录 ',
+      sourceUrl: 'https://EXAMPLE.COM/series/hifuu',
+      articleIds: [],
+    });
+    const dupSeriesUrlOnly = makeSeries({
+      id: 's_dupurl0000000002',
+      title: '秘封夜行录（别称）',
+      sourceUrl: 'https://example.com/series/hifuu',
+      articleIds: [],
+    });
+    incomingRaw.series.push(dupSeriesBoth, dupSeriesUrlOnly);
+
+    const result = await mergeDatabases(side(baseRaw), side(incomingRaw));
+    const seriesDups = result.report.possibleDuplicates.filter(
+      (item) => item.collection === 'series',
+    );
+    expect(
+      seriesDups.some(
+        (item) =>
+          item.reasons?.includes('title') &&
+          item.ids.includes(existingSeries.id) &&
+          item.ids.includes(dupSeriesBoth.id),
+      ),
+    ).toBe(true);
+    expect(
+      seriesDups.some(
+        (item) =>
+          item.reasons?.includes('sourceUrl') &&
+          item.ids.includes(existingSeries.id) &&
+          item.ids.includes(dupSeriesUrlOnly.id),
+      ),
+    ).toBe(true);
+  });
+
+  it('勾选跳过导入疑似重复新增文章/系列后不写入目标库，且不误删本地已有条目', async () => {
+    const baseRaw = makeDatabase();
+    const existingArticle = baseRaw.articles[0];
+    const existingSeries = baseRaw.series[0];
+    if (!existingArticle || !existingSeries) throw new Error('missing fixtures');
+
+    const dupArticle = makeArticle({
+      id: 'a_skipme0000000001',
+      title: existingArticle.title,
+    });
+    const keepArticle = makeArticle({
+      id: 'a_keepme0000000002',
+      title: '真正的新文章',
+    });
+    const dupSeries = makeSeries({
+      id: 's_skipme0000000001',
+      title: existingSeries.title,
+      articleIds: [],
+    });
+
+    const { platform, library, staged } = await setupMerge(baseRaw, (raw) => {
+      raw.articles.push(dupArticle, keepArticle);
+      raw.series.push(dupSeries);
+      raw.featured.push({
+        targetType: 'article',
+        targetId: dupArticle.id,
+        recommendations: [{ text: '随重复文章带入的推荐' }],
+      });
+      return raw;
+    });
+
+    const merge = createMergeService(platform, library);
+    const preview = await merge.prepare(staged);
+    expect(
+      preview.result.report.possibleDuplicates.some(
+        (item) => item.collection === 'articles' && item.incomingOnlyIds?.includes(dupArticle.id),
+      ),
+    ).toBe(true);
+    expect(
+      preview.result.report.possibleDuplicates.some(
+        (item) => item.collection === 'series' && item.incomingOnlyIds?.includes(dupSeries.id),
+      ),
+    ).toBe(true);
+
+    // 即使误传了本地已存在的 ID，也必须保护本地条目不被删除
+    const outcome = await merge.apply(
+      preview,
+      {},
+      {
+        skipIncoming: {
+          articleIds: [dupArticle.id, existingArticle.id],
+          seriesIds: [dupSeries.id, existingSeries.id],
+        },
+      },
+    );
+
+    const after = library.snapshot();
+    expect(after?.maps.articles.has(dupArticle.id)).toBe(false);
+    expect(after?.maps.articles.has(keepArticle.id)).toBe(true);
+    expect(after?.maps.articles.has(existingArticle.id)).toBe(true);
+    expect(after?.maps.series.has(dupSeries.id)).toBe(false);
+    expect(after?.maps.series.has(existingSeries.id)).toBe(true);
+    // 关联到已跳过文章的新增精选也应被一并清理，不留悬空引用
+    expect(outcome.report.dangling.some((issue) => issue.entityId === dupArticle.id)).toBe(false);
+    expect(outcome.report.added.articles).toBe(1);
+    expect(outcome.report.added.series).toBe(0);
+  });
+
+  it('MergePreview 为存在冲突的文章缓存本地正文（baseContents）供 Diff 视图对比', async () => {
+    const baseRaw = makeDatabase();
+    const articleId = baseRaw.articles[0]?.id ?? '';
+    const { platform, library, staged } = await setupMerge(baseRaw, (raw) => {
+      const article = raw.articles.find((item) => item.id === articleId);
+      if (!article) throw new Error('missing article');
+      article.title = '对方冲突标题';
+      return raw;
+    });
+
+    const merge = createMergeService(platform, library);
+    const preview = await merge.prepare(staged);
+    expect(preview.result.report.conflicts.some((c) => c.id === articleId)).toBe(true);
+    expect(preview.baseContents?.get(articleId)).toContain(baseRaw.articles[0]?.title ?? '');
+    expect(preview.contents.get(articleId)).toContain('对方冲突标题');
+  });
+});
