@@ -1,6 +1,11 @@
 import type { Tag } from '@tpr/schema';
 import { describe, expect, it } from 'vitest';
-import { applyTagSuggestion, computeTagSuggestions, tagFragmentAt } from '../src/search/suggest.js';
+import {
+  applyTagSuggestion,
+  computeTagSuggestions,
+  removeTagFragment,
+  tagFragmentAt,
+} from '../src/search/suggest.js';
 
 const tags: Tag[] = [
   { id: 't_000000000001', category: 'character', name: '博丽灵梦', aliases: ['Reimu'] },
@@ -76,5 +81,25 @@ describe('search/suggest: # 标签联想纯函数', () => {
 
   it('suggest-none: 没有匹配标签时返回 null', () => {
     expect(computeTagSuggestions('#zzz', 4, tags)).toBeNull();
+  });
+
+  it('suggest-alias-match: 别名命中时记录 aliasMatch 与 tagId', () => {
+    const state = computeTagSuggestions('#re', 3, tags);
+    const reimu = state?.items.find((item) => item.name === '博丽灵梦');
+    expect(reimu?.aliasMatch).toBe('Reimu');
+    expect(reimu?.tagId).toBe('t_000000000001');
+  });
+
+  it('suggest-remove-fragment: 选中实体标签加入筛选胶囊时清除输入框 #fragment', () => {
+    const state = computeTagSuggestions('红茶 #re', 6, tags);
+    expect(state).not.toBeNull();
+    if (!state) return;
+    const removed = removeTagFragment('红茶 #re', 6, state);
+    expect(removed).toEqual({ query: '红茶', caret: 2 });
+
+    const onlyTag = computeTagSuggestions('#re', 3, tags);
+    expect(onlyTag).not.toBeNull();
+    if (!onlyTag) return;
+    expect(removeTagFragment('#re', 3, onlyTag)).toEqual({ query: '', caret: 0 });
   });
 });

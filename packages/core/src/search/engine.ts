@@ -72,12 +72,24 @@ export interface SearchOptions {
   limit?: number;
   /** 调用方显式选中的标签名（如多选筛选器），与查询串里的 `#标签` 一起按 AND 过滤。 */
   tags?: readonly string[];
-  /** 需要排除的标签归一化名（设置里的屏蔽名单）；命中任一即不返回。 */
+  /** 需要排除的标签归一化名（设置里的屏蔽名单或本次临时排除）；命中任一即不返回。 */
   excludeTags?: readonly string[];
   /** 需要排除的标签实体 id；与 `excludeTags` 同时生效，优先按 id 精确匹配。 */
   excludeTagIds?: readonly string[];
+  /** 仅用于统计被全局屏蔽列表隐藏的候选数量（同样会从结果中排除）。 */
+  blockedTags?: readonly string[];
+  /** 仅用于统计被全局屏蔽列表隐藏的候选数量（按 id 精确匹配，同样会从结果中排除）。 */
+  blockedTagIds?: readonly string[];
+  /** 当传入 blockedTags/blockedTagIds 时，回调本次被全局屏蔽隐藏的候选数。 */
+  onBlockedCount?: (count: number) => void;
   /** 人物过滤；ids 为空表示显式要求「没有匹配人物」，结果应为空。 */
   people?: PeopleFilter;
+  /** 显式作者过滤（AND 交集，文档必须包含全部指定作者 id）。 */
+  authorIds?: readonly string[];
+  /** 显式译者过滤（AND 交集，文档必须包含全部指定译者 id）。 */
+  translatorIds?: readonly string[];
+  /** 允许在查询词和显式包含条件均为空时，仅按临时排除返回剩余作品。 */
+  allowExcludeOnly?: boolean;
 }
 
 export interface SearchEngine {
@@ -223,8 +235,14 @@ export function createSearchEngine(): SearchEngine {
     explicitTags: readonly string[],
   ): SearchHit[] => {
     const filter = opts.filter ?? 'all';
-    // 人物筛选必须有人物实体；否则会把「所有文章」误当成人物结果。
-    if ((filter === 'author' || filter === 'translator') && !opts.people) return [];
+    const requiredAuthorIds = (opts.authorIds ?? []).filter((id) => id.length > 0);
+    const requiredTranslatorIds = (opts.translatorIds ?? []).filter((id) => id.length > 0);
+    const hasExplicitCreators = requiredAuthorIds.length > 0 || requiredTranslatorIds.length > 0;
+    // 人物筛选必须有人物实体（或显式作者/译者筛选胶囊）；否则会把「所有文章」误当成人物结果。
+    if ((filter === 'author' || filter === 'translator') && !opts.people && !hasExplicitCreators) {
+      opts.onBlockedCount?.(0);
+      return [];
+    }
     const limit = opts.limit ?? DEFAULT_LIMIT;
     const peopleIds = new Set(opts.people?.ids ?? []);
     const scoreByRid = new Map<string, number>();
@@ -253,21 +271,59 @@ export function createSearchEngine(): SearchEngine {
       (opts.excludeTags ?? []).map(normalizeTagName).filter((name) => name.length > 0),
     );
     const excludeIds = new Set((opts.excludeTagIds ?? []).filter((id) => id.length > 0));
+    const blockedNames = new Set(
+      (opts.blockedTags ?? []).map(normalizeTagName).filter((name) => name.length > 0),
+    );
+    const blockedIds = new Set((opts.blockedTagIds ?? []).filter((id) => id.length > 0));
 
-    const isExcluded = (doc: IndexedDoc): boolean => {
-      if (excludeIds.size === 0 && excludeNames.size === 0) return false;
-      if (doc.kind === 'tag' && excludeIds.has(doc.id)) return true;
-      if (hasOverlap(doc.tagIds, excludeIds)) return true;
-      return hasOverlap(doc.tagNames, excludeNames);
+    const matchesSet = (
+      doc: IndexedDoc,
+      ids: ReadonlySet<string>,
+      names: ReadonlySet<string>,
+    ): boolean => {
+      if (ids.size === 0 && names.size === 0) return false;
+      if (doc.kind === 'tag' && ids.has(doc.id)) return true;
+      if (hasOverlap(doc.tagIds, ids)) return true;
+      return hasOverlap(doc.tagNames, names);
     };
 
+    const matchesCreators = (doc: IndexedDoc): boolean => {
+      if (!hasExplicitCreators) return true;
+      if (doc.kind === 'tag') return false;
+      if (requiredAuthorIds.length > 0 && !requiredAuthorIds.every((id) => doc.authorIds.has(id))) {
+        return false;
+      }
+      if (
+        requiredTranslatorIds.length > 0 &&
+        !requiredTranslatorIds.every((id) => doc.translatorIds.has(id))
+      ) {
+        return false;
+      }
+      return true;
+    };
+
+    const suppressTagDocs =
+      tokens.length === 0 &&
+      requireTags.length === 0 &&
+      requireVirtual.length === 0 &&
+      (hasExplicitCreators || opts.allowExcludeOnly === true) &&
+      filter !== 'tag-character' &&
+      filter !== 'tag-plot';
+
+    let blockedCount = 0;
     const candidates: SearchHit[] = [];
     const consider = (doc: IndexedDoc, score: number) => {
+      if (suppressTagDocs && doc.kind === 'tag') return;
       if (!matchesFilter(doc, filter)) return;
       if (!matchesPeople(doc, opts.people, peopleIds)) return;
+      if (!matchesCreators(doc)) return;
       if (!requireVirtual.every((tag) => doc.virtual.has(tag))) return;
       if (requireTags.length > 0 && !requireTags.every((name) => doc.tagNames.has(name))) return;
-      if (isExcluded(doc)) return;
+      if (matchesSet(doc, excludeIds, excludeNames)) return;
+      if (matchesSet(doc, blockedIds, blockedNames)) {
+        blockedCount += 1;
+        return;
+      }
       candidates.push({
         kind: doc.kind,
         id: doc.id,
@@ -285,6 +341,8 @@ export function createSearchEngine(): SearchEngine {
       }
     }
 
+    opts.onBlockedCount?.(blockedCount);
+
     candidates.sort((a, b) => {
       if (b.score !== a.score) return b.score - a.score;
       const aTime = docs.get(ridOf(a))?.updatedAt ?? '';
@@ -301,7 +359,14 @@ export function createSearchEngine(): SearchEngine {
     const explicitTags = [
       ...new Set((opts.tags ?? []).map(normalizeTagName).filter((name) => name.length > 0)),
     ];
-    if (isEmptyQuery(parsed) && explicitTags.length === 0) return [];
+    const hasCreators = (opts.authorIds?.length ?? 0) > 0 || (opts.translatorIds?.length ?? 0) > 0;
+    const hasTempExclude =
+      opts.allowExcludeOnly === true &&
+      ((opts.excludeTags?.length ?? 0) > 0 || (opts.excludeTagIds?.length ?? 0) > 0);
+    if (isEmptyQuery(parsed) && explicitTags.length === 0 && !hasCreators && !hasTempExclude) {
+      opts.onBlockedCount?.(0);
+      return [];
+    }
 
     // 索引里的 CJK 串存的是「整串 + 二元组」，查询串里的长 CJK 词必须同样拆成二元组，
     // 否则「魔理沙」这个 3 字词在索引中不存在，会漏召回。
