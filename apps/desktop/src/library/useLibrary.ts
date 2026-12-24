@@ -1,6 +1,8 @@
 import {
+  hasUnexportedLocalEdits as checkUnexportedLocalEdits,
   type DBSnapshot,
   type ExportSelection,
+  type LocalEditState,
   type ProgressUpdate,
   type Services,
   suggestExportFileName,
@@ -36,10 +38,33 @@ export type ImportBytesOutcome =
   | { readonly ok: true; readonly error: null }
   | { readonly ok: false; readonly error: string };
 
+export interface OverwriteGuardRequest {
+  /** 触发覆盖操作的来源描述，用于在确认弹窗中明确告知用户。 */
+  readonly sourceLabel: string;
+  /**
+   * 为 true 时：只要当前已载入本地书库（即使尚未产生未导出编辑记录），也弹出覆盖确认弹窗；
+   * 为 false 时：仅在检测到未导出本地编辑改动时拦截（如已在更新确认弹窗内的「立即更新」）。
+   * 默认 `true`。
+   */
+  readonly requireConfirmWhenLoaded?: boolean;
+  /** 用户明确选择「放弃本地改动并继续覆盖 / 确认继续覆盖导入」后执行的动作。 */
+  readonly onProceed: () => unknown;
+  /** 用户选择「改去合并数据库」时的附加回调（例如关闭上层弹窗）。 */
+  readonly onGoMerge?: () => void;
+  /** 用户取消/关闭拦截弹窗时的附加回调。 */
+  readonly onCancel?: () => void;
+}
+
 export interface LibraryState {
   status: LibraryStatus;
   snapshot: DBSnapshot | null;
   busy: boolean;
+  /** 当前本地书库的编辑/导出/导入时间戳元数据。 */
+  localEditState: LocalEditState;
+  /** 是否存在尚未全库导出的本地编辑改动。 */
+  hasUnexportedLocalEdits: boolean;
+  /** 当前被拦截、等待用户裁决的覆盖请求；无拦截时为 null。 */
+  pendingOverwriteGuard: OverwriteGuardRequest | null;
   /** 正在进行的导入 / 导出进度（Goal 31）；空闲时为 null */
   progress: ProgressUpdate | null;
   /** 最近一次导入 / 导出 / 合并的完成回执，由 Layout 里唯一的回执组件消费 */
@@ -48,10 +73,17 @@ export interface LibraryState {
   warnings: Issue[];
   importBytes(bytes: Uint8Array): Promise<ImportBytesOutcome>;
   importPath(path: string): Promise<void>;
-  exportAll(): Promise<void>;
-  /** 导出单篇/选中（Goal 10）。 */
-  exportSelection(selection: ExportSelection): Promise<void>;
+  exportAll(): Promise<boolean>;
+  /** 导出单篇/选中（Goal 10）。返回是否成功写出文件。 */
+  exportSelection(selection: ExportSelection): Promise<boolean>;
   pickAndImport(): Promise<void>;
+  /**
+   * 覆盖前强拦截护栏：
+   * - 无未导出本地改动时直接执行 `request.onProceed()` 并返回 `true`；
+   * - 存在未导出本地改动时弹出高优先级确认弹窗并返回 `false`。
+   */
+  guardOverwrite(request: OverwriteGuardRequest): boolean;
+  dismissOverwriteGuard(): void;
   /** 编辑器写完内存后来刷新 Provider 里的 snapshot（不重读磁盘）。 */
   refresh(): Promise<void>;
   /** 发布完成回执：导入 / 导出在这里，合并等页面级操作也从同一队列发。 */
@@ -73,9 +105,24 @@ export function useLibrary(services: Services): LibraryState {
   const [warnings, setWarnings] = useState<Issue[]>([]);
   const [progress, setProgress] = useState<ProgressUpdate | null>(null);
   const [externalProgress, setExternalProgress] = useState<ProgressUpdate | null>(null);
+  const [localEditState, setLocalEditState] = useState<LocalEditState>(() =>
+    services.library.localEditState(),
+  );
+  const [pendingOverwriteGuard, setPendingOverwriteGuard] = useState<OverwriteGuardRequest | null>(
+    null,
+  );
   const effectiveProgress = progress ?? externalProgress;
+  const hasUnexportedLocalEdits = checkUnexportedLocalEdits(localEditState);
   const imported = useRef(false);
   const receiptSeq = useRef(0);
+
+  // 订阅 @tpr/core 中的本地编辑状态，确保编辑器/导出/导入/合并任何写入后都能即时同步
+  useEffect(() => {
+    setLocalEditState(services.library.localEditState());
+    return services.library.subscribeLocalEditState(() => {
+      setLocalEditState(services.library.localEditState());
+    });
+  }, [services]);
 
   const reportProgress = useCallback((next: ProgressUpdate | null): void => {
     setExternalProgress(next);
@@ -231,8 +278,8 @@ export function useLibrary(services: Services): LibraryState {
   }, [importPath]);
 
   const exportSelection = useCallback(
-    async (selection: ExportSelection) => {
-      if (!snapshot) return;
+    async (selection: ExportSelection): Promise<boolean> => {
+      if (!snapshot) return false;
       setBusy(true);
       setError(null);
       setProgress(null);
@@ -240,21 +287,23 @@ export function useLibrary(services: Services): LibraryState {
         if (services.platform.kind === 'tauri') {
           // 桌面端：先选目标，再让 Rust 直接把工作目录写成 .tpr；ZIP 不进 JS。
           const target = await pickTprSavePath(suggestExportFileName(snapshot.manifest.name));
-          if (!target) return;
+          if (!target) return false;
           const result = await services.library.exportToPath(selection, target, {
             onProgress: setProgress,
           });
           setWarnings((prev) => [...prev, ...result.warnings]);
           publishReceipt('export', exportReceiptText(true, target));
-        } else {
-          // 浏览器预览：保留字节下载回退，只适合小库。
-          const result = await services.library.export(selection, { onProgress: setProgress });
-          const saved = await downloadTprFile(result.fileName, result.bytes);
-          setWarnings((prev) => [...prev, ...result.warnings]);
-          publishReceipt('export', exportReceiptText(false, saved));
+          return true;
         }
+        // 浏览器预览：保留字节下载回退，只适合小库。
+        const result = await services.library.export(selection, { onProgress: setProgress });
+        const saved = await downloadTprFile(result.fileName, result.bytes);
+        setWarnings((prev) => [...prev, ...result.warnings]);
+        publishReceipt('export', exportReceiptText(false, saved));
+        return true;
       } catch (cause) {
         setError(describe(cause));
+        return false;
       } finally {
         setProgress(null);
         setBusy(false);
@@ -263,18 +312,42 @@ export function useLibrary(services: Services): LibraryState {
     [publishReceipt, services, snapshot],
   );
 
-  const exportAll = useCallback(async () => {
-    await exportSelection({ all: true });
+  const exportAll = useCallback(async (): Promise<boolean> => {
+    return exportSelection({ all: true });
   }, [exportSelection]);
+
+  const guardOverwrite = useCallback(
+    (request: OverwriteGuardRequest): boolean => {
+      const dirty = services.library.hasUnexportedLocalEdits();
+      const hasLoadedLibrary = services.library.current() !== null;
+      const shouldConfirm =
+        dirty || (request.requireConfirmWhenLoaded !== false && hasLoadedLibrary);
+      if (shouldConfirm) {
+        setPendingOverwriteGuard(request);
+        return false;
+      }
+      void request.onProceed();
+      return true;
+    },
+    [services],
+  );
+
+  const dismissOverwriteGuard = useCallback((): void => {
+    setPendingOverwriteGuard(null);
+  }, []);
 
   const refresh = useCallback(async () => {
     setSnapshot(services.library.snapshot());
+    setLocalEditState(services.library.localEditState());
   }, [services]);
 
   return {
     status,
     snapshot,
     busy,
+    localEditState,
+    hasUnexportedLocalEdits,
+    pendingOverwriteGuard,
     progress: effectiveProgress,
     receipt: receipts.current,
     error,
@@ -284,6 +357,8 @@ export function useLibrary(services: Services): LibraryState {
     exportAll,
     exportSelection,
     pickAndImport,
+    guardOverwrite,
+    dismissOverwriteGuard,
     refresh,
     publishReceipt,
     dismissReceipt: dismiss,

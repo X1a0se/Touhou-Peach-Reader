@@ -9,15 +9,19 @@ const LibraryContext = createContext<LibraryState | null>(null);
 export function LibraryProvider({ children }: { children: ReactNode }) {
   const services = useServices();
   const state = useLibrary(services);
-  const { importPath } = state;
+  const { guardOverwrite, importPath } = state;
 
-  // 拖拽是全局能力（Goal 18）：无论当前在哪个页面，拖入 .tpr 都直接导入
+  // 拖拽是全局能力（Goal 18）：无论当前在哪个页面，拖入 .tpr 均经过未导出改动护栏后再导入
   useEffect(() => {
     return onTauriDrop((paths) => {
       const first = paths[0];
-      if (first) void importPath(first);
+      if (!first) return;
+      guardOverwrite({
+        sourceLabel: '拖入本地 .tpr 文件覆盖当前书库',
+        onProceed: () => importPath(first),
+      });
     });
-  }, [importPath]);
+  }, [guardOverwrite, importPath]);
 
   return <LibraryContext.Provider value={state}>{children}</LibraryContext.Provider>;
 }

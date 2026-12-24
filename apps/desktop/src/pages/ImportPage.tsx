@@ -1,4 +1,4 @@
-import type { GitHubError } from '@tpr/core';
+import { formatLocalEditTime, type GitHubError } from '@tpr/core';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { useServices } from '../context.js';
@@ -60,28 +60,32 @@ export function ImportPage() {
 
   const pick = async (): Promise<void> => {
     const path = await pickTprFile();
-    if (path) await library.importPath(path);
+    if (!path) return;
+    await library.importPath(path);
   };
 
   const triggerPick = (): void => {
     if (library.busy) return;
-    if (isTauri()) void pick();
-    else fileInput.current?.click();
+    library.guardOverwrite({
+      sourceLabel: '选择本地 .tpr 数据库覆盖当前书库',
+      onProceed: () => {
+        if (isTauri()) void pick();
+        else fileInput.current?.click();
+      },
+    });
   };
 
   const handleFiles = (files: FileList | File[]): void => {
     if (library.busy) return;
     const first = files[0];
     if (!first) return;
-    void readFileBytes(first).then((bytes) => library.importBytes(bytes));
+    library.guardOverwrite({
+      sourceLabel: '导入本地 .tpr 数据库覆盖当前书库',
+      onProceed: () => readFileBytes(first).then((bytes) => library.importBytes(bytes)),
+    });
   };
 
-  const download = async (): Promise<void> => {
-    if (source.trim().length === 0) {
-      setGithubError('先填一个 GitHub 仓库或 release 地址');
-      return;
-    }
-    setGithubError(null);
+  const executeDownload = async (): Promise<void> => {
     const startedAt = Date.now();
     setDownloadState({ received: 0, startedAt });
     library.reportProgress({
@@ -127,6 +131,18 @@ export function ImportPage() {
     }
   };
 
+  const download = (): void => {
+    if (source.trim().length === 0) {
+      setGithubError('先填一个 GitHub 仓库或 release 地址');
+      return;
+    }
+    setGithubError(null);
+    library.guardOverwrite({
+      sourceLabel: '从 GitHub 下载并覆盖当前书库',
+      onProceed: executeDownload,
+    });
+  };
+
   const downloadPercent =
     downloadState?.total && downloadState.total > 0
       ? Math.min(100, Math.round((downloadState.received / downloadState.total) * 100))
@@ -158,6 +174,56 @@ export function ImportPage() {
           </p>
         </div>
       </div>
+
+      {/* Unexported Local Edits Warning Banner */}
+      {library.hasUnexportedLocalEdits ? (
+        <div className="tpr-status-banner tpr-status-banner--warn flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 items-start gap-2.5">
+            <svg
+              className="mt-0.5 h-[17px] w-[17px] shrink-0"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.85"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+              <line x1="12" y1="9" x2="12" y2="13" />
+              <line x1="12" y1="17" x2="12.01" y2="17" />
+            </svg>
+            <div className="min-w-0">
+              <div className="text-[13.5px] font-semibold">
+                检测到本地有未导出的编辑改动（上次编辑：
+                <span className="tpr-font-mono-num">
+                  {formatLocalEditTime(library.localEditState.lastEditedAt)}
+                </span>
+                ）
+              </div>
+              <p className="mt-0.5 mb-0 text-[12.5px] opacity-90">
+                执行整库导入会覆盖当前书库；如需保留本地改动，建议先导出全库备份或前往「合并数据库」。
+              </p>
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              disabled={library.busy}
+              onClick={() => void library.exportAll()}
+              className="tpr-btn-secondary-accent min-h-[32px] px-3 text-[12.5px]"
+            >
+              先导出全库备份
+            </button>
+            <Link
+              to="/merge"
+              className="tpr-btn-ghost min-h-[32px] px-3 text-[12.5px] no-underline"
+            >
+              去合并数据库
+            </Link>
+          </div>
+        </div>
+      ) : null}
 
       {/* Top Error Banner */}
       {library.error ? (
@@ -567,7 +633,7 @@ export function ImportPage() {
             <button
               type="button"
               disabled={library.busy || downloadState !== null}
-              onClick={() => void download()}
+              onClick={download}
               className="tpr-btn-primary"
             >
               <svg

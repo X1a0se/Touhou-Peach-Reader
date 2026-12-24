@@ -412,12 +412,7 @@ export function SettingsPage() {
     });
   };
 
-  const redownload = async (): Promise<void> => {
-    const target = source.trim() || settings.defaultSource;
-    if (target.length === 0) {
-      setError('先填一个默认数据库源地址');
-      return;
-    }
+  const executeRedownload = async (target: string): Promise<void> => {
     setError(null);
     setStatus('正在下载…');
     try {
@@ -443,6 +438,18 @@ export function SettingsPage() {
       setStatus(null);
       setError(describe(cause));
     }
+  };
+
+  const redownload = (): void => {
+    const target = source.trim() || settings.defaultSource;
+    if (target.length === 0) {
+      setError('先填一个默认数据库源地址');
+      return;
+    }
+    library.guardOverwrite({
+      sourceLabel: '从数据库源重新下载并覆盖当前书库',
+      onProceed: () => executeRedownload(target),
+    });
   };
 
   const renameDatabase = async (): Promise<void> => {
