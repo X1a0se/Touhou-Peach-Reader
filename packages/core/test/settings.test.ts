@@ -254,7 +254,7 @@ describe('settings: 文章页编辑器快捷入口', () => {
 });
 
 describe('settings: 阅读排版', () => {
-  it('reading-default: 默认字体/字号/行距/段距，旧设置缺字段也回退', async () => {
+  it('reading-default: 默认字体/字号/行距/段距/栏宽/缩进，旧设置缺字段也回退', async () => {
     const platform = createMemoryPlatform({ dataDir: '/app' });
     expect((await createSettings(platform).load()).reading).toEqual({
       fontFamily: 'system',
@@ -262,6 +262,8 @@ describe('settings: 阅读排版', () => {
       fontSize: 16,
       lineHeight: 1.85,
       paragraphSpacing: 0.9,
+      columnWidth: '40em',
+      textIndent: true,
     });
 
     const legacy = createMemoryPlatform({
@@ -269,13 +271,17 @@ describe('settings: 阅读排版', () => {
       files: { '/app/settings.json': '{"theme":"dark"}' },
     });
     expect((await createSettings(legacy).load()).reading.fontFamily).toBe('system');
+    expect((await createSettings(legacy).load()).reading.columnWidth).toBe('40em');
+    expect((await createSettings(legacy).load()).reading.textIndent).toBe(true);
   });
 
   it('reading-roundtrip: 部分字段深合并后重启仍在，其余保持默认', async () => {
     const platform = createMemoryPlatform({ dataDir: '/app' });
     const first = createSettings(platform);
     await first.load();
-    await first.save({ reading: { fontFamily: 'serif', fontSize: 20 } });
+    await first.save({
+      reading: { fontFamily: 'serif', fontSize: 20, columnWidth: '46em', textIndent: false },
+    });
 
     const loaded = await createSettings(platform).load();
     expect(loaded.reading).toEqual({
@@ -284,14 +290,23 @@ describe('settings: 阅读排版', () => {
       fontSize: 20,
       lineHeight: 1.85,
       paragraphSpacing: 0.9,
+      columnWidth: '46em',
+      textIndent: false,
     });
     expect(JSON.parse(await platform.fs.readText('/app/settings.json')).reading.fontSize).toBe(20);
   });
 
-  it('reading-clamp: 越界字号/行距/段距夹紧，未知字体回退 system', () => {
+  it('reading-clamp: 越界字号/行距/段距夹紧，未知字体与栏宽回退默认值', () => {
     expect(
       parseSettings({
-        reading: { fontFamily: 'comic', fontSize: 99, lineHeight: 0.5, paragraphSpacing: -3 },
+        reading: {
+          fontFamily: 'comic',
+          fontSize: 99,
+          lineHeight: 0.5,
+          paragraphSpacing: -3,
+          columnWidth: '99em',
+          textIndent: 'nope',
+        },
       })?.reading,
     ).toEqual({
       fontFamily: 'system',
@@ -299,17 +314,28 @@ describe('settings: 阅读排版', () => {
       fontSize: 24,
       lineHeight: 1.4,
       paragraphSpacing: 0,
+      columnWidth: '40em',
+      textIndent: true,
     });
     expect(
       parseSettings({
-        reading: { fontFamily: 'kai', fontSize: 2, lineHeight: 9, paragraphSpacing: 9 },
+        reading: {
+          fontFamily: 'kai',
+          fontSize: 2,
+          lineHeight: 9,
+          paragraphSpacing: 1.25,
+          columnWidth: '34em',
+          textIndent: false,
+        },
       })?.reading,
     ).toEqual({
       fontFamily: 'kai',
       customFontId: null,
       fontSize: 14,
       lineHeight: 2.2,
-      paragraphSpacing: 2,
+      paragraphSpacing: 1.25,
+      columnWidth: '34em',
+      textIndent: false,
     });
   });
 
@@ -426,5 +452,70 @@ describe('settings: 新手引导完成标记', () => {
     expect(loaded.onboardingCompleted).toBe(true);
     expect(loaded.uiStyle).toBe('minimal');
     expect(loaded.theme).toBe('dark');
+  });
+});
+
+describe('settings: 全局 R18 显示开关', () => {
+  it('showR18-default: 默认开启，旧配置缺少该字段时回退开启', async () => {
+    const platform = createMemoryPlatform({ dataDir: '/app' });
+    expect((await createSettings(platform).load()).showR18).toBe(true);
+
+    const legacy = createMemoryPlatform({
+      dataDir: '/app',
+      files: { '/app/settings.json': '{"theme":"dark"}' },
+    });
+    expect((await createSettings(legacy).load()).showR18).toBe(true);
+  });
+
+  it('showR18-roundtrip: 关闭后持久化并在重启后保持关闭', async () => {
+    const platform = createMemoryPlatform({ dataDir: '/app' });
+    const first = createSettings(platform);
+    await first.load();
+    await first.save({ showR18: false });
+
+    const loaded = await createSettings(platform).load();
+    expect(loaded.showR18).toBe(false);
+    expect(JSON.parse(await platform.fs.readText('/app/settings.json')).showR18).toBe(false);
+  });
+
+  it('showR18-parse: 非布尔值回退默认开启，显式布尔值保留', () => {
+    expect(parseSettings({ showR18: 'no' })?.showR18).toBe(true);
+    expect(parseSettings({ showR18: 0 })?.showR18).toBe(true);
+    expect(parseSettings({ showR18: false })?.showR18).toBe(false);
+    expect(parseSettings({ showR18: true })?.showR18).toBe(true);
+  });
+});
+
+describe('settings: 被屏蔽作品展示方式（placeholder / hide）', () => {
+  it('blockedDisplayMode-default: 默认 placeholder，旧配置缺字段自动回退 placeholder', async () => {
+    const platform = createMemoryPlatform({ dataDir: '/app' });
+    expect((await createSettings(platform).load()).blockedDisplayMode).toBe('placeholder');
+
+    const legacy = createMemoryPlatform({
+      dataDir: '/app',
+      files: { '/app/settings.json': '{"theme":"dark","showR18":false}' },
+    });
+    expect((await createSettings(legacy).load()).blockedDisplayMode).toBe('placeholder');
+  });
+
+  it('blockedDisplayMode-roundtrip: 切换为 hide 后持久化，重启仍保持', async () => {
+    const platform = createMemoryPlatform({ dataDir: '/app' });
+    const first = createSettings(platform);
+    await first.load();
+    await first.save({ blockedDisplayMode: 'hide' });
+
+    const loaded = await createSettings(platform).load();
+    expect(loaded.blockedDisplayMode).toBe('hide');
+    expect(JSON.parse(await platform.fs.readText('/app/settings.json')).blockedDisplayMode).toBe(
+      'hide',
+    );
+  });
+
+  it('blockedDisplayMode-parse: 非法枚举值回退 placeholder', () => {
+    expect(parseSettings({ blockedDisplayMode: 'blur' })?.blockedDisplayMode).toBe('placeholder');
+    expect(parseSettings({ blockedDisplayMode: 'hide' })?.blockedDisplayMode).toBe('hide');
+    expect(parseSettings({ blockedDisplayMode: 'placeholder' })?.blockedDisplayMode).toBe(
+      'placeholder',
+    );
   });
 });

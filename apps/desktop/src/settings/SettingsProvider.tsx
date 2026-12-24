@@ -1,8 +1,9 @@
 import type { AppSettings, Services, SettingsPatch } from '@tpr/core';
-import { DEFAULT_SETTINGS } from '@tpr/core';
+import { DEFAULT_READING_TYPOGRAPHY, DEFAULT_SETTINGS } from '@tpr/core';
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from 'react';
 import { useServices } from '../context.js';
 import { fontStack, READING_FONT_STACKS, syncFontFaces } from '../fonts/fonts.js';
+import { consumeLegacyReaderLayoutPrefs } from '../reading/readerPrefs.js';
 import { applyAppearance, applyReadingTypography, resolveDark } from './appearance.js';
 
 export { READING_FONT_STACKS, resolveDark };
@@ -14,6 +15,7 @@ export interface SettingsState {
   readFailed: boolean;
   fontRevision: number;
   save(patch: SettingsPatch): Promise<void>;
+  syncFromService(): void;
 }
 
 const SettingsContext = createContext<SettingsState | null>(null);
@@ -36,6 +38,31 @@ export function SettingsProvider({
   const [ready, setReady] = useState(initialSettings !== undefined);
   const [readFailed, setReadFailed] = useState(loadFailed);
   const [fontRevision, setFontRevision] = useState(0);
+  const migratedLegacyRef = useRef(false);
+
+  useEffect(() => {
+    if (!ready || migratedLegacyRef.current) return;
+    migratedLegacyRef.current = true;
+    const legacy = consumeLegacyReaderLayoutPrefs();
+    if (!legacy) return;
+    const stillDefault =
+      settings.reading.columnWidth === DEFAULT_READING_TYPOGRAPHY.columnWidth &&
+      settings.reading.textIndent === DEFAULT_READING_TYPOGRAPHY.textIndent;
+    const differs =
+      legacy.columnWidth !== settings.reading.columnWidth ||
+      legacy.textIndent !== settings.reading.textIndent;
+    if (stillDefault && differs) {
+      void services.settings
+        .save({
+          reading: {
+            columnWidth: legacy.columnWidth,
+            textIndent: legacy.textIndent,
+          },
+        })
+        .then((next) => setSettings(next))
+        .catch(() => undefined);
+    }
+  }, [ready, services, settings.reading.columnWidth, settings.reading.textIndent]);
 
   useEffect(() => {
     if (initialSettings !== undefined) return;
@@ -88,8 +115,14 @@ export function SettingsProvider({
     setSettings(next);
   };
 
+  const syncFromService = (): void => {
+    setSettings(services.settings.get());
+  };
+
   return (
-    <SettingsContext.Provider value={{ settings, ready, readFailed, fontRevision, save }}>
+    <SettingsContext.Provider
+      value={{ settings, ready, readFailed, fontRevision, save, syncFromService }}
+    >
       {children}
     </SettingsContext.Provider>
   );

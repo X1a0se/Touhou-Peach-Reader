@@ -10,7 +10,7 @@ import {
 import type { ArticleMeta, Series, TagCategory } from '@tpr/schema';
 import { normalizeName } from '@tpr/schema';
 import { R18Badge } from '@tpr/ui';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { useServices } from '../../context.js';
 import { type DraftStore, editDraftId, findDraftForTarget } from '../../editor/drafts.js';
 import { filterByQuery, joinSearchParts } from '../../editor/filter.js';
@@ -36,6 +36,7 @@ import { R18Field } from '../R18Field.js';
 import { ScrollToBottomButton } from '../ScrollToBottomButton.js';
 import { SeriesPicker } from '../SeriesPicker.js';
 import { TagPicker } from '../TagPicker.js';
+import { BatchArticlesBar } from './BatchArticlesBar.js';
 import { CoverAndIllustrationsCard } from './CoverAndIllustrationsCard.js';
 import { EntityEmptyState, errorText, Field, type Run, useFocusJump } from './shared.js';
 
@@ -90,14 +91,18 @@ export function ArticlesPanel({
   editor,
   visibleIds = null,
   focus = null,
+  batchRequest = null,
   onOpenSeries,
+  onOpenBatchImport,
 }: {
   snapshot: DBSnapshot;
   run: Run;
   editor: Editor;
   visibleIds?: Set<string> | null;
   focus?: { id: string; token: number } | null;
+  batchRequest?: { seriesId?: string; articleIds: string[]; token: number } | null;
   onOpenSeries?: (seriesId: string) => void;
+  onOpenBatchImport?: (opts?: { mode?: 'files' | 'split'; seriesId?: string }) => void;
 }) {
   const library = useLibraryContext();
   const services = useServices();
@@ -112,9 +117,15 @@ export function ArticlesPanel({
   const [exportOpen, setExportOpen] = useState(false);
   const [exportQuery, setExportQuery] = useState('');
   const [listQuery, setListQuery] = useState('');
+  const [seriesFilter, setSeriesFilter] = useState<string>('all');
   const [draftNotice, setDraftNotice] = useState<string | null>(null);
+  const [batchMode, setBatchMode] = useState(false);
+  const [batchSelected, setBatchSelected] = useState<Set<string>>(new Set());
+  const lastBatchAnchorRef = useRef<string | null>(null);
+  const handledBatchTokenRef = useRef<number | null>(null);
 
   const openExisting = (article: ArticleMeta) => {
+    setBatchMode(false);
     if (editing?.id === article.id && box.draftId) return;
     const existing = findDraftForTarget(store.list(), 'article', article.id);
     box.activate(existing?.id ?? editDraftId('article', article.id));
@@ -125,6 +136,7 @@ export function ArticlesPanel({
   };
 
   const openDraft = (id: string) => {
+    setBatchMode(false);
     const draft = box.open(id);
     if (!draft) return;
     if (draft.targetId) {
@@ -147,6 +159,7 @@ export function ArticlesPanel({
   };
 
   const startNew = () => {
+    setBatchMode(false);
     box.start();
     setEditing(null);
     setCreating(true);
@@ -171,18 +184,168 @@ export function ArticlesPanel({
     });
   };
 
+  const toggleBatchItem = (id: string) => {
+    setBatchSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const exitBatchMode = () => {
+    setBatchMode(false);
+    setBatchSelected(new Set());
+    lastBatchAnchorRef.current = null;
+  };
+
+  useEffect(() => {
+    if (!batchRequest || handledBatchTokenRef.current === batchRequest.token) return;
+    handledBatchTokenRef.current = batchRequest.token;
+    setEditing(null);
+    setCreating(false);
+    setDraftPayload(null);
+    setDraftNotice(null);
+    box.close();
+    setListQuery('');
+    setSeriesFilter(batchRequest.seriesId ?? 'all');
+    setBatchMode(true);
+    setBatchSelected(new Set(batchRequest.articleIds));
+    lastBatchAnchorRef.current =
+      batchRequest.articleIds[batchRequest.articleIds.length - 1] ?? null;
+  }, [batchRequest, box]);
+
   const baseArticles = visibleIds
     ? snapshot.articles.filter((article) => visibleIds.has(article.id))
     : snapshot.articles;
-  const visible = sortByUpdatedAtDesc(
-    filterByQuery(baseArticles, listQuery, (article) =>
-      joinSearchParts([
-        article.title,
-        article.summary,
-        article.seriesId ? snapshot.maps.series.get(article.seriesId)?.title : undefined,
-      ]),
-    ),
+  const scopeFiltered = useMemo(() => {
+    if (seriesFilter === 'all') return baseArticles;
+    if (seriesFilter === 'short') return baseArticles.filter((article) => !article.seriesId);
+    const series = snapshot.maps.series.get(seriesFilter);
+    const inSeries = baseArticles.filter((article) => article.seriesId === seriesFilter);
+    if (!series) return inSeries;
+    const order = new Map(series.articleIds.map((id, index) => [id, index]));
+    return [...inSeries].sort((a, b) => {
+      const ia = order.get(a.id) ?? Number.MAX_SAFE_INTEGER;
+      const ib = order.get(b.id) ?? Number.MAX_SAFE_INTEGER;
+      return ia - ib;
+    });
+  }, [baseArticles, seriesFilter, snapshot.maps.series]);
+
+  const queryFiltered = filterByQuery(scopeFiltered, listQuery, (article) =>
+    joinSearchParts([
+      article.title,
+      article.summary,
+      article.seriesId ? snapshot.maps.series.get(article.seriesId)?.title : undefined,
+    ]),
   );
+  // 选中特定系列时保留系列章节顺序，方便按序核对与批量编辑；其余情况按更新时间倒序
+  const visible =
+    seriesFilter !== 'all' && seriesFilter !== 'short'
+      ? queryFiltered
+      : sortByUpdatedAtDesc(queryFiltered);
+
+  const handleListRowClick = (article: ArticleMeta, event: MouseEvent<HTMLButtonElement>) => {
+    const isRangeKey = event.shiftKey;
+    const isToggleKey = event.ctrlKey || event.metaKey;
+
+    if (!batchMode && !isToggleKey && !isRangeKey) {
+      openExisting(article);
+      return;
+    }
+
+    // 快捷入口：非多选状态下按住 Ctrl/Cmd 或 Shift 点击，直接进入多选模式
+    if (!batchMode) {
+      setBatchMode(true);
+      closeForm();
+      if (isRangeKey && editing?.id) {
+        const anchorIdx = visible.findIndex((item) => item.id === editing.id);
+        const targetIdx = visible.findIndex((item) => item.id === article.id);
+        if (anchorIdx !== -1 && targetIdx !== -1) {
+          const [start, end] =
+            anchorIdx < targetIdx ? [anchorIdx, targetIdx] : [targetIdx, anchorIdx];
+          setBatchSelected(new Set(visible.slice(start, end + 1).map((item) => item.id)));
+          lastBatchAnchorRef.current = article.id;
+          return;
+        }
+      }
+      setBatchSelected(new Set([article.id]));
+      lastBatchAnchorRef.current = article.id;
+      return;
+    }
+
+    if (isRangeKey && lastBatchAnchorRef.current) {
+      const anchorIdx = visible.findIndex((item) => item.id === lastBatchAnchorRef.current);
+      const targetIdx = visible.findIndex((item) => item.id === article.id);
+      if (anchorIdx !== -1 && targetIdx !== -1) {
+        const [start, end] =
+          anchorIdx < targetIdx ? [anchorIdx, targetIdx] : [targetIdx, anchorIdx];
+        const rangeIds = visible.slice(start, end + 1).map((item) => item.id);
+        setBatchSelected((prev) => {
+          const next = new Set(prev);
+          for (const id of rangeIds) next.add(id);
+          return next;
+        });
+        lastBatchAnchorRef.current = article.id;
+        return;
+      }
+    }
+
+    toggleBatchItem(article.id);
+    lastBatchAnchorRef.current = article.id;
+  };
+
+  const quickSelectSeries = (seriesId: string) => {
+    const series = snapshot.maps.series.get(seriesId);
+    if (!series) return;
+    const ids = series.articleIds.filter((id) => snapshot.maps.articles.has(id));
+    if (ids.length === 0) return;
+    setBatchMode(true);
+    closeForm();
+    setBatchSelected((prev) => {
+      const next = new Set(prev);
+      for (const id of ids) next.add(id);
+      return next;
+    });
+    lastBatchAnchorRef.current = ids[ids.length - 1] ?? null;
+  };
+
+  // 按当前列表顺序整理有效已选文章（保留在其他筛选下已勾但仍存在的文章）
+  const selectedBatchArticles = useMemo(() => {
+    const out: ArticleMeta[] = [];
+    const seen = new Set<string>();
+    for (const article of visible) {
+      if (batchSelected.has(article.id)) {
+        out.push(article);
+        seen.add(article.id);
+      }
+    }
+    for (const id of batchSelected) {
+      if (seen.has(id)) continue;
+      const article = snapshot.maps.articles.get(id);
+      if (article) out.push(article);
+    }
+    return out;
+  }, [batchSelected, snapshot.maps.articles, visible]);
+
+  const selectAllVisible = () => {
+    setBatchSelected((prev) => {
+      const next = new Set(prev);
+      for (const article of visible) next.add(article.id);
+      return next;
+    });
+  };
+
+  const invertVisibleSelection = () => {
+    setBatchSelected((prev) => {
+      const next = new Set(prev);
+      for (const article of visible) {
+        if (next.has(article.id)) next.delete(article.id);
+        else next.add(article.id);
+      }
+      return next;
+    });
+  };
 
   const exportMatchedIds = new Set(
     filterByQuery(snapshot.articles, exportQuery, (article) =>
@@ -207,7 +370,7 @@ export function ArticlesPanel({
     <div className="tpr-editor-master-detail">
       {/* Left Master List Pane */}
       <aside className="tpr-editor-list-pane" aria-label="文章列表栏">
-        <div className="border-b border-[var(--tpr-border-soft)] p-3">
+        <div className="flex flex-col gap-2 border-b border-[var(--tpr-border-soft)] p-3">
           <button
             type="button"
             className="tpr-btn-primary min-h-[34px] w-full text-[13px]"
@@ -228,6 +391,30 @@ export function ArticlesPanel({
             </svg>
             <span>新建文章</span>
           </button>
+          {onOpenBatchImport ? (
+            <button
+              type="button"
+              className="tpr-btn-secondary-accent min-h-[32px] w-full text-[12.5px]"
+              onClick={() => onOpenBatchImport({ mode: 'files' })}
+            >
+              <svg
+                className="h-[14px] w-[14px]"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <polyline points="14 2 14 8 20 8" />
+                <line x1="12" y1="18" x2="12" y2="12" />
+                <polyline points="9 15 12 12 15 15" />
+              </svg>
+              <span>批量导入</span>
+            </button>
+          ) : null}
         </div>
 
         {draftNotice ? (
@@ -333,8 +520,8 @@ export function ArticlesPanel({
           ) : null}
         </div>
 
-        {/* Local List Filter */}
-        <div className="border-b border-[var(--tpr-border-soft)] p-3">
+        {/* Local List Filter + Series Scope + Batch Mode Bar */}
+        <div className="flex flex-col gap-2 border-b border-[var(--tpr-border-soft)] p-3">
           <ListSearchInput
             value={listQuery}
             onChange={setListQuery}
@@ -342,6 +529,102 @@ export function ArticlesPanel({
             placeholder="搜索文章标题、简介或系列…"
             className="h-[32px] text-[12.5px]"
           />
+          <select
+            aria-label="按系列或形态筛选文章"
+            className="tpr-paper-select h-[30px] text-[12px]"
+            value={seriesFilter}
+            onChange={(event) => setSeriesFilter(event.target.value)}
+          >
+            <option value="all">全部文章（{baseArticles.length}）</option>
+            <option value="short">
+              仅独立短篇（{baseArticles.filter((article) => !article.seriesId).length}）
+            </option>
+            {snapshot.series.length > 0 ? (
+              <optgroup label="按系列筛选（章节顺序）">
+                {snapshot.series.map((series) => (
+                  <option key={series.id} value={series.id}>
+                    《{series.title}》（{series.articleIds.length} 篇）
+                  </option>
+                ))}
+              </optgroup>
+            ) : null}
+          </select>
+          {batchMode ? (
+            <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--tpr-accent-border)] bg-[var(--tpr-accent-soft)] p-2">
+              <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                <span className="tpr-font-mono-num font-semibold text-[var(--tpr-accent-text)]">
+                  多选模式 · 已选 {selectedBatchArticles.length} 篇
+                </span>
+                <button
+                  type="button"
+                  onClick={exitBatchMode}
+                  className="cursor-pointer border-0 bg-transparent p-0 text-[11.5px] font-medium text-[var(--tpr-fg-2)] hover:text-[var(--tpr-fg)] hover:underline"
+                >
+                  退出
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  className="tpr-btn-ghost min-h-[26px] px-2 text-[11.5px]"
+                  disabled={visible.length === 0}
+                  onClick={selectAllVisible}
+                >
+                  全选当前（{visible.length}）
+                </button>
+                <button
+                  type="button"
+                  className="tpr-btn-ghost min-h-[26px] px-2 text-[11.5px]"
+                  disabled={visible.length === 0}
+                  onClick={invertVisibleSelection}
+                >
+                  反选
+                </button>
+                {selectedBatchArticles.length > 0 ? (
+                  <button
+                    type="button"
+                    className="tpr-btn-ghost min-h-[26px] px-2 text-[11.5px]"
+                    onClick={() => {
+                      setBatchSelected(new Set());
+                      lastBatchAnchorRef.current = null;
+                    }}
+                  >
+                    清空
+                  </button>
+                ) : null}
+              </div>
+              <span className="text-[10.5px] text-[var(--tpr-muted)]">
+                提示：按住 Shift 点击可连续多选区间
+              </span>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11.5px] text-[var(--tpr-muted)]">
+              <span className="tpr-font-mono-num">共 {visible.length} 篇</span>
+              <div className="flex items-center gap-1.5">
+                {seriesFilter !== 'all' && seriesFilter !== 'short' && visible.length > 0 ? (
+                  <button
+                    type="button"
+                    className="tpr-btn-secondary-accent min-h-[26px] px-2 text-[11.5px]"
+                    onClick={() => quickSelectSeries(seriesFilter)}
+                  >
+                    批量编辑本系列
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="tpr-btn-ghost min-h-[26px] px-2 text-[11.5px]"
+                  disabled={snapshot.articles.length === 0}
+                  title="也可直接按住 Ctrl/Shift 点击文章快速多选"
+                  onClick={() => {
+                    setBatchMode(true);
+                    closeForm();
+                  }}
+                >
+                  多选批量编辑
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Scrollable Entity List */}
@@ -352,7 +635,8 @@ export function ArticlesPanel({
             </div>
           ) : (
             visible.map((article) => {
-              const active = editing?.id === article.id && !creating;
+              const checked = batchSelected.has(article.id);
+              const active = batchMode ? checked : editing?.id === article.id && !creating;
               const position = articleSeriesPosition(snapshot, article.id);
               const ser = article.seriesId ? snapshot.maps.series.get(article.seriesId) : undefined;
               const isR18 = hasR18PlotTag(snapshot, article.plotTagIds);
@@ -360,10 +644,20 @@ export function ArticlesPanel({
                 <button
                   key={article.id}
                   type="button"
-                  onClick={() => openExisting(article)}
+                  onClick={(event) => handleListRowClick(article, event)}
                   className={`tpr-editor-entity-row ${active ? 'is-active' : ''}`}
                 >
                   <div className="flex w-full min-w-0 items-center gap-1.5">
+                    {batchMode ? (
+                      <input
+                        type="checkbox"
+                        className="tpr-checkbox pointer-events-none h-3.5 w-3.5 shrink-0"
+                        checked={checked}
+                        readOnly
+                        tabIndex={-1}
+                        aria-hidden="true"
+                      />
+                    ) : null}
                     <span className="tpr-truncate flex-1 text-[13px] font-semibold text-[var(--tpr-fg)]">
                       {article.title}
                     </span>
@@ -404,7 +698,27 @@ export function ArticlesPanel({
       </aside>
 
       {/* Right Detail Form Pane */}
-      {creating || editing ? (
+      {batchMode ? (
+        selectedBatchArticles.length > 0 ? (
+          <BatchArticlesBar
+            snapshot={snapshot}
+            selectedArticles={selectedBatchArticles}
+            run={run}
+            editor={editor}
+            onClearSelection={() => setBatchSelected(new Set())}
+            onAfterDelete={(deletedIds) => {
+              for (const id of deletedIds) box.discard(editDraftId('article', id));
+              setBatchSelected((prev) => {
+                const next = new Set(prev);
+                for (const id of deletedIds) next.delete(id);
+                return next;
+              });
+            }}
+          />
+        ) : (
+          <EntityEmptyState text="在左侧勾选要批量处理的文章，或点击「全选当前」开始批量编辑。" />
+        )
+      ) : creating || editing ? (
         <ArticleForm
           key={box.draftId ?? editing?.id ?? 'new'}
           snapshot={snapshot}
@@ -602,15 +916,38 @@ function ArticleForm({
     }
     setImportBusy(true);
     setImportNotice(null);
-    void importDocument(file)
-      .then((result) => {
-        setContent(result.text);
-        const notice = result.notices.length > 0 ? `；${result.notices.join('；')}` : '';
-        const size = formatBytes(result.bytes);
-        setImportNotice(
-          `已导入 ${file.name}：${result.format.toUpperCase()} · ${result.paragraphs} 段 · ${size}${notice}`,
-        );
-      })
+    void (async () => {
+      const result = await importDocument(file);
+      setContent(result.text);
+      const extras: string[] = [];
+      if (result.suggestedTitle && title.trim() === '') {
+        setTitle(result.suggestedTitle);
+        extras.push('已自动填入建议标题');
+      }
+      if (result.images && result.images.length > 0) {
+        const savedIds: string[] = [];
+        for (const image of result.images) {
+          const imageId = await services.editor.saveImage({
+            bytes: image.bytes,
+            ext: image.ext,
+            kind: 'illustration',
+            ...(image.alt ? { caption: image.alt } : {}),
+          });
+          savedIds.push(imageId);
+        }
+        if (savedIds.length > 0) {
+          await refresh();
+          setIllustrationImageIds((prev) => [...new Set([...prev, ...savedIds])]);
+          extras.push(`已提取 ${savedIds.length} 张内嵌图片并挂为文章插图`);
+        }
+      }
+      const allNotices = [...result.notices, ...extras];
+      const notice = allNotices.length > 0 ? `；${allNotices.join('；')}` : '';
+      const size = formatBytes(result.bytes);
+      setImportNotice(
+        `已导入 ${file.name}：${result.format.toUpperCase()} · ${result.paragraphs} 段 · ${size}${notice}`,
+      );
+    })()
       .catch((error: unknown) => setImportNotice(`导入失败：${errorText(error)}`))
       .finally(() => setImportBusy(false));
   };
@@ -836,7 +1173,7 @@ function ArticleForm({
                   正文内容（Markdown 等宽文本域）
                 </span>
                 <span className="text-[11.5px] text-[var(--tpr-muted)]">
-                  导入的 .txt / .docx 只取纯文字（不含图片与表格样式）
+                  支持 .txt / .md / .docx；.md 自动提取首行标题，.docx 内嵌图片自动入库并挂为插图
                 </span>
               </div>
               <button
@@ -860,7 +1197,7 @@ function ArticleForm({
                   <line x1="12" y1="18" x2="12" y2="12" />
                   <polyline points="9 15 12 12 15 15" />
                 </svg>
-                <span>{importBusy ? '导入中…' : '导入 .txt / .docx'}</span>
+                <span>{importBusy ? '导入中…' : '导入 .txt / .md / .docx'}</span>
               </button>
               <input
                 ref={documentInputRef}

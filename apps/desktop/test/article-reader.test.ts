@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   CHAPTER_READ_THRESHOLD,
   charsPerLineForWidth,
+  consumeLegacyReaderLayoutPrefs,
   DEFAULT_READER_LAYOUT_PREFS,
   estimateReadingMinutes,
   loadReaderLayoutPrefs,
@@ -17,6 +18,9 @@ function memoryStorage(initial: Record<string, string> = {}) {
     getItem: (key: string) => map.get(key) ?? null,
     setItem: (key: string, value: string) => {
       map.set(key, value);
+    },
+    removeItem: (key: string) => {
+      map.delete(key);
     },
   };
 }
@@ -55,6 +59,18 @@ describe('文章阅读器偏好与文案助手', () => {
     expect(() =>
       saveReaderLayoutPrefs({ columnWidth: '34em', textIndent: true }, brokenStore),
     ).not.toThrow();
+  });
+
+  it('consumeLegacyReaderLayoutPrefs 一次性读取并清除旧 localStorage 配置', () => {
+    const store = memoryStorage({
+      tpr_reader_layout_prefs_v1: JSON.stringify({ columnWidth: '34em', textIndent: false }),
+    });
+    expect(consumeLegacyReaderLayoutPrefs(store)).toEqual({
+      columnWidth: '34em',
+      textIndent: false,
+    });
+    // 第二次消费应返回 null（旧键已清除）
+    expect(consumeLegacyReaderLayoutPrefs(store)).toBeNull();
   });
 
   it('按 600 字/分钟估算阅读时长，最少 1 分钟', () => {

@@ -23,6 +23,7 @@ import {
   type MergeReport,
   type MergeSide,
   mergeDatabases,
+  type SkipIncomingSelection,
 } from './merge.js';
 
 export interface MergePreview {
@@ -32,6 +33,8 @@ export interface MergePreview {
   snapshot: DBSnapshot;
   /** 对方包里可读到的正文（含归一化出来的内联正文）。 */
   contents: Map<string, string>;
+  /** 仅包含存在冲突的本地文章正文，供冲突 Diff 面板即时对比。 */
+  baseContents?: Map<string, string>;
   imageFiles: Map<string, { file: string }>;
   /** 预览时的库身份与版本：提交前核对，库变了就拒绝这次预览。 */
   target: { databaseId: string; workspaceDir: string; revision: number };
@@ -66,13 +69,18 @@ export const MERGE_APPLY_PHASES: readonly ProgressPhase[] = [
   { key: 'save', label: '正在保存数据库', weight: 0.4 },
 ];
 
+export interface MergeApplyOptions extends ProgressOptions {
+  /** 合并前由维护者勾选跳过的疑似重复新增项（不写入目标库）。 */
+  skipIncoming?: SkipIncomingSelection;
+}
+
 export interface MergeService {
   prepare(zipPath: string, opts?: ProgressOptions): Promise<MergePreview>;
   /** decisions: conflictId → 裁决；未列出的冲突一律保留本地。 */
   apply(
     preview: MergePreview,
     decisions: Record<string, Decision>,
-    opts?: ProgressOptions,
+    opts?: MergeApplyOptions,
   ): Promise<MergeOutcome>;
   discard(preview: MergePreview): Promise<void>;
 }
@@ -234,12 +242,24 @@ export function createMergeService(platform: Platform, library: Library): MergeS
       run.begin('compare');
       const result = await mergeDatabases(baseSide, incomingSide);
 
+      // 为存在冲突的文章缓存本地正文，供界面「查看差异对比」面板同步渲染 Diff
+      const baseContents = new Map<string, string>();
+      for (const conflict of result.report.conflicts) {
+        if (conflict.collection !== 'articles') continue;
+        try {
+          baseContents.set(conflict.id, await current.contents.read(conflict.id));
+        } catch {
+          // 读不到本地正文时省略，Diff 面板按空文本兜底
+        }
+      }
+
       run.finish();
       return {
         id,
         dir,
         snapshot,
         contents,
+        baseContents,
         imageFiles,
         target,
         draft: result.draft,
@@ -250,7 +270,7 @@ export function createMergeService(platform: Platform, library: Library): MergeS
     async apply(
       preview: MergePreview,
       decisions: Record<string, Decision>,
-      opts: ProgressOptions = {},
+      opts: MergeApplyOptions = {},
     ): Promise<MergeOutcome> {
       const run = new ProgressRun('merge', MERGE_APPLY_PHASES, opts.onProgress, 'content');
       // 库可能还没被任何界面载入过（例如脚本里直接 importBytes 后合并），先确保内存态就位
@@ -264,7 +284,11 @@ export function createMergeService(platform: Platform, library: Library): MergeS
         throw new Error('合并预览已过期：当前库已变化（或已切换数据库），请重新选择文件后再合并');
       }
 
-      const applied = applyConflicts(preview.draft, decisions);
+      const applied = applyConflicts(
+        preview.draft,
+        decisions,
+        opts.skipIncoming ? { skipIncoming: opts.skipIncoming } : undefined,
+      );
       const merged = applied.merged;
 
       // 1. 正文：新增/更新/裁决为采用对方的文章。缺正文时宁可报错，也不写空串。

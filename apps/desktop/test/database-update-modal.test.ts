@@ -130,6 +130,18 @@ describe('DatabaseUpdateModalView', () => {
     expect(rechecking).toContain('检查中…');
     expect(rechecking).toContain('手动导入本地 .tpr 文件');
   });
+
+  it('检测到本地未导出编辑改动且自动导入降级时展示高优先级警告提醒', () => {
+    const html = renderModal({
+      status: 'available',
+      hasUnexportedLocalEdits: true,
+      lastEditedAt: '2026-12-24T05:30:00.000Z',
+      autoImportPaused: true,
+    });
+    expect(html).toContain('已暂停自动导入更新：检测到本地有未导出的编辑改动');
+    expect(html).toContain('上次编辑时间');
+    expect(html).toContain('先导出全库备份');
+  });
 });
 
 describe('DatabaseUpdateModal helpers', () => {

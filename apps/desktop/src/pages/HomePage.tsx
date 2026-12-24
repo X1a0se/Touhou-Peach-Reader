@@ -13,7 +13,16 @@ const formatCount = (value: number | undefined): string =>
 
 export function HomePage() {
   const library = useLibraryContext();
-  const { importBytes, exportAll, pickAndImport, busy, snapshot, status } = library;
+  const {
+    importBytes,
+    exportAll,
+    pickAndImport,
+    guardOverwrite,
+    hasUnexportedLocalEdits,
+    busy,
+    snapshot,
+    status,
+  } = library;
   const navigate = useNavigate();
   const { history, removeHistory } = useReading();
 
@@ -34,10 +43,19 @@ export function HomePage() {
         <HomeEmptyState
           busy={busy}
           onDownload={() => navigate('/import')}
-          onPick={() => void pickAndImport()}
+          onPick={() => {
+            guardOverwrite({
+              sourceLabel: '从本地选择 .tpr 数据库导入',
+              onProceed: () => pickAndImport(),
+            });
+          }}
           onFiles={(files) => {
             const file = files[0];
-            if (file) void readFileBytes(file).then(importBytes);
+            if (!file) return;
+            guardOverwrite({
+              sourceLabel: '拖入本地 .tpr 数据库导入',
+              onProceed: () => readFileBytes(file).then(importBytes),
+            });
           }}
         />
       ) : null}
@@ -71,6 +89,9 @@ export function HomePage() {
                   <span className="tpr-font-mono-num text-[12px] text-[var(--tpr-muted)]">
                     更新于 {snapshot.manifest.updatedAt.slice(0, 10)}
                   </span>
+                  {hasUnexportedLocalEdits ? (
+                    <span className="tpr-coll-badge tpr-coll-badge--warn">有未导出编辑</span>
+                  ) : null}
                 </div>
                 <dl className="mt-2.5 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[12.5px] text-[var(--tpr-muted)]">
                   {(

@@ -1,7 +1,13 @@
-import type { DBSnapshot, FavoriteEntry, FavoriteKind } from '@tpr/core';
+import {
+  type DBSnapshot,
+  FAVORITE_GROUP_NAME_MAX,
+  type FavoriteEntry,
+  type FavoriteKind,
+} from '@tpr/core';
 import type { Platform } from '@tpr/platform';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
+import { FavoriteGroupPopover } from '../components/FavoriteGroupPopover.js';
 import { WordCount } from '../components/WordCount.js';
 import { BookCover } from '../components/work/BookCover.js';
 import { DualTagList } from '../components/work/DualTagList.js';
@@ -18,8 +24,10 @@ import { useServices } from '../context.js';
 import { useFavorites } from '../favorites/FavoritesProvider.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
 import { useReading } from '../reading/ReadingProvider.js';
+import { useSettingsContext } from '../settings/SettingsProvider.js';
 
 type CategoryTab = 'all' | 'article' | 'series';
+type GroupFilter = 'all' | 'ungrouped' | string;
 type SortKey = 'favorited' | 'lastRead' | 'progress';
 type ViewMode = 'card' | 'compact';
 
@@ -147,22 +155,33 @@ interface UndoPayload {
 export function FavoritesPage() {
   const services = useServices();
   const navigate = useNavigate();
-  const { entries, remove, toggle } = useFavorites();
+  const { entries, groups, remove, toggle, createGroup, renameGroup, deleteGroup } = useFavorites();
   const { snapshot } = useLibraryContext();
   const reading = useReading();
+  const { settings } = useSettingsContext();
   const loaded = services.library.current();
 
   const [activeTab, setActiveTab] = useState<CategoryTab>('all');
+  const [activeGroup, setActiveGroup] = useState<GroupFilter>('all');
   const [keyword, setKeyword] = useState('');
-  const [showR18, setShowR18] = useState(true);
+  const [r18Override, setR18Override] = useState<boolean | null>(null);
+  const showR18 = r18Override ?? settings.showR18;
+  const isR18Overridden = r18Override !== null && r18Override !== settings.showR18;
   const [staleOnly, setStaleOnly] = useState(false);
   const [sortBy, setSortBy] = useState<SortKey>('favorited');
   const [viewMode, setViewMode] = useState<ViewMode>('card');
   const [pendingConfirmKey, setPendingConfirmKey] = useState<string | null>(null);
   const [cleanupOpen, setCleanupOpen] = useState(false);
+  const [groupDialogOpen, setGroupDialogOpen] = useState(false);
+  const [newGroupName, setNewGroupName] = useState('');
+  const [groupFormError, setGroupFormError] = useState<string | null>(null);
+  const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
+  const [editingGroupName, setEditingGroupName] = useState('');
+  const [confirmDeleteGroupId, setConfirmDeleteGroupId] = useState<string | null>(null);
   const [toast, setToast] = useState<UndoPayload | null>(null);
 
   const cleanupDialogRef = useRef<HTMLDialogElement>(null);
+  const groupDialogRef = useRef<HTMLDialogElement>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -174,6 +193,26 @@ export function FavoritesPage() {
       dialog.close();
     }
   }, [cleanupOpen]);
+
+  useEffect(() => {
+    const dialog = groupDialogRef.current;
+    if (!dialog) return;
+    if (groupDialogOpen) {
+      if (!dialog.open) dialog.showModal();
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [groupDialogOpen]);
+
+  useEffect(() => {
+    if (
+      activeGroup !== 'all' &&
+      activeGroup !== 'ungrouped' &&
+      !groups.some((group) => group.id === activeGroup)
+    ) {
+      setActiveGroup('all');
+    }
+  }, [activeGroup, groups]);
 
   useEffect(() => {
     return () => {
@@ -237,9 +276,32 @@ export function FavoritesPage() {
     if (staleCount === 0 && staleOnly) setStaleOnly(false);
   }, [staleCount, staleOnly]);
 
+  const groupNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const group of groups) map.set(group.id, group.name);
+    return map;
+  }, [groups]);
+
+  const ungroupedCount = useMemo(
+    () => allItems.filter((item) => item.entry.groupIds.length === 0).length,
+    [allItems],
+  );
+
   const visibleForTabs = useMemo(
-    () => (showR18 ? allItems : allItems.filter((i) => !i.entry.r18)),
-    [allItems, showR18],
+    () =>
+      allItems.filter((item) => {
+        if (!showR18 && item.entry.r18) return false;
+        if (activeGroup === 'ungrouped' && item.entry.groupIds.length > 0) return false;
+        if (
+          activeGroup !== 'all' &&
+          activeGroup !== 'ungrouped' &&
+          !item.entry.groupIds.includes(activeGroup)
+        ) {
+          return false;
+        }
+        return true;
+      }),
+    [allItems, showR18, activeGroup],
   );
   const tabArticleCount = useMemo(
     () => visibleForTabs.filter((i) => i.entry.kind === 'article').length,
@@ -254,6 +316,14 @@ export function FavoritesPage() {
     const q = keyword.trim().replace(/^#/, '').toLowerCase();
     const list = allItems.filter((item) => {
       if (!ignoreR18 && !showR18 && item.entry.r18) return false;
+      if (activeGroup === 'ungrouped' && item.entry.groupIds.length > 0) return false;
+      if (
+        activeGroup !== 'all' &&
+        activeGroup !== 'ungrouped' &&
+        !item.entry.groupIds.includes(activeGroup)
+      ) {
+        return false;
+      }
       if (activeTab === 'article' && item.entry.kind !== 'article') return false;
       if (activeTab === 'series' && item.entry.kind !== 'series') return false;
       if (staleOnly && !item.entry.stale) return false;
@@ -263,6 +333,7 @@ export function FavoritesPage() {
           item.searchCreators,
           item.entry.summary,
           ...item.entry.tags.map((t) => t.name),
+          ...item.entry.groupIds.map((gid) => groupNameMap.get(gid) ?? ''),
         ]
           .join(' ')
           .toLowerCase();
@@ -282,13 +353,46 @@ export function FavoritesPage() {
   const filtered = filterList(false);
   const wouldMatchWithR18 = !showR18 && filtered.length === 0 && filterList(true).length > 0;
 
-  const hasActiveFilters = keyword.trim().length > 0 || staleOnly || !showR18;
+  const hasActiveFilters =
+    keyword.trim().length > 0 || staleOnly || isR18Overridden || activeGroup !== 'all';
 
   const resetFilters = () => {
     setKeyword('');
     setStaleOnly(false);
-    setShowR18(true);
+    setR18Override(null);
     setActiveTab('all');
+    setActiveGroup('all');
+  };
+
+  const handleCreateGroup = async () => {
+    setGroupFormError(null);
+    try {
+      const created = await createGroup(newGroupName);
+      setNewGroupName('');
+      showUndoToast({ message: `已创建分组「${created.name}」`, items: [] });
+    } catch (cause) {
+      setGroupFormError(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
+
+  const handleRenameGroup = async (groupId: string) => {
+    setGroupFormError(null);
+    try {
+      const updated = await renameGroup(groupId, editingGroupName);
+      setEditingGroupId(null);
+      setEditingGroupName('');
+      showUndoToast({ message: `已重命名为「${updated.name}」`, items: [] });
+    } catch (cause) {
+      setGroupFormError(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
+
+  const handleDeleteGroup = async (groupId: string, groupName: string) => {
+    setGroupFormError(null);
+    setConfirmDeleteGroupId(null);
+    await deleteGroup(groupId);
+    if (activeGroup === groupId) setActiveGroup('all');
+    showUndoToast({ message: `已删除分组「${groupName}」（已收藏作品不受影响）`, items: [] });
   };
 
   const handleRemoveSingle = async (item: EnrichedFavorite) => {
@@ -319,7 +423,7 @@ export function FavoritesPage() {
     const itemsToRestore = [...toast.items];
     dismissToast();
     for (const target of itemsToRestore) {
-      await toggle(target.kind, target.id);
+      await toggle(target.kind, target.id, { promptGroup: false });
     }
   };
 
@@ -520,6 +624,89 @@ export function FavoritesPage() {
           ) : null}
         </div>
 
+        {/* Custom Favorite Groups Filter Bar (全部 / 未分组 / 自定义分组) */}
+        <section
+          className="flex flex-wrap items-center justify-between gap-2.5 rounded-[10px] border border-[var(--tpr-border-soft)] bg-[var(--tpr-surface)] px-3.5 py-2.5"
+          aria-label="自定义收藏分组筛选"
+        >
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+            <span className="mr-1 text-[12px] font-medium text-[var(--tpr-muted)]">书单分组</span>
+            <button
+              type="button"
+              aria-pressed={activeGroup === 'all'}
+              onClick={() => setActiveGroup('all')}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] font-medium transition-colors ${
+                activeGroup === 'all'
+                  ? 'border-[var(--tpr-accent-border)] bg-[var(--tpr-accent-soft)] text-[var(--tpr-accent-text)]'
+                  : 'border-[var(--tpr-border)] bg-[var(--tpr-bg)] text-[var(--tpr-fg-2)] hover:bg-[var(--tpr-surface-hover)] hover:text-[var(--tpr-fg)]'
+              }`}
+            >
+              <span>全部</span>
+              <span className="tpr-font-mono-num text-[11px] opacity-80">{totalCount}</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={activeGroup === 'ungrouped'}
+              onClick={() => setActiveGroup('ungrouped')}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] font-medium transition-colors ${
+                activeGroup === 'ungrouped'
+                  ? 'border-[var(--tpr-accent-border)] bg-[var(--tpr-accent-soft)] text-[var(--tpr-accent-text)]'
+                  : 'border-[var(--tpr-border)] bg-[var(--tpr-bg)] text-[var(--tpr-fg-2)] hover:bg-[var(--tpr-surface-hover)] hover:text-[var(--tpr-fg)]'
+              }`}
+            >
+              <span>未分组</span>
+              <span className="tpr-font-mono-num text-[11px] opacity-80">{ungroupedCount}</span>
+            </button>
+            {groups.map((group) => {
+              const count = group.articles.length + group.series.length;
+              const isSelected = activeGroup === group.id;
+              return (
+                <button
+                  key={group.id}
+                  type="button"
+                  aria-pressed={isSelected}
+                  onClick={() => setActiveGroup(group.id)}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] font-medium transition-colors ${
+                    isSelected
+                      ? 'border-[var(--tpr-accent-border)] bg-[var(--tpr-accent-soft)] text-[var(--tpr-accent-text)]'
+                      : 'border-[var(--tpr-border)] bg-[var(--tpr-bg)] text-[var(--tpr-fg-2)] hover:bg-[var(--tpr-surface-hover)] hover:text-[var(--tpr-fg)]'
+                  }`}
+                >
+                  <span>{group.name}</span>
+                  <span className="tpr-font-mono-num text-[11px] opacity-80">{count}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setGroupFormError(null);
+              setEditingGroupId(null);
+              setConfirmDeleteGroupId(null);
+              setGroupDialogOpen(true);
+            }}
+            className="tpr-btn-ghost min-h-[30px] shrink-0 px-2.5 text-[12px]"
+          >
+            <svg
+              className="h-3.5 w-3.5 shrink-0"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+              <line x1="12" y1="11" x2="12" y2="17" />
+              <line x1="9" y1="14" x2="15" y2="14" />
+            </svg>
+            <span>{groups.length > 0 ? '管理分组' : '新建分组'}</span>
+          </button>
+        </section>
+
         {/* Secondary Filter Control Bar: Keyword + R18 + Sort + View Mode */}
         {totalCount > 0 ? (
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -579,11 +766,22 @@ export function FavoritesPage() {
                 type="button"
                 className={`tpr-filter-toggle ${showR18 ? 'is-active' : ''}`}
                 aria-pressed={showR18}
-                title="切换是否显示 R-18 分级收藏"
-                onClick={() => setShowR18((prev) => !prev)}
+                title={`全局设置：${settings.showR18 ? '默认显示 R-18' : '默认隐藏 R-18'}；点击可本次临时覆盖`}
+                onClick={() => {
+                  const next = !showR18;
+                  setR18Override(next === settings.showR18 ? null : next);
+                }}
               >
                 <span className="tpr-filter-toggle-dot" aria-hidden="true" />
-                <span>{showR18 ? '显示 R-18' : `已隐藏 R-18 (${r18HiddenCount})`}</span>
+                <span>
+                  {isR18Overridden
+                    ? showR18
+                      ? '显示 R-18（本次）'
+                      : `已隐藏 R-18（本次 · ${r18HiddenCount}）`
+                    : showR18
+                      ? '显示 R-18'
+                      : `已隐藏 R-18（全局 · ${r18HiddenCount}）`}
+                </span>
               </button>
 
               <div className="relative inline-flex items-center">
@@ -674,6 +872,24 @@ export function FavoritesPage() {
         {hasActiveFilters ? (
           <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-[var(--tpr-border-soft)] bg-[var(--tpr-surface)] px-3.5 py-2.5">
             <div className="flex flex-wrap items-center gap-1.5">
+              {activeGroup !== 'all' ? (
+                <span className="tpr-active-pill">
+                  <span>
+                    分组：
+                    {activeGroup === 'ungrouped'
+                      ? '未分组'
+                      : (groupNameMap.get(activeGroup) ?? activeGroup)}
+                  </span>
+                  <button
+                    type="button"
+                    className="tpr-active-pill-remove"
+                    aria-label="清除分组筛选"
+                    onClick={() => setActiveGroup('all')}
+                  >
+                    ×
+                  </button>
+                </span>
+              ) : null}
               {keyword.trim() ? (
                 <span className="tpr-active-pill">
                   <span>关键词：{keyword.trim()}</span>
@@ -700,14 +916,14 @@ export function FavoritesPage() {
                   </button>
                 </span>
               ) : null}
-              {!showR18 ? (
+              {isR18Overridden ? (
                 <span className="tpr-active-pill">
-                  <span>已隐藏 R-18</span>
+                  <span>{showR18 ? '本次临时显示 R-18' : '本次临时隐藏 R-18'}</span>
                   <button
                     type="button"
                     className="tpr-active-pill-remove"
-                    aria-label="恢复显示 R-18"
-                    onClick={() => setShowR18(true)}
+                    aria-label="恢复全局 R-18 设置"
+                    onClick={() => setR18Override(null)}
                   >
                     ×
                   </button>
@@ -807,10 +1023,10 @@ export function FavoritesPage() {
               {wouldMatchWithR18 ? (
                 <button
                   type="button"
-                  onClick={() => setShowR18(true)}
+                  onClick={() => setR18Override(settings.showR18 ? null : true)}
                   className="tpr-btn-secondary-accent min-h-[36px] px-4 text-[13px]"
                 >
-                  显示 R-18 收藏
+                  临时显示 R-18 收藏
                 </button>
               ) : null}
             </div>
@@ -915,6 +1131,29 @@ export function FavoritesPage() {
                           <DualTagList tags={item.entry.tags} maxVisible={5} />
                         </div>
                       ) : null}
+
+                      {item.entry.groupIds.length > 0 ? (
+                        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                          {item.entry.groupIds.map((gid) => {
+                            const name = groupNameMap.get(gid);
+                            if (!name) return null;
+                            return (
+                              <button
+                                key={gid}
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setActiveGroup(gid);
+                                }}
+                                className="inline-flex items-center gap-1 rounded border border-[var(--tpr-accent-border)] bg-[var(--tpr-accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--tpr-accent-text)] transition-colors hover:border-[var(--tpr-accent)]"
+                                title={`仅查看分组「${name}」`}
+                              >
+                                <span>{name}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : null}
                     </div>
                   </div>
 
@@ -1006,6 +1245,12 @@ export function FavoritesPage() {
                         </>
                       ) : (
                         <>
+                          <FavoriteGroupPopover
+                            kind={item.entry.kind}
+                            id={item.entry.id}
+                            variant="compact"
+                            onNotify={(message) => showUndoToast({ message, items: [] })}
+                          />
                           <button
                             type="button"
                             className="tpr-btn-subtle-remove"
@@ -1219,6 +1464,12 @@ export function FavoritesPage() {
                       </>
                     ) : (
                       <>
+                        <FavoriteGroupPopover
+                          kind={item.entry.kind}
+                          id={item.entry.id}
+                          variant="compact"
+                          onNotify={(message) => showUndoToast({ message, items: [] })}
+                        />
                         <button
                           type="button"
                           className="tpr-btn-subtle-remove min-h-[32px] px-2.5 text-[12.5px]"
@@ -1248,6 +1499,214 @@ export function FavoritesPage() {
           </div>
         )}
       </section>
+
+      {/* ==================== 自定义收藏分组管理弹窗 ==================== */}
+      {groupDialogOpen ? (
+        <dialog
+          ref={groupDialogRef}
+          className="tpr-paper-dialog"
+          aria-labelledby="groupDialogTitle"
+          onClose={() => setGroupDialogOpen(false)}
+          onCancel={(e) => {
+            e.preventDefault();
+            setGroupDialogOpen(false);
+          }}
+          onClick={(e) => {
+            if (e.target === groupDialogRef.current) {
+              setGroupDialogOpen(false);
+            }
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              setGroupDialogOpen(false);
+            }
+          }}
+        >
+          <div className="flex flex-col gap-4 p-5">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2
+                  id="groupDialogTitle"
+                  className="tpr-font-display m-0 text-[18px] font-bold text-[var(--tpr-fg)]"
+                >
+                  管理收藏分组
+                </h2>
+                <p className="mt-0.5 mb-0 text-[12.5px] text-[var(--tpr-muted)]">
+                  新建、重命名或删除自定义书单；删除分组不会移除已收藏的作品。
+                </p>
+              </div>
+              <button
+                type="button"
+                className="tpr-btn-icon-only"
+                aria-label="关闭分组管理弹窗"
+                onClick={() => setGroupDialogOpen(false)}
+              >
+                ×
+              </button>
+            </div>
+
+            <form
+              className="flex items-center gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleCreateGroup();
+              }}
+            >
+              <input
+                type="text"
+                maxLength={FAVORITE_GROUP_NAME_MAX}
+                value={newGroupName}
+                onChange={(e) => {
+                  setNewGroupName(e.target.value);
+                  setGroupFormError(null);
+                }}
+                placeholder="输入新书单/分组名称（如：秘封夜读）"
+                aria-label="新建分组名称"
+                className="tpr-paper-input min-w-0 flex-1"
+              />
+              <button
+                type="submit"
+                disabled={newGroupName.trim().length === 0}
+                className="tpr-btn-primary min-h-[38px] shrink-0 px-4 text-[13px]"
+              >
+                新建分组
+              </button>
+            </form>
+
+            {groupFormError !== null ? (
+              <p className="m-0 text-[12.5px] text-[var(--tpr-danger)]">{groupFormError}</p>
+            ) : null}
+
+            {groups.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-[var(--tpr-border)] bg-[var(--tpr-surface-warm)] px-4 py-6 text-center text-[13px] text-[var(--tpr-muted)]">
+                暂无自定义分组，可在上方输入名称创建第一个书单。
+              </div>
+            ) : (
+              <ul className="m-0 flex max-h-[260px] list-none flex-col gap-2 overflow-y-auto p-0">
+                {groups.map((group) => {
+                  const count = group.articles.length + group.series.length;
+                  const isEditing = editingGroupId === group.id;
+                  const isDeleting = confirmDeleteGroupId === group.id;
+                  return (
+                    <li
+                      key={group.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--tpr-border-soft)] bg-[var(--tpr-bg)] px-3 py-2.5"
+                    >
+                      {isEditing ? (
+                        <div className="flex min-w-0 flex-1 items-center gap-2">
+                          <input
+                            type="text"
+                            maxLength={FAVORITE_GROUP_NAME_MAX}
+                            value={editingGroupName}
+                            onChange={(e) => {
+                              setEditingGroupName(e.target.value);
+                              setGroupFormError(null);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                void handleRenameGroup(group.id);
+                              } else if (e.key === 'Escape') {
+                                setEditingGroupId(null);
+                              }
+                            }}
+                            aria-label="重命名分组"
+                            className="h-[32px] min-w-0 flex-1 rounded-md border border-[var(--tpr-border)] bg-[var(--tpr-surface)] px-2.5 text-[13px] text-[var(--tpr-fg)] focus:border-[var(--tpr-accent)] focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void handleRenameGroup(group.id)}
+                            className="tpr-btn-primary min-h-[30px] px-3 text-[12px]"
+                          >
+                            保存
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingGroupId(null);
+                              setGroupFormError(null);
+                            }}
+                            className="tpr-btn-ghost min-h-[30px] px-2.5 text-[12px]"
+                          >
+                            取消
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="min-w-0 flex-1">
+                            <div className="tpr-truncate text-[13.5px] font-semibold text-[var(--tpr-fg)]">
+                              {group.name}
+                            </div>
+                            <div className="tpr-font-mono-num text-[11.5px] text-[var(--tpr-muted)]">
+                              共 {count} 项（文章 {group.articles.length} / 系列{' '}
+                              {group.series.length}）
+                            </div>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {isDeleting ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteGroup(group.id, group.name)}
+                                  className="tpr-btn-danger-solid min-h-[28px] px-2.5 text-[12px]"
+                                >
+                                  确认删除
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteGroupId(null)}
+                                  className="tpr-btn-ghost min-h-[28px] px-2 text-[12px]"
+                                >
+                                  取消
+                                </button>
+                              </>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingGroupId(group.id);
+                                    setEditingGroupName(group.name);
+                                    setConfirmDeleteGroupId(null);
+                                    setGroupFormError(null);
+                                  }}
+                                  className="tpr-btn-ghost min-h-[28px] px-2.5 text-[12px]"
+                                >
+                                  重命名
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setConfirmDeleteGroupId(group.id);
+                                    setEditingGroupId(null);
+                                  }}
+                                  className="tpr-btn-danger-outline min-h-[28px] px-2.5 text-[12px]"
+                                >
+                                  删除
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                className="tpr-btn-ghost min-h-[34px] px-4"
+                onClick={() => setGroupDialogOpen(false)}
+              >
+                完成
+              </button>
+            </div>
+          </div>
+        </dialog>
+      ) : null}
 
       {/* ==================== 批量清理失效收藏确认弹窗 ==================== */}
       {cleanupOpen ? (

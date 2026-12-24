@@ -2,6 +2,7 @@ import { Suspense, useEffect, useRef, useState } from 'react';
 import { Outlet, useLocation } from 'react-router';
 import { BackButton } from '../components/BackButton.js';
 import { DatabaseUpdateProvider, useDatabaseUpdate } from '../components/DatabaseUpdateModal.js';
+import { LocalEditGuardModal } from '../components/LocalEditGuardModal.js';
 import { PageTransition } from '../components/motion/PageTransition.js';
 import { DelayedSkeleton, type PaperSkeletonVariant } from '../components/motion/PaperSkeletons.js';
 import {
@@ -123,6 +124,7 @@ function LayoutInner() {
           reduced={reducedMotion}
           drawerOpen={progressDrawerOpen}
         />
+        <LocalEditGuardModal />
       </OnboardingProvider>
     );
   }
@@ -291,6 +293,7 @@ function LayoutInner() {
           reduced={reducedMotion}
           drawerOpen={progressDrawerOpen}
         />
+        <LocalEditGuardModal />
       </div>
     </OnboardingProvider>
   );

@@ -1,64 +1,227 @@
-import type { FilterKind, SearchPersonRef } from '@tpr/core';
+﻿import {
+  addIncludeFilter,
+  type BlockedDisplayMode,
+  computeTagWorkCounts,
+  evaluateWorkBlockStatus,
+  type FilterKind,
+  filterByWordCountRange,
+  filterPillKey,
+  filterTags,
+  getDefaultQuickTags,
+  normalizeTagName,
+  type QuickTagCategory,
+  recordSearchHistory,
+  relaxSearchCriteria,
+  removeIncludeFilter,
+  removeSearchHistoryItem,
+  resolveQuickTags,
+  type SearchFilterPill,
+  type SearchHistoryEntry,
+  type SearchItem,
+  type SearchPersonRef,
+  type SearchSortBy,
+  sortByWordCount,
+  sortSearchItems,
+  summarizeBlockedCounts,
+  sumWordCounts,
+  toggleIncludeFilter,
+  toggleTempExcludeTag,
+  WORD_COUNT_RANGES,
+  type WorkBlockStatus,
+  type WordCountRange,
+} from '@tpr/core';
+import { isR18Tag, normalizeName } from '@tpr/schema';
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigationType, useSearchParams } from 'react-router';
 import { useBlocklist } from '../blocklist/BlocklistProvider.js';
 import { useReportRouteLoading } from '../components/motion/RouteLoadingContext.js';
+import { BlockedHiddenEmptyState } from '../components/work/BlockedWorkState.js';
 import { useServices } from '../context.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
+import { useWordCounts } from '../library/useWordCounts.js';
 import { canonicalPath } from '../motion/interaction.js';
 import { useDelayedFlag } from '../motion/useDelayedFlag.js';
 import { useLocalFlash } from '../motion/useLocalEnter.js';
 import { useReducedMotion } from '../motion/useReducedMotion.js';
+import { CustomQuickTagsDialog } from '../search/CustomQuickTagsDialog.js';
+import { DiscoveryView } from '../search/DiscoveryView.js';
 import { type PersonSearchIntent, readPersonIntent } from '../search/personIntent.js';
 import { SearchResults, type SearchViewMode } from '../search/SearchResults.js';
 import {
   DelayedSearchResultsSkeleton,
   SearchResultsSkeleton,
 } from '../search/SearchResultsSkeleton.js';
-import { SearchTagFilter } from '../search/SearchTagFilter.js';
+import {
+  type CustomQuickTagsStorage,
+  loadCustomQuickTags,
+  loadSearchHistory,
+  saveCustomQuickTags,
+  saveSearchHistory,
+} from '../search/storage.js';
 import {
   applyTagSuggestion,
   computeTagSuggestions,
+  removeTagFragment,
   type TagSuggestion,
 } from '../search/suggest.js';
+import { TempExcludeRow } from '../search/TempExcludeRow.js';
 import { canonicalQuery, readTagIntent, resolveTagAck, type TagAck } from '../search/tagIntent.js';
-import { normalizeSelectedTags, toggleSelectedTag } from '../search/tags.js';
+import { normalizeSelectedTags } from '../search/tags.js';
 import { useSearch } from '../search/useSearch.js';
 import { useSettingsContext } from '../settings/SettingsProvider.js';
 
-const FILTERS: ReadonlyArray<{ value: FilterKind; label: string }> = [
-  { value: 'all', label: '全部' },
-  { value: 'short', label: '短篇' },
-  { value: 'series', label: '系列' },
-  { value: 'author', label: '作者' },
-  { value: 'translator', label: '译者' },
-  { value: 'tag-character', label: '角色' },
-  { value: 'tag-plot', label: '情节' },
+const SCOPE_TABS: ReadonlyArray<{ value: FilterKind; label: string; hint: string }> = [
+  { value: 'all', label: '全部', hint: '当前检索标题、正文、作者、译者与全部标签' },
+  { value: 'short', label: '短篇', hint: '仅在独立短篇作品中检索' },
+  { value: 'series', label: '系列', hint: '仅在连载与已完结系列中检索' },
+  { value: 'author', label: '作者', hint: '按作者规范名或别名筛选作品' },
+  { value: 'translator', label: '译者', hint: '按译者规范名或别名筛选作品' },
+  { value: 'tag-character', label: '角色', hint: '仅匹配角色标签实体' },
+  { value: 'tag-plot', label: '情节', hint: '仅匹配剧情标签实体' },
 ];
+
+type SearchSortOption = SearchSortBy | 'words-asc' | 'words-desc';
+
+const UNDO_TIMEOUT_SEC = 8;
+
+interface ToastState {
+  message: string;
+  linkTo?: string;
+  linkLabel?: string;
+}
 
 export function SearchPage() {
   const services = useServices();
   const { status: libraryStatus, snapshot } = useLibraryContext();
   const blocklist = useBlocklist();
-  const [applyBlocklist, setApplyBlocklist] = useState(true);
+  const databaseId = snapshot?.manifest.databaseId ?? null;
+
+  const { settings } = useSettingsContext();
   const [viewMode, setViewMode] = useState<SearchViewMode>('list');
-  const excludeTags = useMemo(
-    () => (applyBlocklist ? blocklist.tags.map((tag) => tag.name) : []),
-    [applyBlocklist, blocklist.tags],
+  const [sortBy, setSortBy] = useState<SearchSortOption>('relevance');
+  const [wordCountRange, setWordCountRange] = useState<WordCountRange>('all');
+  const [displayModeOverride, setDisplayModeOverride] = useState<BlockedDisplayMode | null>(null);
+  const displayMode = displayModeOverride ?? settings.blockedDisplayMode;
+  const [activeFilters, setActiveFilters] = useState<SearchFilterPill[]>([]);
+  const [tempExcludedTags, setTempExcludedTags] = useState<string[]>([]);
+  const [toast, setToast] = useState<ToastState | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = useCallback((next: ToastState) => {
+    setToast(next);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 4200);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  // 全局屏蔽集合（不修改 BlocklistProvider）
+  const blockedTagIds = blocklist.idSet;
+  const blockedTagNames = useMemo(
+    () => new Set(blocklist.tags.map((t) => normalizeTagName(t.name))),
+    [blocklist.tags],
   );
-  const excludeTagIds = useMemo(
-    () => (applyBlocklist ? blocklist.tags.map((tag) => tag.id) : []),
-    [applyBlocklist, blocklist.tags],
+  const allowedTags = useMemo(
+    () =>
+      snapshot
+        ? filterTags(snapshot.tags, {
+            blockedTagIds: blocklist.ids,
+            hideR18: !settings.showR18,
+          })
+        : [],
+    [snapshot, blocklist.ids, settings.showR18],
   );
-  const search = useSearch(services, libraryStatus === 'ready', excludeTags, excludeTagIds);
+
+  // 书库标签索引与作品计数
+  const tagCounts = useMemo(() => computeTagWorkCounts(snapshot), [snapshot]);
+  const tagByNorm = useMemo(() => {
+    const map = new Map<string, NonNullable<typeof snapshot>['tags'][number]>();
+    for (const tag of snapshot?.tags ?? []) {
+      map.set(normalizeTagName(tag.name), tag);
+    }
+    return map;
+  }, [snapshot]);
+  const authorIdByNorm = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const author of snapshot?.authors ?? []) {
+      map.set(normalizeName(author.canonicalName), author.id);
+      for (const alias of author.aliases) {
+        map.set(normalizeName(alias), author.id);
+      }
+    }
+    return map;
+  }, [snapshot]);
+
+  // 从 activeFilters 派生出引擎参数（标签交集 + 作者/译者 ID 交集）
+  const selectedTagNames = useMemo(
+    () =>
+      normalizeSelectedTags(
+        activeFilters
+          .filter((f) => f.type === 'character' || f.type === 'plot')
+          .map((f) => f.value),
+      ),
+    [activeFilters],
+  );
+  const selectedAuthorIds = useMemo(() => {
+    const ids: string[] = [];
+    for (const f of activeFilters) {
+      if (f.type !== 'author') continue;
+      const id = f.id ?? authorIdByNorm.get(normalizeName(f.value));
+      if (id) ids.push(id);
+    }
+    return ids;
+  }, [activeFilters, authorIdByNorm]);
+  const selectedTranslatorIds = useMemo(() => {
+    const ids: string[] = [];
+    for (const f of activeFilters) {
+      if (f.type !== 'translator') continue;
+      const id = f.id ?? authorIdByNorm.get(normalizeName(f.value));
+      if (id) ids.push(id);
+    }
+    return ids;
+  }, [activeFilters, authorIdByNorm]);
+  const tempExcludeTagIds = useMemo(() => {
+    const ids: string[] = [];
+    for (const name of tempExcludedTags) {
+      const tag = tagByNorm.get(normalizeTagName(name));
+      if (tag) ids.push(tag.id);
+    }
+    return ids;
+  }, [tempExcludedTags, tagByNorm]);
+
+  // 全局屏蔽与 R18 过滤交由 evaluatedSearch 按 blockedDisplayMode（占位/隐藏）统一裁决；
+  // 搜索引擎仅执行本次临时排除、作者/译者交集与仅排除模式。
+  const search = useSearch(
+    services,
+    libraryStatus === 'ready',
+    tempExcludedTags,
+    tempExcludeTagIds,
+    {
+      authorIds: selectedAuthorIds,
+      translatorIds: selectedTranslatorIds,
+      allowExcludeOnly: tempExcludedTags.length > 0,
+    },
+  );
+
+  // 同步 activeFilters 中的标签到 useSearch.tags
+  const selectedTagsKey = JSON.stringify(selectedTagNames);
+  const searchTagsKey = JSON.stringify(search.tags);
+  useEffect(() => {
+    if (selectedTagsKey !== searchTagsKey) {
+      search.setTags(selectedTagNames);
+    }
+  }, [selectedTagsKey, searchTagsKey, selectedTagNames, search.setTags]);
+
   const [params, setParams] = useSearchParams();
-  const queryParam = params.get('q') ?? '';
-  const tagParamKey = JSON.stringify(params.getAll('tag'));
-  const tagParams = useMemo(
-    () => normalizeSelectedTags(JSON.parse(tagParamKey) as string[]),
-    [tagParamKey],
-  );
-  const tagSelectionKey = JSON.stringify(tagParams);
   const location = useLocation();
   const navigationType = useNavigationType();
 
@@ -67,7 +230,7 @@ export function SearchPage() {
   if (nav.current === null || nav.current.key !== location.key) {
     nav.current = { key: location.key, path, previousPath: nav.current?.path ?? null };
   }
-  const { settings } = useSettingsContext();
+
   const reduced = useReducedMotion(settings.reduceMotion);
   const personIntent = useMemo(() => readPersonIntent(location.state), [location.state]);
   const [activePerson, setActivePerson] = useState<PersonSearchIntent | null>(null);
@@ -75,6 +238,7 @@ export function SearchPage() {
   const intent = useMemo(() => readTagIntent(location.state), [location.state]);
   const [consumedKey, setConsumedKey] = useState<string | null>(null);
   const [ack, setAck] = useState<TagAck | null>(null);
+
   const nextAck = resolveTagAck({
     intent,
     navigationType,
@@ -91,6 +255,7 @@ export function SearchPage() {
     setConsumedKey(nextAck.key);
     setAck(nextAck);
   }, [nextAck]);
+
   const countRef = useLocalFlash<HTMLSpanElement>(
     ack?.kind === 'results' ? ack.key : null,
     reduced,
@@ -99,51 +264,208 @@ export function SearchPage() {
     ack?.kind === 'zero' ? ack.key : null,
     reduced,
   );
+
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const activePillsRef = useRef<HTMLDivElement | null>(null);
   const [caret, setCaret] = useState(0);
   const [focused, setFocused] = useState(false);
-  const [active, setActive] = useState(0);
+  const [activeSuggestIndex, setActiveSuggestIndex] = useState(0);
 
-  // URL -> 搜索状态
-  const appliedUrl = useRef<string | null>(null);
+  // ==================== 最近搜索历史 & 8 秒撤销清空 ====================
+  const [history, setHistory] = useState<SearchHistoryEntry[]>([]);
+  const [undoSnapshot, setUndoSnapshot] = useState<SearchHistoryEntry[] | null>(null);
+  const [undoRemainingSec, setUndoRemainingSec] = useState(0);
+  const [undoPaused, setUndoPaused] = useState(false);
+
+  // 自定义常用标签状态
+  const [customQuick, setCustomQuick] = useState<CustomQuickTagsStorage>({
+    character: null,
+    plot: null,
+  });
+  const [customDialogState, setCustomDialogState] = useState<{
+    open: boolean;
+    kind: QuickTagCategory;
+    trigger: HTMLButtonElement | null;
+  }>({ open: false, kind: 'character', trigger: null });
+
   useEffect(() => {
-    const urlKey = JSON.stringify([queryParam, tagParamKey]);
-    if (appliedUrl.current === urlKey) return;
-    appliedUrl.current = urlKey;
-    if (queryParam !== search.query) search.setQuery(queryParam);
-    if (tagSelectionKey !== JSON.stringify(search.tags)) search.setTags(tagParams);
-  }, [
-    queryParam,
-    tagParamKey,
-    tagParams,
-    tagSelectionKey,
-    search.query,
-    search.tags,
-    search.setQuery,
-    search.setTags,
-  ]);
+    setHistory(loadSearchHistory(databaseId));
+    setCustomQuick(loadCustomQuickTags(databaseId));
+    setUndoSnapshot(null);
+    setUndoRemainingSec(0);
+  }, [databaseId]);
 
+  useEffect(() => {
+    if (!undoSnapshot || undoPaused) return;
+    if (undoRemainingSec <= 0) {
+      setUndoSnapshot(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setUndoRemainingSec((prev) => {
+        if (prev <= 1) {
+          setUndoSnapshot(null);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [undoSnapshot, undoPaused, undoRemainingSec]);
+
+  const pushHistory = useCallback(
+    (entry: { query: string; scope: FilterKind; filters: readonly SearchFilterPill[] }) => {
+      setHistory((prev) => {
+        const next = recordSearchHistory(prev, entry);
+        saveSearchHistory(databaseId, next);
+        return next;
+      });
+      setUndoSnapshot(null);
+      setUndoRemainingSec(0);
+    },
+    [databaseId],
+  );
+
+  const handleRemoveHistory = useCallback(
+    (id: string) => {
+      setHistory((prev) => {
+        const next = removeSearchHistoryItem(prev, id);
+        saveSearchHistory(databaseId, next);
+        return next;
+      });
+    },
+    [databaseId],
+  );
+
+  const handleClearHistory = useCallback(() => {
+    if (history.length === 0) return;
+    setUndoSnapshot(history);
+    setUndoRemainingSec(UNDO_TIMEOUT_SEC);
+    setUndoPaused(false);
+    setHistory([]);
+    saveSearchHistory(databaseId, []);
+  }, [history, databaseId]);
+
+  const handleUndoClearHistory = useCallback(() => {
+    if (!undoSnapshot) return;
+    setHistory(undoSnapshot);
+    saveSearchHistory(databaseId, undoSnapshot);
+    setUndoSnapshot(null);
+    setUndoRemainingSec(0);
+  }, [undoSnapshot, databaseId]);
+
+  // ==================== 全局快捷键 `/` 聚焦搜索框 ====================
+  useEffect(() => {
+    const onGlobalKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (customDialogState.open) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    };
+    window.addEventListener('keydown', onGlobalKeyDown);
+    return () => window.removeEventListener('keydown', onGlobalKeyDown);
+  }, [customDialogState.open]);
+
+  // ==================== URL 查询参数同步（兼容 q / tag / char / plot / author / translator） ====================
   const syncParams = useCallback(
-    (nextQuery: string, nextTags: readonly string[]) => {
+    (nextQuery: string, nextFilters: readonly SearchFilterPill[]) => {
       const next = new URLSearchParams();
       if (nextQuery) next.set('q', nextQuery);
-      for (const tag of nextTags) next.append('tag', tag);
+      for (const f of nextFilters) {
+        if (f.type === 'character' || f.type === 'plot') {
+          next.append('tag', normalizeTagName(f.value));
+        } else if (f.type === 'author') {
+          next.append('author', f.value);
+        } else if (f.type === 'translator') {
+          next.append('translator', f.value);
+        }
+      }
       setParams(next, { replace: true });
     },
     [setParams],
   );
 
-  const changeQuery = (value: string) => {
-    search.setQuery(value);
-    syncParams(value, search.tags);
-  };
+  const urlSyncKey = location.search;
+  const appliedUrlRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (appliedUrlRef.current === urlSyncKey) return;
+    appliedUrlRef.current = urlSyncKey;
 
-  const changeTags = (values: readonly string[]) => {
-    const next = normalizeSelectedTags(values);
-    search.setTags(next);
-    syncParams(search.query, next);
-  };
+    const q = params.get('q') ?? '';
+    const nextFilters: SearchFilterPill[] = [];
+    const seen = new Set<string>();
+    const appendFilter = (pill: SearchFilterPill) => {
+      const key = filterPillKey(pill);
+      if (seen.has(key)) return;
+      seen.add(key);
+      nextFilters.push(pill);
+    };
 
+    for (const raw of params.getAll('char')) {
+      const val = raw.trim();
+      if (!val) continue;
+      const tag = tagByNorm.get(normalizeTagName(val));
+      appendFilter({ type: 'character', value: tag?.name ?? val, ...(tag ? { id: tag.id } : {}) });
+    }
+    for (const raw of params.getAll('plot')) {
+      const val = raw.trim();
+      if (!val) continue;
+      const tag = tagByNorm.get(normalizeTagName(val));
+      appendFilter({ type: 'plot', value: tag?.name ?? val, ...(tag ? { id: tag.id } : {}) });
+    }
+    for (const raw of params.getAll('tag')) {
+      const val = raw.trim();
+      if (!val) continue;
+      const tag = tagByNorm.get(normalizeTagName(val));
+      const type = tag?.category === 'character' ? 'character' : 'plot';
+      appendFilter({ type, value: tag?.name ?? val, ...(tag ? { id: tag.id } : {}) });
+    }
+    for (const raw of params.getAll('author')) {
+      const val = raw.trim();
+      if (!val) continue;
+      const id = authorIdByNorm.get(normalizeName(val));
+      appendFilter({ type: 'author', value: val, ...(id ? { id } : {}) });
+    }
+    for (const raw of params.getAll('translator')) {
+      const val = raw.trim();
+      if (!val) continue;
+      const id = authorIdByNorm.get(normalizeName(val));
+      appendFilter({ type: 'translator', value: val, ...(id ? { id } : {}) });
+    }
+
+    if (q !== search.query) search.setQuery(q);
+    if (
+      nextFilters.length > 0 ||
+      params.has('tag') ||
+      params.has('char') ||
+      params.has('plot') ||
+      params.has('author') ||
+      params.has('translator')
+    ) {
+      setActiveFilters(nextFilters);
+    }
+  }, [urlSyncKey, params, tagByNorm, authorIdByNorm, search.query, search.setQuery]);
+
+  const changeQuery = useCallback(
+    (value: string) => {
+      search.setQuery(value);
+      syncParams(value, activeFilters);
+    },
+    [search.setQuery, syncParams, activeFilters],
+  );
+
+  // 兼容 personSearchState 导航进入
   useEffect(() => {
     if (personIntent === null || navigationType !== 'PUSH') return;
     if (location.key.length === 0 || consumedPersonKey.current === location.key) return;
@@ -152,23 +474,110 @@ export function SearchPage() {
     search.setFilter(personIntent.role);
     if (canonicalQuery(search.query) !== canonicalQuery(personIntent.query)) {
       search.setQuery(personIntent.query);
-      syncParams(personIntent.query, search.tags);
+      syncParams(personIntent.query, activeFilters);
     }
   }, [
     personIntent,
     navigationType,
     location.key,
     search.query,
-    search.tags,
     search.setFilter,
     search.setQuery,
     syncParams,
+    activeFilters,
   ]);
 
-  const suggestion = useMemo(
-    () => computeTagSuggestions(search.query, caret, snapshot?.tags ?? []),
-    [search.query, caret, snapshot],
+  // ==================== 包含筛选 & 临时排除（含互斥提示） ====================
+  const handleAddFilter = useCallback(
+    (pill: SearchFilterPill, recordToHistory = false) => {
+      const res = addIncludeFilter(activeFilters, tempExcludedTags, pill);
+      setActiveFilters(res.filters);
+      setTempExcludedTags(res.excludedTags);
+      syncParams(search.query, res.filters);
+      if (res.removedFromExclude) {
+        showToast({ message: `已将「#${pill.value}」从本次排除移出并加入筛选` });
+      }
+      if (recordToHistory) {
+        pushHistory({ query: search.query, scope: search.filter, filters: res.filters });
+      }
+    },
+    [
+      activeFilters,
+      tempExcludedTags,
+      syncParams,
+      search.query,
+      search.filter,
+      showToast,
+      pushHistory,
+    ],
   );
+
+  const handleToggleFilter = useCallback(
+    (pill: SearchFilterPill) => {
+      const res = toggleIncludeFilter(activeFilters, tempExcludedTags, pill);
+      setActiveFilters(res.filters);
+      setTempExcludedTags(res.excludedTags);
+      syncParams(search.query, res.filters);
+      if (res.removedFromExclude) {
+        showToast({ message: `已将「#${pill.value}」从本次排除移出并加入筛选` });
+      }
+    },
+    [activeFilters, tempExcludedTags, syncParams, search.query, showToast],
+  );
+
+  const handleRemoveFilter = useCallback(
+    (pill: SearchFilterPill, idx: number) => {
+      const next = removeIncludeFilter(activeFilters, pill);
+      setActiveFilters(next);
+      syncParams(search.query, next);
+      requestAnimationFrame(() => {
+        const container = activePillsRef.current;
+        if (!container || next.length === 0) {
+          inputRef.current?.focus();
+          return;
+        }
+        const buttons = container.querySelectorAll<HTMLButtonElement>('.tpr-filter-pill');
+        const target = buttons[Math.min(idx, buttons.length - 1)];
+        target?.focus();
+      });
+    },
+    [activeFilters, syncParams, search.query],
+  );
+
+  const handleClearFilters = useCallback(() => {
+    setActiveFilters([]);
+    syncParams(search.query, []);
+    requestAnimationFrame(() => inputRef.current?.focus());
+  }, [syncParams, search.query]);
+
+  const handleToggleExclude = useCallback(
+    (tagName: string) => {
+      const res = toggleTempExcludeTag(activeFilters, tempExcludedTags, tagName);
+      setActiveFilters(res.filters);
+      setTempExcludedTags(res.excludedTags);
+      if (res.removedFromInclude) {
+        syncParams(search.query, res.filters);
+        showToast({ message: `已将「#${tagName}」从「同时包含」移出并加入本次排除` });
+      }
+    },
+    [activeFilters, tempExcludedTags, syncParams, search.query, showToast],
+  );
+
+  const handleClearExcludes = useCallback(() => {
+    setTempExcludedTags([]);
+  }, []);
+
+  // ==================== `#` / `-#` 标签分组联想 ====================
+  const suggestion = useMemo(
+    () => computeTagSuggestions(search.query, caret, allowedTags, 12),
+    [search.query, caret, allowedTags],
+  );
+
+  const activeFilterKeys = useMemo(
+    () => new Set(activeFilters.map((f) => filterPillKey(f))),
+    [activeFilters],
+  );
+
   const groupedSuggestions = useMemo(() => {
     if (!suggestion) return { groups: [], flat: [] as TagSuggestion[] };
     const chars = suggestion.items.filter((item) => item.category === 'character');
@@ -196,15 +605,76 @@ export function SearchPage() {
     }
     return { groups, flat: [...chars, ...plots, ...others] };
   }, [suggestion]);
-  const open = focused && suggestion !== null;
-  const activeIndex =
-    groupedSuggestions.flat.length > 0 ? Math.min(active, groupedSuggestions.flat.length - 1) : 0;
+
+  const suggestOpen = focused && suggestion !== null;
+  const clampedSuggestIndex =
+    groupedSuggestions.flat.length > 0
+      ? Math.min(activeSuggestIndex, groupedSuggestions.flat.length - 1)
+      : 0;
 
   const applySuggestion = (item: TagSuggestion) => {
     if (!suggestion) return;
+    // `-#` 临时排除：角色/剧情标签直接加入本次排除胶囊并清理输入框中的 -#fragment
+    if (suggestion.exclude && (item.category === 'character' || item.category === 'plot')) {
+      const cleaned = removeTagFragment(search.query, caret, suggestion);
+      const alreadyExcluded = tempExcludedTags.some(
+        (name) => normalizeTagName(name) === normalizeTagName(item.name),
+      );
+      if (!alreadyExcluded) {
+        const res = toggleTempExcludeTag(activeFilters, tempExcludedTags, item.name);
+        setActiveFilters(res.filters);
+        setTempExcludedTags(res.excludedTags);
+        syncParams(cleaned.query, res.filters);
+        if (res.removedFromInclude) {
+          showToast({ message: `已将「#${item.name}」从「同时包含」移出并加入本次排除` });
+        }
+      } else {
+        syncParams(cleaned.query, activeFilters);
+      }
+      search.setQuery(cleaned.query);
+      setActiveSuggestIndex(0);
+      requestAnimationFrame(() => {
+        const input = inputRef.current;
+        if (!input) return;
+        input.focus();
+        input.setSelectionRange(cleaned.caret, cleaned.caret);
+        setCaret(cleaned.caret);
+      });
+      return;
+    }
+
+    // 角色 / 剧情标签直接加入下方「同时包含」胶囊并清理输入框末尾的 #fragment
+    if (item.category === 'character' || item.category === 'plot') {
+      const cleaned = removeTagFragment(search.query, caret, suggestion);
+      const pill: SearchFilterPill = {
+        type: item.category,
+        value: item.name,
+        ...(item.tagId ? { id: item.tagId } : {}),
+      };
+      const res = addIncludeFilter(activeFilters, tempExcludedTags, pill);
+      search.setQuery(cleaned.query);
+      setActiveFilters(res.filters);
+      setTempExcludedTags(res.excludedTags);
+      syncParams(cleaned.query, res.filters);
+      if (res.removedFromExclude) {
+        showToast({ message: `已将「#${item.name}」从本次排除移出并加入筛选` });
+      }
+      pushHistory({ query: cleaned.query, scope: search.filter, filters: res.filters });
+      setActiveSuggestIndex(0);
+      requestAnimationFrame(() => {
+        const input = inputRef.current;
+        if (!input) return;
+        input.focus();
+        input.setSelectionRange(cleaned.caret, cleaned.caret);
+        setCaret(cleaned.caret);
+      });
+      return;
+    }
+
+    // 虚拟状态标签（如 #已完结 / #连载中）继续保留在查询串中兼容引擎解析
     const next = applyTagSuggestion(search.query, caret, suggestion, item.name);
     changeQuery(next.query);
-    setActive(0);
+    setActiveSuggestIndex(0);
     requestAnimationFrame(() => {
       const input = inputRef.current;
       if (!input) return;
@@ -231,6 +701,131 @@ export function SearchPage() {
     });
   };
 
+  const onInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (suggestOpen && suggestion && groupedSuggestions.flat.length > 0) {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        setActiveSuggestIndex((value) => (value + 1) % groupedSuggestions.flat.length);
+        return;
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        setActiveSuggestIndex(
+          (value) => (value - 1 + groupedSuggestions.flat.length) % groupedSuggestions.flat.length,
+        );
+        return;
+      }
+      if (event.key === 'Enter') {
+        const item = groupedSuggestions.flat[clampedSuggestIndex];
+        if (!item) return;
+        event.preventDefault();
+        applySuggestion(item);
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setFocused(false);
+        return;
+      }
+    }
+
+    if (event.key === 'Enter') {
+      pushHistory({ query: search.query, scope: search.filter, filters: activeFilters });
+    } else if (event.key === 'Escape') {
+      inputRef.current?.blur();
+      setFocused(false);
+    }
+  };
+
+  // ==================== 发现态常用标签计算 ====================
+  const defaultCharNames = useMemo(
+    () => getDefaultQuickTags(snapshot, 'character', blockedTagIds, blockedTagNames),
+    [snapshot, blockedTagIds, blockedTagNames],
+  );
+  const defaultPlotNames = useMemo(
+    () => getDefaultQuickTags(snapshot, 'plot', blockedTagIds, blockedTagNames),
+    [snapshot, blockedTagIds, blockedTagNames],
+  );
+
+  const validCharByNorm = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const t of allowedTags) {
+      if (t.category === 'character') map.set(normalizeTagName(t.name), t.name);
+    }
+    return map;
+  }, [allowedTags]);
+  const validPlotByNorm = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const t of allowedTags) {
+      if (t.category === 'plot') map.set(normalizeTagName(t.name), t.name);
+    }
+    return map;
+  }, [allowedTags]);
+
+  const resolvedCharQuick = useMemo(
+    () =>
+      resolveQuickTags(customQuick.character, defaultCharNames, validCharByNorm, blockedTagNames),
+    [customQuick.character, defaultCharNames, validCharByNorm, blockedTagNames],
+  );
+  const resolvedPlotQuick = useMemo(
+    () => resolveQuickTags(customQuick.plot, defaultPlotNames, validPlotByNorm, blockedTagNames),
+    [customQuick.plot, defaultPlotNames, validPlotByNorm, blockedTagNames],
+  );
+
+  const charQuickDisplay = useMemo(
+    () =>
+      resolvedCharQuick.names.map((name) => {
+        const tag = tagByNorm.get(normalizeTagName(name));
+        return { name, count: tag ? (tagCounts.get(tag.id) ?? 0) : 0 };
+      }),
+    [resolvedCharQuick.names, tagByNorm, tagCounts],
+  );
+  const plotQuickDisplay = useMemo(
+    () =>
+      resolvedPlotQuick.names.map((name) => {
+        const tag = tagByNorm.get(normalizeTagName(name));
+        return { name, count: tag ? (tagCounts.get(tag.id) ?? 0) : 0 };
+      }),
+    [resolvedPlotQuick.names, tagByNorm, tagCounts],
+  );
+
+  const handleSaveCustomQuickTags = (nextNames: string[] | null) => {
+    const updated: CustomQuickTagsStorage = {
+      ...customQuick,
+      [customDialogState.kind]: nextNames,
+    };
+    setCustomQuick(updated);
+    saveCustomQuickTags(databaseId, updated);
+    showToast({
+      message:
+        nextNames === null
+          ? `已恢复默认常用${customDialogState.kind === 'character' ? '角色' : '剧情'}标签`
+          : `已保存常用${customDialogState.kind === 'character' ? '角色' : '剧情'}标签`,
+    });
+  };
+
+  const handleCloseCustomDialog = () => {
+    const trigger = customDialogState.trigger;
+    setCustomDialogState((prev) => ({ ...prev, open: false }));
+    if (trigger && document.body.contains(trigger)) {
+      requestAnimationFrame(() => trigger.focus());
+    }
+  };
+
+  // ==================== 历史条目与快捷标签点击 ====================
+  const handleSelectHistory = (entry: SearchHistoryEntry) => {
+    search.setQuery(entry.query);
+    search.setFilter(entry.scope);
+    setActiveFilters(entry.filters);
+    syncParams(entry.query, entry.filters);
+    pushHistory(entry);
+  };
+
+  const handleSelectQuickTag = (category: QuickTagCategory, tagName: string) => {
+    const tag = tagByNorm.get(normalizeTagName(tagName));
+    handleAddFilter({ type: category, value: tagName, ...(tag ? { id: tag.id } : {}) }, true);
+  };
+
   const selectPerson = useCallback(
     (person: SearchPersonRef) => {
       setActivePerson({
@@ -255,49 +850,23 @@ export function SearchPage() {
   const missingPerson =
     (search.filter === 'author' || search.filter === 'translator') &&
     canonicalQuery(search.query).length > 0 &&
+    activeFilters.length === 0 &&
     search.status === 'done' &&
     search.total === 0 &&
     search.people.length === 0;
 
-  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (!open || !suggestion || groupedSuggestions.flat.length === 0) return;
-    if (event.key === 'ArrowDown') {
-      event.preventDefault();
-      setActive((value) => (value + 1) % groupedSuggestions.flat.length);
-    } else if (event.key === 'ArrowUp') {
-      event.preventDefault();
-      setActive(
-        (value) => (value - 1 + groupedSuggestions.flat.length) % groupedSuggestions.flat.length,
-      );
-    } else if (event.key === 'Enter') {
-      const item = groupedSuggestions.flat[activeIndex];
-      if (!item) return;
-      event.preventDefault();
-      applySuggestion(item);
-    } else if (event.key === 'Escape') {
-      setFocused(false);
-    }
-  };
-
-  const discoveryTags = useMemo(() => {
-    const allTags = snapshot?.tags ?? [];
-    const chars = allTags.filter((t) => t.category === 'character').slice(0, 12);
-    const plots = allTags.filter((t) => t.category === 'plot').slice(0, 14);
-    return { chars, plots };
-  }, [snapshot]);
-
-  const hasCriteria = search.query.trim().length > 0 || search.tags.length > 0;
+  // ==================== 状态判定与结果排序 ====================
+  const hasCriteria =
+    search.query.trim().length > 0 || activeFilters.length > 0 || tempExcludedTags.length > 0;
   const isIndexing = libraryStatus === 'ready' && search.status === 'indexing';
   const isResultLoading =
     libraryStatus === 'ready' &&
     hasCriteria &&
     (search.status === 'running' || search.status === 'indexing');
 
-  // 超过 150ms 才驱动主区顶部极细加载条与结果骨架屏，避免本地毫秒级检索闪烁
   useReportRouteLoading(isIndexing || isResultLoading);
   const showDelayedResultSkeleton = useDelayedFlag(isResultLoading, 150);
 
-  // 仅当新一轮检索完成时，对结果列表施加轻量淡入上浮过渡（不重挂载输入框与筛选栏）
   const [resultsEntering, setResultsEntering] = useState(false);
   const lastAnimatedSeqRef = useRef<number | null>(null);
   const currentSeq = search.request?.seq ?? null;
@@ -310,51 +879,179 @@ export function SearchPage() {
     if (lastAnimatedSeqRef.current === currentSeq) return;
     lastAnimatedSeqRef.current = currentSeq;
     setResultsEntering(true);
-    const timer = setTimeout(() => setResultsEntering(false), 420);
-    return () => clearTimeout(timer);
+    const timer = window.setTimeout(() => setResultsEntering(false), 420);
+    return () => window.clearTimeout(timer);
   }, [reduced, search.status, currentSeq, search.total]);
 
-  const isDiscovery =
-    search.status === 'idle' &&
-    search.query.trim().length === 0 &&
-    search.tags.length === 0 &&
-    libraryStatus === 'ready';
+  const evaluatedSearch = useMemo(() => {
+    const statusByKey = new Map<string, WorkBlockStatus>();
+    const evaluatedItems: { item: SearchItem; blockStatus: WorkBlockStatus }[] = [];
+    const hideR18 = !settings.showR18;
+
+    for (const item of search.items) {
+      const key = `${item.kind}:${item.id}`;
+      let blockStatus: WorkBlockStatus = {
+        blocked: false,
+        byR18: false,
+        matchedBlockedTags: [],
+        reasonKind: 'none',
+      };
+      if (snapshot && item.kind === 'article') {
+        const article = snapshot.maps.articles.get(item.id);
+        if (article) {
+          blockStatus = evaluateWorkBlockStatus(article, snapshot, { blockedTagIds, hideR18 });
+        }
+      } else if (snapshot && item.kind === 'series') {
+        const series = snapshot.maps.series.get(item.id);
+        if (series) {
+          blockStatus = evaluateWorkBlockStatus(series, snapshot, { blockedTagIds, hideR18 });
+        }
+      } else if (snapshot && item.kind === 'tag') {
+        const tag = snapshot.maps.tags.get(item.id);
+        const byTag = blockedTagIds.has(item.id);
+        const byR18Tag = Boolean(tag && tag.category === 'plot' && isR18Tag(tag));
+        const byR18 = (hideR18 && byR18Tag) || (byTag && byR18Tag);
+        if (byTag || byR18) {
+          blockStatus = {
+            blocked: true,
+            byR18,
+            matchedBlockedTags: tag ? [{ id: tag.id, name: tag.name, category: tag.category }] : [],
+            reasonKind: byR18 && !byTag ? 'r18-only' : byR18 ? 'r18-only' : 'tags-only',
+          };
+        }
+      }
+      statusByKey.set(key, blockStatus);
+      evaluatedItems.push({ item, blockStatus });
+    }
+
+    if (snapshot) {
+      for (const item of search.items) {
+        if (item.series?.id) {
+          const sKey = `series:${item.series.id}`;
+          if (!statusByKey.has(sKey)) {
+            const series = snapshot.maps.series.get(item.series.id);
+            if (series) {
+              statusByKey.set(
+                sKey,
+                evaluateWorkBlockStatus(series, snapshot, { blockedTagIds, hideR18 }),
+              );
+            }
+          }
+        }
+      }
+    }
+
+    const { blockedCount, blockedByR18Count } = summarizeBlockedCounts(evaluatedItems);
+    const visibleItems =
+      displayMode === 'hide'
+        ? evaluatedItems.filter((entry) => !entry.blockStatus.blocked).map((entry) => entry.item)
+        : evaluatedItems.map((entry) => entry.item);
+
+    return { visibleItems, statusByKey, blockedCount, blockedByR18Count };
+  }, [search.items, snapshot, blockedTagIds, settings.showR18, displayMode]);
+
+  const needsWordCounts =
+    wordCountRange !== 'all' || sortBy === 'words-asc' || sortBy === 'words-desc';
+
+  const resultArticleIds = useMemo(() => {
+    if (!needsWordCounts || !snapshot) return [] as string[];
+    const ids: string[] = [];
+    for (const item of evaluatedSearch.visibleItems) {
+      if (item.kind === 'article') {
+        ids.push(item.id);
+      } else if (item.kind === 'series') {
+        const series = snapshot.maps.series.get(item.id);
+        if (series) ids.push(...series.articleIds);
+      }
+    }
+    return ids;
+  }, [needsWordCounts, evaluatedSearch.visibleItems, snapshot]);
+
+  const { counts: wordCounts, loading: wordCountsLoading } = useWordCounts(
+    resultArticleIds,
+    needsWordCounts,
+  );
+
+  const sortedItems = useMemo(() => {
+    const base =
+      sortBy === 'relevance' || sortBy === 'updated'
+        ? sortSearchItems(evaluatedSearch.visibleItems, sortBy)
+        : evaluatedSearch.visibleItems;
+    if (!needsWordCounts || !snapshot) return base;
+    const itemWordCount = (item: SearchItem): number | undefined => {
+      if (item.kind === 'article') return wordCounts.get(item.id);
+      if (item.kind === 'series') {
+        const series = snapshot.maps.series.get(item.id);
+        return series ? sumWordCounts(series.articleIds, wordCounts) : undefined;
+      }
+      return undefined;
+    };
+    const ranged =
+      wordCountRange === 'all' || wordCountsLoading
+        ? base
+        : filterByWordCountRange(base, wordCountRange, itemWordCount);
+    if (sortBy === 'words-asc') return sortByWordCount(ranged, 'asc', itemWordCount);
+    if (sortBy === 'words-desc') return sortByWordCount(ranged, 'desc', itemWordCount);
+    return ranged;
+  }, [
+    evaluatedSearch.visibleItems,
+    needsWordCounts,
+    snapshot,
+    sortBy,
+    wordCountRange,
+    wordCounts,
+    wordCountsLoading,
+  ]);
+
+  const isDiscovery = libraryStatus === 'ready' && !hasCriteria;
+  const showResultsArea = libraryStatus === 'ready' && hasCriteria;
+
+  const syncedWorkType: 'all' | 'short' | 'series' =
+    search.filter === 'short' ? 'short' : search.filter === 'series' ? 'series' : 'all';
+
+  const handleWorkTypeChange = (type: 'all' | 'short' | 'series') => {
+    search.setFilter(type);
+  };
 
   const resetSearch = () => {
-    changeQuery('');
-    changeTags([]);
+    search.setQuery('');
+    setActiveFilters([]);
+    setTempExcludedTags([]);
     search.setFilter('all');
+    setWordCountRange('all');
+    setSortBy('relevance');
+    setDisplayModeOverride(null);
     setActivePerson(null);
+    syncParams('', []);
+    requestAnimationFrame(() => inputRef.current?.focus());
   };
+
+  const handleRelaxFilters = () => {
+    const next = relaxSearchCriteria(activeFilters, tempExcludedTags);
+    setActiveFilters(next.filters);
+    setTempExcludedTags(next.excludedTags);
+    syncParams(search.query, next.filters);
+  };
+
+  const currentScopeHint =
+    SCOPE_TABS.find((t) => t.value === search.filter)?.hint ?? SCOPE_TABS[0]?.hint ?? '';
 
   return (
     <div className="flex flex-col gap-5">
-      {/* ==================== 页头 ==================== */}
+      {/* ==================== 精简页头 ==================== */}
       <section
         aria-labelledby="searchPageHeading"
-        className="flex flex-wrap items-end justify-between gap-4"
+        className="flex items-baseline justify-between gap-4"
       >
-        <div className="min-w-0">
-          <p className="tpr-font-mono-num m-0 text-[11.5px] font-semibold tracking-[0.12em] text-[var(--tpr-meta)] uppercase">
-            全文检索与多维筛选 · FULL-TEXT SEARCH
-          </p>
-          <div className="mt-1.5 flex flex-wrap items-baseline gap-3">
-            <h1
-              id="searchPageHeading"
-              className="tpr-font-display m-0 text-[28px] font-bold leading-[1.3] text-[var(--tpr-fg)]"
-            >
-              全文搜索
-            </h1>
-            <p className="m-0 text-[13.5px] text-[var(--tpr-muted)]">
-              {search.status === 'indexing'
-                ? '正在建立全文索引…'
-                : '毫秒级检索标题、简介、正文、作者、译者、别名与双类标签'}
-            </p>
-          </div>
-        </div>
+        <h1
+          id="searchPageHeading"
+          className="tpr-font-display m-0 text-[26px] font-bold leading-[1.3] text-[var(--tpr-fg)]"
+        >
+          全文搜索
+        </h1>
       </section>
 
-      {/* ==================== 一、顶部主搜索栏 + # 标签联想浮层 ==================== */}
+      {/* ==================== 一、主搜索栏 + # 标签分组联想 + 范围 Tab + 筛选与临时排除 ==================== */}
       <section aria-label="主搜索与多条件筛选" className="flex flex-col gap-3.5">
         <div className="relative">
           <label htmlFor="main-search-input" className="sr-only">
@@ -377,7 +1074,7 @@ export function SearchPage() {
 
             <input
               id="main-search-input"
-              // biome-ignore lint/a11y/noAutofocus: 搜索页的主输入框
+              // biome-ignore lint/a11y/noAutofocus: 搜索页主输入框
               autoFocus
               ref={inputRef}
               value={search.query}
@@ -385,16 +1082,16 @@ export function SearchPage() {
                 changeQuery(event.target.value);
                 setCaret(event.target.selectionStart ?? event.target.value.length);
               }}
-              onKeyDown={onKeyDown}
+              onKeyDown={onInputKeyDown}
               onKeyUp={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
               onClick={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
               onFocus={() => setFocused(true)}
-              onBlur={() => window.setTimeout(() => setFocused(false), 120)}
+              onBlur={() => window.setTimeout(() => setFocused(false), 140)}
               placeholder="搜索标题、正文、作者、译者，或输入 # 联想标签…"
               role="combobox"
               aria-label="搜索关键词"
               aria-autocomplete="list"
-              aria-expanded={open}
+              aria-expanded={suggestOpen}
               aria-controls="search-tag-suggestions"
               className="tpr-search-hero-input"
             />
@@ -438,11 +1135,12 @@ export function SearchPage() {
             </div>
           </div>
 
-          {open && suggestion ? (
+          {/* `#` 分组标签联想浮层 */}
+          {suggestOpen && suggestion ? (
             <div
               id="search-tag-suggestions"
               role="listbox"
-              aria-label="标签联想"
+              aria-label="# 标签分组联想列表"
               className="tpr-tag-suggest-popover"
             >
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--tpr-border-soft)] bg-[var(--tpr-bg)] px-3.5 py-2 text-[12px] text-[var(--tpr-muted)]">
@@ -450,14 +1148,14 @@ export function SearchPage() {
                   <span className="tpr-font-mono-num font-semibold text-[var(--tpr-accent-text)]">
                     #{suggestion.fragment}
                   </span>
-                  <span>已按角色、剧情与状态标签实时联想</span>
+                  <span>已按角色、剧情与常见别名实时联想</span>
                 </div>
                 <div className="tpr-font-mono-num flex items-center gap-2 text-[11px]">
                   <span className="rounded border border-[var(--tpr-border)] bg-[var(--tpr-surface)] px-1.5 py-0.5">
                     ↑ ↓ 选择
                   </span>
                   <span className="rounded border border-[var(--tpr-border)] bg-[var(--tpr-surface)] px-1.5 py-0.5">
-                    Enter 填入
+                    Enter 添加
                   </span>
                   <span className="rounded border border-[var(--tpr-border)] bg-[var(--tpr-surface)] px-1.5 py-0.5">
                     Esc 收起
@@ -513,18 +1211,26 @@ export function SearchPage() {
                     {group.items.map((item, localIndex) => {
                       const flatIndex = group.offset + localIndex;
                       const isChar = item.category === 'character';
+                      const count = item.tagId ? (tagCounts.get(item.tagId) ?? 0) : null;
+                      const alreadySelected =
+                        (item.category === 'character' || item.category === 'plot') &&
+                        activeFilterKeys.has(
+                          filterPillKey({ type: item.category, value: item.name }),
+                        );
                       return (
                         <button
                           key={`${item.category}:${item.name}`}
                           type="button"
                           role="option"
-                          aria-selected={flatIndex === activeIndex}
+                          aria-selected={flatIndex === clampedSuggestIndex}
                           onMouseDown={(event) => event.preventDefault()}
-                          onMouseEnter={() => setActive(flatIndex)}
+                          onMouseEnter={() => setActiveSuggestIndex(flatIndex)}
                           onClick={() => applySuggestion(item)}
-                          className={`tpr-suggest-item ${flatIndex === activeIndex ? 'is-highlighted' : ''}`}
+                          className={`tpr-suggest-item ${
+                            flatIndex === clampedSuggestIndex ? 'is-highlighted' : ''
+                          }`}
                         >
-                          <span className="flex items-center gap-2">
+                          <span className="flex min-w-0 flex-wrap items-center gap-2">
                             <span
                               className={`tpr-tag-chip ${
                                 isChar ? 'tpr-tag-chip--character' : 'tpr-tag-chip--plot'
@@ -551,8 +1257,22 @@ export function SearchPage() {
                               )}
                               <span>{item.name}</span>
                             </span>
+                            {item.aliasMatch ? (
+                              <span className="tpr-alias-badge">别名命中：#{item.aliasMatch}</span>
+                            ) : null}
                           </span>
-                          <span className="text-[12px] text-[var(--tpr-muted)]">{item.hint}</span>
+                          <span className="flex shrink-0 items-center gap-2 text-[12px] text-[var(--tpr-muted)]">
+                            {alreadySelected ? (
+                              <span className="text-[11.5px] font-medium text-[var(--tpr-accent-text)]">
+                                已在筛选中
+                              </span>
+                            ) : null}
+                            {count !== null ? (
+                              <span className="tpr-font-mono-num">{count} 篇</span>
+                            ) : (
+                              <span>{item.hint}</span>
+                            )}
+                          </span>
                         </button>
                       );
                     })}
@@ -563,49 +1283,103 @@ export function SearchPage() {
           ) : null}
         </div>
 
-        {/* Category Filter Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <fieldset className="tpr-seg-group flex-wrap border-0" aria-label="按检索范围筛选">
-            {FILTERS.map((item) => (
+        {/* 检索范围下划线 Tab 条 */}
+        <div className="tpr-scope-filter-row">
+          <fieldset className="tpr-scope-seg-bar m-0 border-0 p-0" aria-label="按检索范围筛选">
+            {SCOPE_TABS.map((item) => (
               <button
                 key={item.value}
                 type="button"
                 aria-pressed={search.filter === item.value}
                 onClick={() => search.setFilter(item.value)}
-                className={`tpr-seg-btn ${search.filter === item.value ? 'is-active' : ''}`}
+                className={`tpr-scope-seg-btn ${search.filter === item.value ? 'is-active' : ''}`}
               >
                 {item.label}
               </button>
             ))}
           </fieldset>
-
-          {blocklist.tags.length > 0 ? (
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                aria-pressed={applyBlocklist}
-                onClick={() => setApplyBlocklist((v) => !v)}
-                className={`tpr-filter-toggle min-h-[32px] text-[12px] ${applyBlocklist ? 'is-active' : ''}`}
-              >
-                <span className="tpr-filter-toggle-dot" aria-hidden="true" />
-                <span>排除屏蔽标签（{blocklist.tags.length}）</span>
-              </button>
-              <Link
-                to="/settings"
-                className="text-[12px] text-[var(--tpr-accent-text)] hover:underline"
-              >
-                管理屏蔽
-              </Link>
-            </div>
-          ) : null}
+          <span className="hidden pb-1 text-[12px] text-[var(--tpr-muted)] md:inline">
+            {currentScopeHint}
+          </span>
         </div>
 
-        {/* Multi-Tag AND Filter */}
-        <SearchTagFilter
-          tags={snapshot?.tags ?? []}
-          selected={search.tags}
-          onToggle={(name) => changeTags(toggleSelectedTag(search.tags, name))}
-          onClear={() => changeTags([])}
+        {/* 无边框「同时包含（AND）」已选筛选胶囊行 */}
+        {activeFilters.length > 0 ? (
+          <section className="tpr-active-filters-bar" aria-label="已选筛选条件">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+              <span
+                className="tpr-and-logic-tag"
+                title="所有已选标签与作者/译者条件均按 AND 交集同时生效"
+              >
+                <span>同时包含</span>
+              </span>
+              <div ref={activePillsRef} className="flex flex-wrap items-center gap-1.5">
+                {activeFilters.map((pill, idx) => {
+                  const pillClass =
+                    pill.type === 'character'
+                      ? 'tpr-filter-pill--character'
+                      : pill.type === 'plot'
+                        ? 'tpr-filter-pill--plot'
+                        : 'tpr-filter-pill--creator';
+                  const prefix =
+                    pill.type === 'author' ? '作者：' : pill.type === 'translator' ? '译者：' : '#';
+                  return (
+                    <button
+                      key={filterPillKey(pill)}
+                      type="button"
+                      onClick={() => handleRemoveFilter(pill, idx)}
+                      className={`tpr-filter-pill ${pillClass}`}
+                      title={`点击移除筛选「${prefix}${pill.value}」`}
+                      aria-label={`移除筛选 ${prefix}${pill.value}`}
+                    >
+                      {pill.type === 'character' ? (
+                        <svg
+                          className="h-[11px] w-[11px] shrink-0"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <circle cx="12" cy="8" r="4" />
+                          <path d="M5 20a7 7 0 0 1 14 0" />
+                        </svg>
+                      ) : null}
+                      <span>
+                        {prefix}
+                        {pill.value}
+                      </span>
+                      <span className="tpr-filter-pill-remove" aria-hidden="true">
+                        ×
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleClearFilters}
+              className="shrink-0 rounded border-0 bg-transparent px-1.5 py-0.5 text-[12px] text-[var(--tpr-muted)] transition-colors hover:text-[var(--tpr-accent-text)]"
+            >
+              清空筛选
+            </button>
+          </section>
+        ) : null}
+
+        {/* 本次临时排除行与实色多选浮层 */}
+        <TempExcludeRow
+          tags={allowedTags}
+          tagCounts={tagCounts}
+          excludedTags={tempExcludedTags}
+          activeFilters={activeFilters}
+          blockedTagIds={blockedTagIds}
+          blockedTagNames={blockedTagNames}
+          onToggleExclude={handleToggleExclude}
+          onClearExcludes={handleClearExcludes}
         />
       </section>
 
@@ -652,198 +1426,298 @@ export function SearchPage() {
 
       {/* ==================== 状态一：初始发现态 ==================== */}
       {isDiscovery ? (
-        <section aria-label="初始搜索发现" className="flex flex-col gap-5">
-          {discoveryTags.chars.length > 0 || discoveryTags.plots.length > 0 ? (
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              <div className="tpr-paper-card flex flex-col gap-3 p-5">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <svg
-                      className="h-[15px] w-[15px] text-[var(--tpr-tag-char-fg)]"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.85"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      aria-hidden="true"
-                    >
-                      <circle cx="12" cy="8" r="4" />
-                      <path d="M5 20a7 7 0 0 1 14 0" />
-                    </svg>
-                    <h2 className="tpr-font-display m-0 text-[17px] font-bold text-[var(--tpr-fg)]">
-                      常用角色标签
-                    </h2>
-                  </div>
-                  <span className="text-[11.5px] text-[var(--tpr-muted)]">点击加入交集筛选</span>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {discoveryTags.chars.map((tag) => (
-                    <button
-                      key={tag.id}
-                      type="button"
-                      onClick={() => changeTags(toggleSelectedTag(search.tags, tag.name))}
-                      className="tpr-tag-chip tpr-tag-chip--character"
-                    >
-                      <svg
-                        className="h-[11px] w-[11px] shrink-0"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        aria-hidden="true"
-                      >
-                        <circle cx="12" cy="8" r="4" />
-                        <path d="M5 20a7 7 0 0 1 14 0" />
-                      </svg>
-                      <span>{tag.name}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="tpr-paper-card flex flex-col gap-3 p-5">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <svg
-                      className="h-[15px] w-[15px] text-[var(--tpr-muted)]"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.85"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      aria-hidden="true"
-                    >
-                      <line x1="4" y1="9" x2="20" y2="9" />
-                      <line x1="4" y1="15" x2="20" y2="15" />
-                      <line x1="10" y1="3" x2="8" y2="21" />
-                      <line x1="16" y1="3" x2="14" y2="21" />
-                    </svg>
-                    <h2 className="tpr-font-display m-0 text-[17px] font-bold text-[var(--tpr-fg)]">
-                      常用剧情标签
-                    </h2>
-                  </div>
-                  <span className="text-[11.5px] text-[var(--tpr-muted)]">支持多标签叠加</span>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {discoveryTags.plots.map((tag) => (
-                    <button
-                      key={tag.id}
-                      type="button"
-                      onClick={() => changeTags(toggleSelectedTag(search.tags, tag.name))}
-                      className="tpr-tag-chip tpr-tag-chip--plot"
-                    >
-                      <span className="tpr-tag-hash">#</span>
-                      <span>{tag.name}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-          ) : null}
-
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--tpr-border-soft)] bg-[var(--tpr-surface-warm)] px-5 py-3.5 text-[12.5px] text-[var(--tpr-fg-2)]">
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-              <span className="inline-flex items-center gap-1.5">
-                <kbd className="tpr-font-mono-num rounded border border-[var(--tpr-border)] bg-[var(--tpr-surface)] px-1.5 py-0.5 text-[11px] text-[var(--tpr-accent-text)]">
-                  #
-                </kbd>
-                <span>
-                  输入 <strong className="font-semibold text-[var(--tpr-fg)]">#已完结</strong>、
-                  <strong className="font-semibold text-[var(--tpr-fg)]">#连载中</strong>{' '}
-                  或角色名自动联想
-                </span>
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="h-1.5 w-1.5 rounded-full bg-[var(--tpr-accent)]" />
-                <span>已选多个标签默认按「同时包含」交集缩小范围</span>
-              </span>
-            </div>
-          </div>
-        </section>
+        <DiscoveryView
+          history={history}
+          undoState={
+            undoSnapshot ? { remainingSec: undoRemainingSec, count: undoSnapshot.length } : null
+          }
+          charTags={charQuickDisplay}
+          charCustomized={resolvedCharQuick.isCustomized}
+          plotTags={plotQuickDisplay}
+          plotCustomized={resolvedPlotQuick.isCustomized}
+          onSelectHistory={handleSelectHistory}
+          onRemoveHistory={handleRemoveHistory}
+          onClearHistory={handleClearHistory}
+          onUndoClearHistory={handleUndoClearHistory}
+          onDismissUndo={() => {
+            setUndoSnapshot(null);
+            setUndoRemainingSec(0);
+          }}
+          onUndoPauseChange={setUndoPaused}
+          onSelectQuickTag={handleSelectQuickTag}
+          onOpenCustomize={(kind, trigger) => setCustomDialogState({ open: true, kind, trigger })}
+        />
       ) : null}
 
-      {/* ==================== 状态二：结果区与控制条（仅刷新下方结果区，顶栏与筛选保持稳定） ==================== */}
-      {showDelayedResultSkeleton ||
-      (libraryStatus === 'ready' &&
-        hasCriteria &&
-        search.items.length > 0 &&
-        (search.status === 'done' || search.status === 'running')) ? (
+      {/* ==================== 状态二 & 三：结果控制条、结果列表与无匹配空状态 ==================== */}
+      {showResultsArea ? (
         <section aria-label="搜索结果区" className="flex flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--tpr-border)] pb-3">
-            <div className="flex flex-wrap items-baseline gap-2.5">
-              {showDelayedResultSkeleton ? (
-                <span className="tpr-font-mono-num text-[14.5px] font-semibold text-[var(--tpr-fg)]">
-                  正在检索全文索引…
-                </span>
-              ) : (
-                <span
-                  ref={countRef}
-                  className="tpr-font-mono-num text-[14.5px] font-semibold text-[var(--tpr-fg)]"
-                >
-                  找到 {search.total} 条结果
-                </span>
-              )}
+            {/* Left: Hit Count + Latency + Type Switcher */}
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-baseline gap-2">
+                {showDelayedResultSkeleton ? (
+                  <span className="tpr-font-mono-num text-[14.5px] font-semibold text-[var(--tpr-fg)]">
+                    正在检索全文索引…
+                  </span>
+                ) : (
+                  <>
+                    <span
+                      ref={countRef}
+                      className="tpr-font-mono-num text-[14.5px] font-semibold text-[var(--tpr-fg)]"
+                    >
+                      {wordCountRange !== 'all' && !wordCountsLoading
+                        ? `筛选后 ${sortedItems.length} / 共 ${evaluatedSearch.visibleItems.length} 项结果`
+                        : `找到 ${evaluatedSearch.visibleItems.length} 项结果`}
+                    </span>
+                    {wordCountsLoading ? (
+                      <span className="text-[12px] text-[var(--tpr-muted)]">正在统计字数…</span>
+                    ) : null}
+                    <span className="tpr-font-mono-num text-[11.5px] text-[var(--tpr-muted)]">
+                      {Math.max(1, Math.round(search.tookMs))} ms · 全文索引
+                    </span>
+                  </>
+                )}
+              </div>
+
+              <fieldset className="tpr-seg-group m-0 border-0" aria-label="按作品类型筛选">
+                {(
+                  [
+                    { value: 'all', label: '全部' },
+                    { value: 'short', label: '短篇' },
+                    { value: 'series', label: '系列' },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.value}
+                    type="button"
+                    aria-pressed={syncedWorkType === item.value}
+                    onClick={() => handleWorkTypeChange(item.value)}
+                    className={`tpr-seg-btn ${syncedWorkType === item.value ? 'is-active' : ''}`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </fieldset>
             </div>
 
-            <fieldset className="tpr-seg-group border-0" aria-label="切换结果视图">
-              <button
-                type="button"
-                aria-pressed={viewMode === 'list'}
-                onClick={() => setViewMode('list')}
-                className={`tpr-seg-btn flex items-center gap-1.5 ${viewMode === 'list' ? 'is-active' : ''}`}
-              >
+            {/* Right: Quiet Blocked Notice + Word Count + Sort + View Switcher */}
+            <div className="flex flex-wrap items-center gap-2.5">
+              {evaluatedSearch.blockedCount > 0 || blocklist.tags.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    showToast({
+                      message:
+                        evaluatedSearch.blockedCount > 0
+                          ? `当前屏蔽与 R18 规则已${displayMode === 'hide' ? '隐藏' : '折叠'} ${evaluatedSearch.blockedCount} 项结果（含 ${evaluatedSearch.blockedByR18Count} 项 R18）。`
+                          : `全局屏蔽列表已生效（共 ${blocklist.tags.length} 个屏蔽标签）。`,
+                      linkTo: '/settings',
+                      linkLabel: '管理屏蔽',
+                    })
+                  }
+                  className="inline-flex h-[32px] items-center gap-1.5 rounded-lg border border-[var(--tpr-border-soft)] bg-[var(--tpr-surface-warm)] px-2.5 text-[12px] text-[var(--tpr-muted)] transition-colors hover:border-[var(--tpr-border)] hover:text-[var(--tpr-fg-2)]"
+                  title="点击查看屏蔽与 R18 过滤说明"
+                >
+                  <svg
+                    className="h-[13px] w-[13px] text-[var(--tpr-muted)]"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
+                    <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
+                    <line x1="1" y1="1" x2="23" y2="23" />
+                  </svg>
+                  <span>
+                    {evaluatedSearch.blockedCount > 0
+                      ? `${evaluatedSearch.blockedCount} 项${displayMode === 'hide' ? '已隐藏' : '处于屏蔽状态'}${evaluatedSearch.blockedByR18Count > 0 ? `（含 ${evaluatedSearch.blockedByR18Count} 项 R18）` : ''}`
+                      : `已启用屏蔽列表（${blocklist.tags.length} 个标签）`}
+                  </span>
+                </button>
+              ) : null}
+
+              <div className="relative inline-flex items-center">
+                <label htmlFor="tpr-search-word-range" className="sr-only">
+                  按字数区间筛选
+                </label>
+                <select
+                  id="tpr-search-word-range"
+                  value={wordCountRange}
+                  onChange={(event) => setWordCountRange(event.target.value as WordCountRange)}
+                  className="tpr-paper-select-sm"
+                >
+                  {WORD_COUNT_RANGES.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
                 <svg
-                  className="h-3.5 w-3.5"
+                  className="pointer-events-none absolute right-2.5 h-[13px] w-[13px] text-[var(--tpr-muted)]"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
-                  strokeWidth="1.85"
+                  strokeWidth="2"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   aria-hidden="true"
                 >
-                  <line x1="8" y1="6" x2="21" y2="6" />
-                  <line x1="8" y1="12" x2="21" y2="12" />
-                  <line x1="8" y1="18" x2="21" y2="18" />
-                  <circle cx="4" cy="6" r="1" />
-                  <circle cx="4" cy="12" r="1" />
-                  <circle cx="4" cy="18" r="1" />
+                  <polyline points="6 9 12 15 18 9" />
                 </svg>
-                <span>列表</span>
-              </button>
-              <button
-                type="button"
-                aria-pressed={viewMode === 'grid'}
-                onClick={() => setViewMode('grid')}
-                className={`tpr-seg-btn flex items-center gap-1.5 ${viewMode === 'grid' ? 'is-active' : ''}`}
-              >
+              </div>
+
+              <div className="relative inline-flex items-center">
+                <label htmlFor="tpr-search-sort-select" className="sr-only">
+                  排序方式
+                </label>
+                <select
+                  id="tpr-search-sort-select"
+                  value={sortBy}
+                  onChange={(event) => setSortBy(event.target.value as SearchSortOption)}
+                  className="tpr-paper-select-sm"
+                >
+                  <option value="relevance">按相关度排序</option>
+                  <option value="updated">按最近更新</option>
+                  <option value="words-asc">字数从少到多</option>
+                  <option value="words-desc">字数从多到少</option>
+                </select>
                 <svg
-                  className="h-3.5 w-3.5"
+                  className="pointer-events-none absolute right-2.5 h-[13px] w-[13px] text-[var(--tpr-muted)]"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
-                  strokeWidth="1.85"
+                  strokeWidth="2"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   aria-hidden="true"
                 >
-                  <rect x="3" y="3" width="7.5" height="7.5" rx="1.5" />
-                  <rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5" />
-                  <rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5" />
-                  <rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5" />
+                  <polyline points="6 9 12 15 18 9" />
                 </svg>
-                <span>网格</span>
-              </button>
-            </fieldset>
+              </div>
+
+              <fieldset className="tpr-seg-group border-0" aria-label="切换结果视图">
+                <button
+                  type="button"
+                  aria-pressed={viewMode === 'list'}
+                  onClick={() => setViewMode('list')}
+                  className={`tpr-seg-btn flex items-center gap-1.5 ${
+                    viewMode === 'list' ? 'is-active' : ''
+                  }`}
+                >
+                  <svg
+                    className="h-3.5 w-3.5"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.85"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <line x1="8" y1="6" x2="21" y2="6" />
+                    <line x1="8" y1="12" x2="21" y2="12" />
+                    <line x1="8" y1="18" x2="21" y2="18" />
+                    <circle cx="4" cy="6" r="1" />
+                    <circle cx="4" cy="12" r="1" />
+                    <circle cx="4" cy="18" r="1" />
+                  </svg>
+                  <span>列表</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={viewMode === 'grid'}
+                  onClick={() => setViewMode('grid')}
+                  className={`tpr-seg-btn flex items-center gap-1.5 ${
+                    viewMode === 'grid' ? 'is-active' : ''
+                  }`}
+                >
+                  <svg
+                    className="h-3.5 w-3.5"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.85"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <rect x="3" y="3" width="7.5" height="7.5" rx="1.5" />
+                    <rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5" />
+                    <rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5" />
+                    <rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5" />
+                  </svg>
+                  <span>网格</span>
+                </button>
+              </fieldset>
+            </div>
           </div>
 
           {showDelayedResultSkeleton ? (
             <SearchResultsSkeleton viewMode={viewMode} count={3} />
-          ) : (
+          ) : search.status === 'done' && sortedItems.length === 0 ? (
+            evaluatedSearch.visibleItems.length === 0 &&
+            displayMode === 'hide' &&
+            evaluatedSearch.blockedCount > 0 ? (
+              <BlockedHiddenEmptyState
+                blockedCount={evaluatedSearch.blockedCount}
+                blockedByR18Count={evaluatedSearch.blockedByR18Count}
+                onTempShowPlaceholder={() => setDisplayModeOverride('placeholder')}
+              />
+            ) : evaluatedSearch.visibleItems.length > 0 && wordCountRange !== 'all' ? (
+              <div className="tpr-paper-card flex flex-col items-center gap-3 px-6 py-10 text-center">
+                <p className="m-0 text-[14px] text-[var(--tpr-muted)]">
+                  当前字数区间下没有符合条件的检索结果。
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setWordCountRange('all')}
+                  className="tpr-btn-secondary-accent min-h-[34px] px-3.5 text-[12.5px]"
+                >
+                  清除字数筛选
+                </button>
+              </div>
+            ) : (
+              /* ==================== 状态三：无匹配空状态（居中留白、无外框） ==================== */
+              <div className="flex flex-col items-center gap-3.5 px-4 py-16 text-center">
+                <div className="flex max-w-[440px] flex-col gap-1.5">
+                  <h2
+                    ref={emptyTitleRef}
+                    className="tpr-font-display m-0 text-[20px] font-bold text-[var(--tpr-fg)]"
+                  >
+                    {missingPerson ? '没有找到这位作者/译者' : '未找到同时满足全部条件的作品'}
+                  </h2>
+                  <p className="m-0 text-[13.5px] leading-relaxed text-[var(--tpr-muted)]">
+                    {missingPerson
+                      ? `「${search.query.trim()}」不是库里的${search.filter === 'author' ? '作者' : '译者'}名字。可以改用完整名字，或切到「全部」按内容搜索。`
+                      : '当前筛选条件按「同时包含（交集）」匹配，条件组合过严或临时排除过多时可能返回 0 项结果。'}
+                  </p>
+                </div>
+                <div className="mt-2 flex flex-wrap items-center justify-center gap-2.5">
+                  {activeFilters.length > 0 || tempExcludedTags.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={handleRelaxFilters}
+                      className="tpr-btn-secondary-accent min-h-[36px] px-4 text-[13px]"
+                    >
+                      移除部分筛选条件
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={resetSearch}
+                    className="tpr-btn-primary min-h-[36px] px-4 text-[13px]"
+                  >
+                    重置搜索
+                  </button>
+                </div>
+              </div>
+            )
+          ) : sortedItems.length > 0 ? (
             <div
               className={resultsEntering ? 'tpr-search-results-entering' : undefined}
               onAnimationEnd={(event) => {
@@ -853,69 +1727,57 @@ export function SearchPage() {
               }}
             >
               <SearchResults
-                items={search.items}
+                items={sortedItems}
                 snapshot={snapshot}
                 viewMode={viewMode}
+                query={search.query}
+                activeFilters={activeFilters}
+                onToggleFilter={handleToggleFilter}
                 onPersonSelect={selectPerson}
+                blockStatusByKey={evaluatedSearch.statusByKey}
               />
             </div>
-          )}
+          ) : null}
         </section>
       ) : null}
 
-      {/* ==================== 状态三：无匹配空状态 ==================== */}
-      {!showDelayedResultSkeleton &&
-      libraryStatus === 'ready' &&
-      search.status === 'done' &&
-      search.total === 0 ? (
-        <div className="tpr-paper-card flex flex-col items-center gap-4 px-6 py-12 text-center">
-          <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-[var(--tpr-border)] bg-[var(--tpr-surface-warm)] text-[var(--tpr-muted)]">
-            <svg
-              className="h-5 w-5"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.65"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
+      {/* 自定义常用标签原生 <dialog> 弹窗 */}
+      <CustomQuickTagsDialog
+        open={customDialogState.open}
+        kind={customDialogState.kind}
+        initialSelected={
+          customDialogState.kind === 'character' ? resolvedCharQuick.names : resolvedPlotQuick.names
+        }
+        defaultNames={customDialogState.kind === 'character' ? defaultCharNames : defaultPlotNames}
+        tags={allowedTags}
+        tagCounts={tagCounts}
+        blockedTagIds={blockedTagIds}
+        blockedTagNames={blockedTagNames}
+        onSave={handleSaveCustomQuickTags}
+        onClose={handleCloseCustomDialog}
+      />
+
+      {/* 轻量实色 Toast（冲突提示 / 屏蔽说明） */}
+      {toast ? (
+        <div className="tpr-search-toast" role="status" aria-live="polite">
+          <span>{toast.message}</span>
+          {toast.linkTo && toast.linkLabel ? (
+            <Link
+              to={toast.linkTo}
+              className="shrink-0 font-semibold underline underline-offset-2"
+              onClick={() => setToast(null)}
             >
-              <circle cx="11" cy="11" r="7.5" />
-              <path d="M20 20l-3.8-3.8" />
-              <line x1="8.5" y1="11" x2="13.5" y2="11" />
-            </svg>
-          </div>
-          <div className="flex max-w-[460px] flex-col gap-1.5">
-            <h2
-              ref={emptyTitleRef}
-              className="tpr-font-display m-0 text-[20px] font-bold text-[var(--tpr-fg)]"
-            >
-              {missingPerson ? '没有找到这位作者/译者' : '未找到同时满足全部条件的作品'}
-            </h2>
-            <p className="m-0 text-[13.5px] leading-relaxed text-[var(--tpr-muted)]">
-              {missingPerson
-                ? `「${search.query.trim()}」不是库里的${search.filter === 'author' ? '作者' : '译者'}名字。可以改用完整名字，或切到「全部」按内容搜索。`
-                : '当前筛选条件按「同时包含（交集）」匹配，条件组合过严时可能返回 0 项结果。您可以减少标签，或重置后重新检索。'}
-            </p>
-          </div>
-          <div className="mt-1 flex flex-wrap items-center justify-center gap-2.5">
-            {search.tags.length > 0 ? (
-              <button
-                type="button"
-                onClick={() => changeTags([])}
-                className="tpr-btn-secondary-accent min-h-[36px] px-4 text-[13px]"
-              >
-                清除已选标签
-              </button>
-            ) : null}
-            <button
-              type="button"
-              onClick={resetSearch}
-              className="tpr-btn-primary min-h-[36px] px-4 text-[13px]"
-            >
-              重置搜索
-            </button>
-          </div>
+              {toast.linkLabel}
+            </Link>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            aria-label="关闭提示"
+            className="ml-1 border-0 bg-transparent p-0 text-current opacity-75 hover:opacity-100"
+          >
+            ×
+          </button>
         </div>
       ) : null}
     </div>

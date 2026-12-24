@@ -12,6 +12,16 @@ import {
 } from './export.js';
 import type { ImportOutcome } from './import.js';
 import { importDatabaseFromBytes, importDatabaseFromPath } from './import.js';
+import {
+  EMPTY_LOCAL_EDIT_STATE,
+  hasUnexportedLocalEdits,
+  type LocalEditState,
+  readLocalEditState,
+  recordFullExport,
+  recordFullImport,
+  recordLocalEdit,
+  writeLocalEditState,
+} from './local-edit-state.js';
 import { ensureLocalDatabase } from './migrate.js';
 import { computeCounts } from './normalize.js';
 import { type DBSnapshot, toSnapshot } from './snapshot.js';
@@ -122,16 +132,40 @@ export interface Library {
    * 不改变 databaseId、目录结构或任何实体数据。
    */
   rename(name: string): Promise<void>;
+  /** 当前本地书库的编辑/导出/导入时间戳元数据（持久化在本机 user 目录）。 */
+  localEditState(): LocalEditState;
+  /** 是否存在尚未全库导出的本地编辑改动。 */
+  hasUnexportedLocalEdits(): boolean;
+  /** 订阅本地编辑状态变更（编辑、全库导出、整库导入、恢复书库时触发）。 */
+  subscribeLocalEditState(listener: () => void): () => void;
+}
+
+export interface LibraryOptions {
+  /** 可注入时钟（测试用），默认 `() => new Date().toISOString()`。 */
+  readonly now?: () => string;
 }
 
 /**
  * 库服务：把 disk 上的 workspace 目录当作唯一真相（design §9.1）。
  * 导入完成后一律重新从磁盘读，这样"导入 → 重启 → 数据还在"天然被覆盖。
  */
-export function createLibrary(platform: Platform): Library {
+export function createLibrary(platform: Platform, options?: LibraryOptions): Library {
+  const now = options?.now ?? (() => new Date().toISOString());
   let loaded: LoadedDatabase | null = null;
   let revision = 0;
   let writeQueue: Promise<void> = Promise.resolve();
+  let editState: LocalEditState = EMPTY_LOCAL_EDIT_STATE;
+  const editStateListeners = new Set<() => void>();
+
+  function notifyEditState(): void {
+    for (const listener of editStateListeners) listener();
+  }
+
+  async function updateEditState(databaseId: string, next: LocalEditState): Promise<void> {
+    editState = next;
+    await writeLocalEditState(platform, databaseId, next);
+    notifyEditState();
+  }
 
   const wordCountCache = new Map<string, number>();
   let wordCountGeneration = 0;
@@ -213,8 +247,10 @@ export function createLibrary(platform: Platform): Library {
       db,
       contents: createContentStore(platform, dbPath),
     };
+    editState = await readLocalEditState(platform, databaseId);
     invalidateWordCount();
     revision += 1;
+    notifyEditState();
     return loaded;
   }
 
@@ -240,6 +276,7 @@ export function createLibrary(platform: Platform): Library {
     await saveDatabase(platform, current.dir, current.db, draft);
 
     adopt(current, draft);
+    await updateEditState(current.databaseId, recordLocalEdit(editState, now()));
   }
 
   /** 落盘成功后把内存态换成新库（persist 与 withTransaction 共用）。 */
@@ -309,6 +346,7 @@ export function createLibrary(platform: Platform): Library {
     // bulkWrite 是单个事务（见 ISql 文档）：正文行、图片 BLOB 与回执要么全成、要么全无。
     await platform.sql.bulkWrite(dbPath, statements);
     adopt(current, next);
+    await updateEditState(current.databaseId, recordLocalEdit(editState, now()));
     return write.result;
   }
 
@@ -343,32 +381,32 @@ export function createLibrary(platform: Platform): Library {
 
     async importBytes(bytes: Uint8Array, opts?: ProgressOptions): Promise<ImportOutcome> {
       const outcome = await importDatabaseFromBytes(platform, bytes, opts);
-      await loadFrom(
-        workspacePath(platform, outcome.snapshot.manifest.databaseId),
-        outcome.snapshot.manifest.databaseId,
-        outcome.db,
-      );
+      const databaseId = outcome.snapshot.manifest.databaseId;
+      await loadFrom(workspacePath(platform, databaseId), databaseId, outcome.db);
+      await updateEditState(databaseId, recordFullImport(editState, now()));
       return outcome;
     },
 
     async importZip(zipPath: string, opts?: ProgressOptions): Promise<ImportOutcome> {
       const outcome = await importDatabaseFromPath(platform, zipPath, opts);
-      await loadFrom(
-        workspacePath(platform, outcome.snapshot.manifest.databaseId),
-        outcome.snapshot.manifest.databaseId,
-        outcome.db,
-      );
+      const databaseId = outcome.snapshot.manifest.databaseId;
+      await loadFrom(workspacePath(platform, databaseId), databaseId, outcome.db);
+      await updateEditState(databaseId, recordFullImport(editState, now()));
       return outcome;
     },
 
     async export(selection: ExportSelection, opts?: ProgressOptions): Promise<ExportResult> {
       if (!loaded) throw new Error('尚未打开数据库，无法导出');
-      return exportDatabase(
+      const result = await exportDatabase(
         platform,
         { dir: loaded.dir, db: loaded.db, contents: loaded.contents },
         selection,
         opts,
       );
+      if ('all' in selection && selection.all) {
+        await updateEditState(loaded.databaseId, recordFullExport(editState, now()));
+      }
+      return result;
     },
 
     async exportToPath(
@@ -377,13 +415,17 @@ export function createLibrary(platform: Platform): Library {
       opts?: ProgressOptions,
     ): Promise<ExportSummary> {
       if (!loaded) throw new Error('尚未打开数据库，无法导出');
-      return exportDatabaseToPath(
+      const summary = await exportDatabaseToPath(
         platform,
         { dir: loaded.dir, db: loaded.db, contents: loaded.contents },
         selection,
         targetPath,
         opts,
       );
+      if ('all' in selection && selection.all) {
+        await updateEditState(loaded.databaseId, recordFullExport(editState, now()));
+      }
+      return summary;
     },
 
     async readContent(articleId: string): Promise<string> {
@@ -408,6 +450,7 @@ export function createLibrary(platform: Platform): Library {
       await loaded.contents.write(articleId, markdown);
       invalidateWordCount(articleId);
       revision += 1;
+      await updateEditState(loaded.databaseId, recordLocalEdit(editState, now()));
     },
 
     get revision() {
@@ -434,6 +477,17 @@ export function createLibrary(platform: Platform): Library {
       await enqueueEdit((draft) => {
         draft.manifest.name = trimmed;
       });
+    },
+
+    localEditState: () => editState,
+
+    hasUnexportedLocalEdits: () => hasUnexportedLocalEdits(editState),
+
+    subscribeLocalEditState(listener) {
+      editStateListeners.add(listener);
+      return () => {
+        editStateListeners.delete(listener);
+      };
     },
   };
 }

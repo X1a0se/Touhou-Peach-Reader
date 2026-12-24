@@ -10,7 +10,7 @@ import { ioFor } from '../src/db/workspace.js';
 import { serializeDatabase, writeDatabaseDir } from '../src/db/write.js';
 import { buildSearchIndex } from '../src/search/build.js';
 import { createSearchEngine } from '../src/search/engine.js';
-import { parseQuery } from '../src/search/parse-query.js';
+import { isEmptyQuery, parseQuery } from '../src/search/parse-query.js';
 import { buildSnippets, flattenSnippet } from '../src/search/snippet.js';
 import { bigramsOnly, tokenizeZh } from '../src/search/tokenize.js';
 
@@ -113,6 +113,21 @@ describe('parseQuery', () => {
       expect(parsed.virtualTags).toEqual([]);
       expect(parsed.tagNames).toHaveLength(1);
     }
+  });
+
+  it('解析 -#标签名 与 -#虚拟标签，且不误伤普通连字符词', () => {
+    const parsed = parseQuery('魔理沙 -#红魔馆 －＃R18 -#已完结 reimu-marisa -foo -#');
+    expect(parsed.terms).toEqual(['魔理沙', 'reimu-marisa', '-foo']);
+    expect(parsed.tagNames).toEqual([]);
+    expect(parsed.excludeTagNames).toEqual(['红魔馆', 'r18']);
+    expect(parsed.excludeVirtualTags).toEqual(['v:completed']);
+    expect(isEmptyQuery(parsed)).toBe(false);
+  });
+
+  it('仅含 -#标签名 的查询不视为空查询', () => {
+    const parsed = parseQuery('-#红魔馆');
+    expect(parsed.excludeTagNames).toEqual(['红魔馆']);
+    expect(isEmptyQuery(parsed)).toBe(false);
   });
 });
 
@@ -253,6 +268,32 @@ describe('search 多标签（Goal 25）', () => {
     const unrelated = engine.search('红魔馆', { excludeTagIds: [character.id] });
     expect(unrelated.length).toBeGreaterThan(0);
     expect(unrelated.every((hit) => !excluded.has(hit.id))).toBe(true);
+  });
+
+  it('查询串中的 -#标签名 仅在本次查询临时排除，并与全局 excludeTags 合并生效', async () => {
+    const { engine, entry, short, series } = await buildFixture();
+
+    const hits = engine.search('魔理沙 -#红魔馆');
+    expect(hits.some((hit) => hit.id === entry.id)).toBe(false);
+    expect(hits.some((hit) => hit.id === short.id)).toBe(true);
+    expect(hits.some((hit) => hit.id === series.id)).toBe(true);
+
+    // 不修改调用方传入的全局 excludeTags 数组
+    const globalExclude = ['不存在的标签'];
+    const merged = engine.search('魔理沙 -#红魔馆', { excludeTags: globalExclude });
+    expect(merged.some((hit) => hit.id === entry.id)).toBe(false);
+    expect(merged.some((hit) => hit.id === short.id)).toBe(true);
+    expect(globalExclude).toEqual(['不存在的标签']);
+
+    // 支持 -#已完结 排除虚拟标签
+    const excludeCompleted = engine.search('魔理沙 -#已完结');
+    expect(excludeCompleted.some((hit) => hit.id === series.id)).toBe(false);
+    expect(excludeCompleted.some((hit) => hit.id === short.id)).toBe(true);
+
+    // 仅输入 -#标签名 也能召回未命中排除标签的作品
+    const excludeOnly = engine.search('-#红魔馆');
+    expect(excludeOnly.some((hit) => hit.id === entry.id)).toBe(false);
+    expect(excludeOnly.some((hit) => hit.id === short.id)).toBe(true);
   });
 });
 

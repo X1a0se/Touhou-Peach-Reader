@@ -54,6 +54,8 @@ export interface SearchResponse {
   people: PersonMatch[];
   /** 建索引时读不到正文的篇数（只用于日志/诊断） */
   missingContent: number;
+  /** 本次检索被全局屏蔽列表隐藏的候选数量（非破坏性可选字段） */
+  blockedCount?: number;
 }
 
 export interface SearchService {
@@ -67,6 +69,11 @@ export interface SearchService {
       tags?: readonly string[];
       excludeTags?: readonly string[];
       excludeTagIds?: readonly string[];
+      blockedTags?: readonly string[];
+      blockedTagIds?: readonly string[];
+      authorIds?: readonly string[];
+      translatorIds?: readonly string[];
+      allowExcludeOnly?: boolean;
     },
   ): Promise<SearchResponse>;
   /** 强制下次搜索重建索引（导入/编辑后调用）。 */
@@ -217,12 +224,25 @@ export function createSearchService(library: Library): SearchService {
       tags?: readonly string[];
       excludeTags?: readonly string[];
       excludeTagIds?: readonly string[];
+      blockedTags?: readonly string[];
+      blockedTagIds?: readonly string[];
+      authorIds?: readonly string[];
+      translatorIds?: readonly string[];
+      allowExcludeOnly?: boolean;
     } = {},
   ): Promise<SearchResponse> => {
     await ready();
     const snap = snapshot;
     if (!snap || !engine) {
-      return { items: [], total: 0, tookMs: 0, indexSize: 0, missingContent: 0, people: [] };
+      return {
+        items: [],
+        total: 0,
+        tookMs: 0,
+        indexSize: 0,
+        missingContent: 0,
+        people: [],
+        blockedCount: 0,
+      };
     }
 
     const started = performance.now();
@@ -230,6 +250,8 @@ export function createSearchService(library: Library): SearchService {
     const filter = opts.filter ?? 'all';
     const role: PersonRole | 'any' =
       filter === 'author' ? 'author' : filter === 'translator' ? 'translator' : 'any';
+    const hasExplicitCreators =
+      (opts.authorIds?.length ?? 0) > 0 || (opts.translatorIds?.length ?? 0) > 0;
     // 角色/情节筛选是标签检索，不能把同名作者误当成筛选条件。
     const peopleEnabled = filter !== 'tag-character' && filter !== 'tag-plot';
     let people: PersonMatch[] = peopleEnabled ? resolvePeopleByName(snap, query) : [];
@@ -239,7 +261,7 @@ export function createSearchService(library: Library): SearchService {
     if (role !== 'any') {
       people = people.filter((person) => person.roles.includes(role));
     }
-    if (role !== 'any' && people.length === 0) {
+    if (role !== 'any' && people.length === 0 && !hasExplicitCreators) {
       return {
         items: [],
         total: 0,
@@ -247,8 +269,10 @@ export function createSearchService(library: Library): SearchService {
         indexSize: engine.size,
         missingContent,
         people: [],
+        blockedCount: 0,
       };
     }
+    let blockedCount = 0;
     const searchOptions = {
       ...(opts.filter ? { filter: opts.filter } : {}),
       ...(people.length > 0 ? { people: { ids: people.map((person) => person.id), role } } : {}),
@@ -257,6 +281,18 @@ export function createSearchService(library: Library): SearchService {
       ...(opts.excludeTagIds && opts.excludeTagIds.length > 0
         ? { excludeTagIds: opts.excludeTagIds }
         : {}),
+      ...(opts.blockedTags && opts.blockedTags.length > 0 ? { blockedTags: opts.blockedTags } : {}),
+      ...(opts.blockedTagIds && opts.blockedTagIds.length > 0
+        ? { blockedTagIds: opts.blockedTagIds }
+        : {}),
+      ...(opts.authorIds && opts.authorIds.length > 0 ? { authorIds: opts.authorIds } : {}),
+      ...(opts.translatorIds && opts.translatorIds.length > 0
+        ? { translatorIds: opts.translatorIds }
+        : {}),
+      ...(opts.allowExcludeOnly ? { allowExcludeOnly: true } : {}),
+      onBlockedCount: (count: number) => {
+        blockedCount = count;
+      },
       limit,
     };
     const hits = engine.search(query, searchOptions);
@@ -322,7 +358,9 @@ export function createSearchService(library: Library): SearchService {
         updatedAt:
           hit.kind === 'article'
             ? (snap.maps.articles.get(hit.id)?.updatedAt ?? snap.manifest.updatedAt)
-            : snap.manifest.updatedAt,
+            : hit.kind === 'series'
+              ? (snap.maps.series.get(hit.id)?.updatedAt ?? snap.manifest.updatedAt)
+              : snap.manifest.updatedAt,
         score: hit.score,
         matchedFields: hit.matchedFields,
         badges: badgesFor(hit, snap),
@@ -339,6 +377,7 @@ export function createSearchService(library: Library): SearchService {
       indexSize: engine.size,
       missingContent,
       people,
+      blockedCount,
     };
   };
 

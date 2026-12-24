@@ -1,15 +1,31 @@
 import {
   type ArticleListRow,
+  type BlockedDisplayMode,
   type DBSnapshot,
+  evaluateWorkBlockStatus,
+  filterByWordCountRange,
   groupArticlesBySeries,
   hasR18PlotTag,
+  partitionBlockedWorks,
   resolveTags,
+  sortByWordCount,
+  sumWordCounts,
+  WORD_COUNT_RANGES,
+  type WorkBlockStatus,
+  type WordCountRange,
 } from '@tpr/core';
 import type { ArticleMeta } from '@tpr/schema';
-import { useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router';
+import { useBlocklist } from '../blocklist/BlocklistProvider.js';
 import { DelayedSkeleton } from '../components/motion/PaperSkeletons.js';
 import { WordCount } from '../components/WordCount.js';
+import {
+  BlockedHiddenEmptyState,
+  BlockedWorkCard,
+  BlockedWorkCompactRow,
+  TempExpandedBanner,
+} from '../components/work/BlockedWorkState.js';
 import { BookCover } from '../components/work/BookCover.js';
 import { DualTagList } from '../components/work/DualTagList.js';
 import { FavButton } from '../components/work/FavButton.js';
@@ -24,13 +40,26 @@ import { R18Summary } from '../components/work/R18Summary.js';
 import { WorkStatusBadge } from '../components/work/WorkStatusBadge.js';
 import { useServices } from '../context.js';
 import { useFavorites } from '../favorites/FavoritesProvider.js';
+import {
+  clampPage,
+  computeTotalPages,
+  loadArticlesSessionState,
+  loadArticlesViewMode,
+  type PageSize,
+  type ProgressFilter,
+  parsePageSize,
+  resolveArticlesState,
+  type SortMode,
+  type StatusFilter,
+  saveArticlesSessionState,
+  saveArticlesViewMode,
+  serializeArticlesSearchParams,
+  type ViewMode,
+} from '../library/articlesState.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
+import { useWordCounts } from '../library/useWordCounts.js';
 import { useReading } from '../reading/ReadingProvider.js';
-
-type StatusFilter = 'all' | 'short' | 'ongoing' | 'completed';
-type ProgressFilter = 'all' | 'unread' | 'reading' | 'done';
-type SortMode = 'updated' | 'recent' | 'title-asc';
-type ViewMode = 'card' | 'list';
+import { useSettingsContext } from '../settings/SettingsProvider.js';
 
 const STATUS_FILTERS: ReadonlyArray<{ value: StatusFilter; label: string }> = [
   { value: 'all', label: '全部' },
@@ -284,6 +313,9 @@ function LibrarySeriesGroup({
   viewMode,
   expanded,
   onToggle,
+  blockStatusByArticleId,
+  tempExpandedIds,
+  onToggleTempExpand,
 }: {
   row: Extract<ArticleListRow, { kind: 'group' }>;
   snapshot: DBSnapshot;
@@ -291,6 +323,9 @@ function LibrarySeriesGroup({
   viewMode: ViewMode;
   expanded: boolean;
   onToggle(): void;
+  blockStatusByArticleId: ReadonlyMap<string, WorkBlockStatus>;
+  tempExpandedIds: ReadonlySet<string>;
+  onToggleTempExpand(key: string): void;
 }) {
   const services = useServices();
   const favorites = useFavorites();
@@ -385,27 +420,69 @@ function LibrarySeriesGroup({
         >
           {viewMode === 'card' ? (
             <div className="tpr-library-card-grid">
-              {row.items.map((item) => (
-                <LibraryArticleCard
-                  key={item.article.id}
-                  article={item.article}
-                  position={item.position}
-                  snapshot={snapshot}
-                  databaseDir={databaseDir}
-                />
-              ))}
+              {row.items.map((item) => {
+                const key = `article:${item.article.id}`;
+                const bs = blockStatusByArticleId.get(item.article.id);
+                if (bs?.blocked && !tempExpandedIds.has(key)) {
+                  return (
+                    <BlockedWorkCard
+                      key={item.article.id}
+                      title={item.article.title}
+                      blockStatus={bs}
+                      onExpandTemp={() => onToggleTempExpand(key)}
+                    />
+                  );
+                }
+                return (
+                  <div key={item.article.id} className="flex flex-col">
+                    {bs?.blocked ? (
+                      <TempExpandedBanner
+                        blockStatus={bs}
+                        onCollapse={() => onToggleTempExpand(key)}
+                      />
+                    ) : null}
+                    <LibraryArticleCard
+                      article={item.article}
+                      position={item.position}
+                      snapshot={snapshot}
+                      databaseDir={databaseDir}
+                    />
+                  </div>
+                );
+              })}
             </div>
           ) : (
             <div className="tpr-paper-card overflow-hidden">
-              {row.items.map((item) => (
-                <LibraryArticleListRow
-                  key={item.article.id}
-                  article={item.article}
-                  position={item.position}
-                  snapshot={snapshot}
-                  databaseDir={databaseDir}
-                />
-              ))}
+              {row.items.map((item) => {
+                const key = `article:${item.article.id}`;
+                const bs = blockStatusByArticleId.get(item.article.id);
+                if (bs?.blocked && !tempExpandedIds.has(key)) {
+                  return (
+                    <BlockedWorkCompactRow
+                      key={item.article.id}
+                      title={item.article.title}
+                      blockStatus={bs}
+                      onExpandTemp={() => onToggleTempExpand(key)}
+                    />
+                  );
+                }
+                return (
+                  <div key={item.article.id}>
+                    {bs?.blocked ? (
+                      <TempExpandedBanner
+                        blockStatus={bs}
+                        onCollapse={() => onToggleTempExpand(key)}
+                      />
+                    ) : null}
+                    <LibraryArticleListRow
+                      article={item.article}
+                      position={item.position}
+                      snapshot={snapshot}
+                      databaseDir={databaseDir}
+                    />
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
@@ -418,17 +495,71 @@ export function ArticlesPage() {
   const services = useServices();
   const { snapshot, status } = useLibraryContext();
   const reading = useReading();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const blocklist = useBlocklist();
+  const { settings } = useSettingsContext();
 
-  const [query, setQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
-  const [progressFilter, setProgressFilter] = useState<ProgressFilter>('all');
-  const [onlyTranslated, setOnlyTranslated] = useState(false);
-  const [showR18, setShowR18] = useState(true);
-  const [sortMode, setSortMode] = useState<SortMode>('updated');
-  const [viewMode, setViewMode] = useState<ViewMode>('card');
-  const [pageSize, setPageSize] = useState<number>(12);
-  const [page, setPage] = useState<number>(1);
-  const [expandedSeries, setExpandedSeries] = useState<ReadonlySet<string>>(() => new Set());
+  const databaseId = snapshot?.manifest.databaseId;
+
+  const [initialState] = useState(() =>
+    resolveArticlesState(searchParams, loadArticlesSessionState(databaseId)),
+  );
+  const [hydratedDbId, setHydratedDbId] = useState<string | undefined>(databaseId);
+
+  const [query, setQuery] = useState(initialState.query);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>(initialState.statusFilter);
+  const [progressFilter, setProgressFilter] = useState<ProgressFilter>(initialState.progressFilter);
+  const [wordCountRange, setWordCountRange] = useState<WordCountRange>(initialState.wordCountRange);
+  const [onlyTranslated, setOnlyTranslated] = useState(initialState.onlyTranslated);
+  const [r18Override, setR18Override] = useState<boolean | null>(() =>
+    searchParams.has('r18') ? initialState.showR18 : null,
+  );
+  const [displayModeOverride, setDisplayModeOverride] = useState<BlockedDisplayMode | null>(null);
+  const [tempExpandedIds, setTempExpandedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [sortMode, setSortMode] = useState<SortMode>(initialState.sortMode);
+  const [viewMode, setViewMode] = useState<ViewMode>(() => loadArticlesViewMode());
+  const [pageSize, setPageSize] = useState<PageSize>(initialState.pageSize);
+  const [page, setPage] = useState<number>(initialState.page);
+  const [expandedSeries, setExpandedSeries] = useState<ReadonlySet<string>>(
+    () => new Set(initialState.expandedSeries),
+  );
+
+  // 冷启动等待数据库就绪后补做一次 sessionStorage 恢复；切换数据库时隔离各库展开态。
+  useEffect(() => {
+    if (!databaseId || hydratedDbId === databaseId) return;
+    const sessionState = loadArticlesSessionState(databaseId);
+    if (hydratedDbId === undefined) {
+      const resolved = resolveArticlesState(searchParams, sessionState);
+      setQuery(resolved.query);
+      setStatusFilter(resolved.statusFilter);
+      setProgressFilter(resolved.progressFilter);
+      setWordCountRange(resolved.wordCountRange);
+      setOnlyTranslated(resolved.onlyTranslated);
+      if (searchParams.has('r18')) {
+        setR18Override(resolved.showR18);
+      }
+      setSortMode(resolved.sortMode);
+      setPageSize(resolved.pageSize);
+      setPage(resolved.page);
+      setExpandedSeries(new Set(resolved.expandedSeries));
+    } else {
+      setExpandedSeries(new Set(sessionState?.expandedSeries ?? []));
+    }
+    setHydratedDbId(databaseId);
+  }, [databaseId, hydratedDbId, searchParams]);
+
+  const showR18 = r18Override ?? settings.showR18;
+  const isR18Overridden = r18Override !== null && r18Override !== settings.showR18;
+  const displayMode = displayModeOverride ?? settings.blockedDisplayMode;
+
+  const toggleTempExpand = (key: string): void => {
+    setTempExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
 
   const loaded = services.library.current();
   const databaseDir = loaded?.dir;
@@ -443,7 +574,7 @@ export function ArticlesPage() {
     };
   }, [snapshot]);
 
-  const articles = useMemo(() => {
+  const candidates = useMemo(() => {
     if (!snapshot) return [];
     const needle = query.trim().toLowerCase();
 
@@ -458,7 +589,6 @@ export function ArticlesPage() {
         return true;
       })
       .filter((article) => {
-        if (!showR18 && hasR18PlotTag(snapshot, article.plotTagIds)) return false;
         if (onlyTranslated && article.translatorIds.length === 0) return false;
         return true;
       })
@@ -499,32 +629,157 @@ export function ArticlesPage() {
           ? -1
           : a.id.localeCompare(b.id);
     });
-  }, [snapshot, query, statusFilter, progressFilter, onlyTranslated, showR18, sortMode, reading]);
+  }, [snapshot, query, statusFilter, progressFilter, onlyTranslated, sortMode, reading]);
 
-  const rows = useMemo(
+  const partitioned = useMemo(() => {
+    if (!snapshot) {
+      return {
+        visibleItems: [] as { item: ArticleMeta; blockStatus: WorkBlockStatus }[],
+        blockedCount: 0,
+        blockedByR18Count: 0,
+      };
+    }
+    return partitionBlockedWorks(candidates, snapshot, {
+      blockedTagIds: blocklist.idSet,
+      hideR18: !showR18,
+      displayMode,
+    });
+  }, [snapshot, candidates, blocklist.idSet, showR18, displayMode]);
+
+  const articles = useMemo(
+    () => partitioned.visibleItems.map((entry) => entry.item),
+    [partitioned.visibleItems],
+  );
+
+  const blockStatusByArticleId = useMemo(() => {
+    const map = new Map<string, WorkBlockStatus>();
+    for (const entry of partitioned.visibleItems) {
+      map.set(entry.item.id, entry.blockStatus);
+    }
+    return map;
+  }, [partitioned.visibleItems]);
+
+  const { blockedCount, blockedByR18Count } = partitioned;
+
+  const baseRows = useMemo(
     () => (snapshot ? groupArticlesBySeries(snapshot, articles) : []),
     [snapshot, articles],
   );
 
+  const needsWordCounts =
+    wordCountRange !== 'all' || sortMode === 'words-asc' || sortMode === 'words-desc';
+  const candidateArticleIds = useMemo(
+    () => (needsWordCounts ? articles.map((article) => article.id) : []),
+    [articles, needsWordCounts],
+  );
+  const { counts: wordCounts, loading: wordCountsLoading } = useWordCounts(
+    candidateArticleIds,
+    needsWordCounts,
+  );
+
+  const rows = useMemo(() => {
+    if (!needsWordCounts) return baseRows;
+    const rowWordCount = (row: ArticleListRow): number | undefined =>
+      row.kind === 'article'
+        ? wordCounts.get(row.item.article.id)
+        : sumWordCounts(
+            row.items.map((item) => item.article.id),
+            wordCounts,
+          );
+    const ranged =
+      wordCountRange === 'all' || wordCountsLoading
+        ? baseRows
+        : filterByWordCountRange(baseRows, wordCountRange, rowWordCount);
+    if (sortMode === 'words-asc') return sortByWordCount(ranged, 'asc', rowWordCount);
+    if (sortMode === 'words-desc') return sortByWordCount(ranged, 'desc', rowWordCount);
+    return ranged;
+  }, [baseRows, needsWordCounts, sortMode, wordCountRange, wordCounts, wordCountsLoading]);
+
+  const matchedArticleCount = useMemo(
+    () => rows.reduce((sum, row) => sum + (row.kind === 'article' ? 1 : row.items.length), 0),
+    [rows],
+  );
+
   const totalRows = rows.length;
-  const totalPages = pageSize >= 999 ? 1 : Math.max(1, Math.ceil(totalRows / pageSize));
-  const safePage = Math.min(page, totalPages);
+  const totalPages = computeTotalPages(totalRows, pageSize);
+  const safePage = clampPage(page, totalPages);
   const startIndex = pageSize >= 999 ? 0 : (safePage - 1) * pageSize;
   const visibleRows = pageSize >= 999 ? rows : rows.slice(startIndex, startIndex + pageSize);
+
+  // 数据库就绪或切换后，若当前页码超出合法范围则安全钳制到合法页码。
+  useEffect(() => {
+    if (status !== 'ready' || !snapshot) return;
+    if (page !== safePage) {
+      setPage(safePage);
+    }
+  }, [status, snapshot, page, safePage]);
+
+  const filterState = useMemo(
+    () => ({
+      query,
+      statusFilter,
+      progressFilter,
+      wordCountRange,
+      onlyTranslated,
+      showR18,
+      sortMode,
+      pageSize,
+      page: status === 'ready' && snapshot ? safePage : page,
+    }),
+    [
+      query,
+      statusFilter,
+      progressFilter,
+      wordCountRange,
+      onlyTranslated,
+      showR18,
+      sortMode,
+      pageSize,
+      page,
+      safePage,
+      status,
+      snapshot,
+    ],
+  );
+
+  // 将筛选与分页状态同步至 URL searchParams（replace: true），并按 databaseId 写入 sessionStorage。
+  useEffect(() => {
+    if (databaseId && hydratedDbId !== databaseId) return;
+
+    const nextParams = serializeArticlesSearchParams(filterState);
+    if (nextParams.toString() !== searchParams.toString()) {
+      setSearchParams(nextParams, { replace: true });
+    }
+
+    if (databaseId) {
+      saveArticlesSessionState(databaseId, {
+        ...filterState,
+        expandedSeries: Array.from(expandedSeries),
+      });
+    }
+  }, [databaseId, hydratedDbId, filterState, expandedSeries, searchParams, setSearchParams]);
+
+  const changeViewMode = (mode: ViewMode): void => {
+    setViewMode(mode);
+    saveArticlesViewMode(mode);
+  };
 
   const hasActiveFilters =
     query.trim().length > 0 ||
     statusFilter !== 'all' ||
     progressFilter !== 'all' ||
+    wordCountRange !== 'all' ||
     onlyTranslated ||
-    !showR18;
+    isR18Overridden;
 
   const resetFilters = () => {
     setQuery('');
     setStatusFilter('all');
     setProgressFilter('all');
+    setWordCountRange('all');
     setOnlyTranslated(false);
-    setShowR18(true);
+    setR18Override(null);
+    setDisplayModeOverride(null);
     setPage(1);
   };
 
@@ -553,13 +808,26 @@ export function ArticlesPage() {
               文章库
             </h1>
             <span className="tpr-font-mono-num rounded-md border border-[var(--tpr-border-soft)] bg-[var(--tpr-surface-warm)] px-2 py-0.5 text-[12.5px] text-[var(--tpr-fg-2)]">
-              命中 {articles.length} 篇
+              命中 {matchedArticleCount} 篇
             </span>
+            {wordCountsLoading ? (
+              <span className="text-[12px] text-[var(--tpr-muted)]">正在统计字数…</span>
+            ) : null}
           </div>
-          <p className="tpr-font-mono-num mt-1.5 mb-0 text-[13.5px] text-[var(--tpr-muted)]">
-            共 {stats.total} 篇馆藏 · 短篇 {stats.shorts} · 系列 {stats.seriesCount}（同系列 ≥2
-            篇自动折叠）
-          </p>
+          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[13.5px] text-[var(--tpr-muted)]">
+            <span className="tpr-font-mono-num">
+              共 {stats.total} 篇馆藏 · 短篇 {stats.shorts} · 系列 {stats.seriesCount}（同系列 ≥2
+              篇自动折叠）
+            </span>
+            {blockedCount > 0 ? (
+              <span className="tpr-stats-chip-blocked">
+                <span>
+                  {blockedCount} 篇{displayMode === 'hide' ? '已彻底隐藏' : '处于屏蔽状态'}（含{' '}
+                  {blockedByR18Count} 篇 R18）
+                </span>
+              </span>
+            ) : null}
+          </div>
         </div>
 
         {/* Sort & View Switcher */}
@@ -581,6 +849,8 @@ export function ArticlesPage() {
               <option value="updated">按最近更新</option>
               <option value="recent">按最近阅读</option>
               <option value="title-asc">按题名排序</option>
+              <option value="words-asc">按字数从少到多</option>
+              <option value="words-desc">按字数从多到少</option>
             </select>
             <svg
               className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-[var(--tpr-muted)]"
@@ -601,7 +871,7 @@ export function ArticlesPage() {
               type="button"
               role="tab"
               aria-selected={viewMode === 'card'}
-              onClick={() => setViewMode('card')}
+              onClick={() => changeViewMode('card')}
               className={`tpr-seg-btn flex items-center gap-1.5 ${viewMode === 'card' ? 'is-active' : ''}`}
               title="卡片视图"
             >
@@ -626,7 +896,7 @@ export function ArticlesPage() {
               type="button"
               role="tab"
               aria-selected={viewMode === 'list'}
-              onClick={() => setViewMode('list')}
+              onClick={() => changeViewMode('list')}
               className={`tpr-seg-btn flex items-center gap-1.5 ${viewMode === 'list' ? 'is-active' : ''}`}
               title="紧凑列表视图"
             >
@@ -746,6 +1016,28 @@ export function ArticlesPage() {
                 ))}
               </div>
             </div>
+            <div className="flex items-center gap-2">
+              <span className="whitespace-nowrap text-[12px] font-medium text-[var(--tpr-muted)]">
+                字数
+              </span>
+              <div className="tpr-seg-group" role="tablist" aria-label="按字数区间筛选">
+                {WORD_COUNT_RANGES.map((item) => (
+                  <button
+                    key={item.value}
+                    type="button"
+                    role="tab"
+                    aria-selected={wordCountRange === item.value}
+                    onClick={() => {
+                      setWordCountRange(item.value);
+                      setPage(1);
+                    }}
+                    className={`tpr-seg-btn ${wordCountRange === item.value ? 'is-active' : ''}`}
+                  >
+                    {item.value === 'all' ? '全部' : item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -766,14 +1058,23 @@ export function ArticlesPage() {
               type="button"
               aria-pressed={showR18}
               onClick={() => {
-                setShowR18((v) => !v);
+                const next = !showR18;
+                setR18Override(next === settings.showR18 ? null : next);
                 setPage(1);
               }}
               className={`tpr-filter-toggle ${showR18 ? 'is-active' : ''}`}
-              title="控制是否在列表中展示 R18 分级作品"
+              title={`全局设置：${settings.showR18 ? '默认显示 R18' : '默认隐藏 R18'}；点击可本次临时覆盖`}
             >
               <span className="tpr-filter-toggle-dot" aria-hidden="true" />
-              <span>显示 R18</span>
+              <span>
+                {isR18Overridden
+                  ? showR18
+                    ? '显示 R18（本次）'
+                    : '隐藏 R18（本次）'
+                  : showR18
+                    ? '显示 R18'
+                    : '隐藏 R18（全局）'}
+              </span>
             </button>
           </div>
         </div>
@@ -788,7 +1089,10 @@ export function ArticlesPage() {
                   <button
                     type="button"
                     aria-label="移除关键词筛选"
-                    onClick={() => setQuery('')}
+                    onClick={() => {
+                      setQuery('');
+                      setPage(1);
+                    }}
                     className="tpr-active-pill-remove"
                   >
                     ×
@@ -801,7 +1105,10 @@ export function ArticlesPage() {
                   <button
                     type="button"
                     aria-label="移除形态筛选"
-                    onClick={() => setStatusFilter('all')}
+                    onClick={() => {
+                      setStatusFilter('all');
+                      setPage(1);
+                    }}
                     className="tpr-active-pill-remove"
                   >
                     ×
@@ -816,7 +1123,25 @@ export function ArticlesPage() {
                   <button
                     type="button"
                     aria-label="移除进度筛选"
-                    onClick={() => setProgressFilter('all')}
+                    onClick={() => {
+                      setProgressFilter('all');
+                      setPage(1);
+                    }}
+                    className="tpr-active-pill-remove"
+                  >
+                    ×
+                  </button>
+                </span>
+              ) : null}
+              {wordCountRange !== 'all' ? (
+                <span className="tpr-active-pill">
+                  <span>
+                    字数：{WORD_COUNT_RANGES.find((f) => f.value === wordCountRange)?.label}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="移除字数筛选"
+                    onClick={() => setWordCountRange('all')}
                     className="tpr-active-pill-remove"
                   >
                     ×
@@ -829,20 +1154,26 @@ export function ArticlesPage() {
                   <button
                     type="button"
                     aria-label="移除仅看译文筛选"
-                    onClick={() => setOnlyTranslated(false)}
+                    onClick={() => {
+                      setOnlyTranslated(false);
+                      setPage(1);
+                    }}
                     className="tpr-active-pill-remove"
                   >
                     ×
                   </button>
                 </span>
               ) : null}
-              {!showR18 ? (
+              {isR18Overridden ? (
                 <span className="tpr-active-pill">
-                  <span>已隐藏 R18</span>
+                  <span>{showR18 ? '本次临时显示 R18' : '本次临时隐藏 R18'}</span>
                   <button
                     type="button"
-                    aria-label="恢复显示 R18"
-                    onClick={() => setShowR18(true)}
+                    aria-label="恢复全局 R18 设置"
+                    onClick={() => {
+                      setR18Override(null);
+                      setPage(1);
+                    }}
                     className="tpr-active-pill-remove"
                   >
                     ×
@@ -896,60 +1227,112 @@ export function ArticlesPage() {
         </div>
       ) : null}
 
-      {status === 'ready' && snapshot && articles.length === 0 ? (
-        <div className="tpr-paper-card flex flex-col items-center gap-3 p-10 text-center">
-          <div className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--tpr-border)] bg-[var(--tpr-surface-warm)] text-[var(--tpr-muted)]">
-            <svg
-              className="h-5 w-5"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.7"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
-              <line x1="9" y1="10" x2="15" y2="10" />
-            </svg>
+      {status === 'ready' && snapshot && rows.length === 0 ? (
+        articles.length === 0 && displayMode === 'hide' && blockedCount > 0 ? (
+          <BlockedHiddenEmptyState
+            blockedCount={blockedCount}
+            blockedByR18Count={blockedByR18Count}
+            onTempShowPlaceholder={() => setDisplayModeOverride('placeholder')}
+          />
+        ) : (
+          <div className="tpr-paper-card flex flex-col items-center gap-3 p-10 text-center">
+            <div className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--tpr-border)] bg-[var(--tpr-surface-warm)] text-[var(--tpr-muted)]">
+              <svg
+                className="h-5 w-5"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
+                <line x1="9" y1="10" x2="15" y2="10" />
+              </svg>
+            </div>
+            <div>
+              <h2 className="tpr-font-display m-0 text-[18px] font-bold text-[var(--tpr-fg)]">
+                {hasActiveFilters ? '未找到匹配的馆藏作品' : '这个数据库还没有文章'}
+              </h2>
+              <p className="mt-1 mb-0 text-[13.5px] text-[var(--tpr-muted)]">
+                {hasActiveFilters
+                  ? '当前筛选或过滤条件过严，没有符合全部条件的作品。'
+                  : '可以在内置编辑器里新建一篇短篇或系列。'}
+              </p>
+            </div>
+            {hasActiveFilters ? (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="tpr-btn-secondary-accent mt-1 min-h-[36px] px-4 text-[13px]"
+              >
+                重置全部筛选
+              </button>
+            ) : null}
           </div>
-          <div>
-            <h2 className="tpr-font-display m-0 text-[18px] font-bold text-[var(--tpr-fg)]">
-              {hasActiveFilters ? '未找到匹配的馆藏作品' : '这个数据库还没有文章'}
-            </h2>
-            <p className="mt-1 mb-0 text-[13.5px] text-[var(--tpr-muted)]">
-              {hasActiveFilters
-                ? '当前筛选或过滤条件过严，没有符合全部条件的作品。'
-                : '可以在内置编辑器里新建一篇短篇或系列。'}
-            </p>
-          </div>
-          {hasActiveFilters ? (
-            <button
-              type="button"
-              onClick={resetFilters}
-              className="tpr-btn-secondary-accent mt-1 min-h-[36px] px-4 text-[13px]"
-            >
-              重置全部筛选
-            </button>
-          ) : null}
-        </div>
+        )
       ) : null}
 
       {snapshot && visibleRows.length > 0 ? (
         <section aria-label="馆藏作品列表" aria-live="polite" className="flex flex-col gap-4">
           {viewMode === 'card' ? (
             <div className="tpr-library-card-grid">
-              {visibleRows.map((row) =>
-                row.kind === 'article' ? (
-                  <LibraryArticleCard
-                    key={row.item.article.id}
-                    article={row.item.article}
-                    position={row.item.position}
-                    snapshot={snapshot}
-                    databaseDir={databaseDir}
-                  />
-                ) : (
-                  <div key={`series:${row.series.id}`} className="col-span-full">
+              {visibleRows.map((row) => {
+                if (row.kind === 'article') {
+                  const key = `article:${row.item.article.id}`;
+                  const bs = blockStatusByArticleId.get(row.item.article.id);
+                  if (bs?.blocked && !tempExpandedIds.has(key)) {
+                    return (
+                      <BlockedWorkCard
+                        key={row.item.article.id}
+                        title={row.item.article.title}
+                        blockStatus={bs}
+                        onExpandTemp={() => toggleTempExpand(key)}
+                      />
+                    );
+                  }
+                  return (
+                    <div key={row.item.article.id} className="flex flex-col">
+                      {bs?.blocked ? (
+                        <TempExpandedBanner
+                          blockStatus={bs}
+                          onCollapse={() => toggleTempExpand(key)}
+                        />
+                      ) : null}
+                      <LibraryArticleCard
+                        article={row.item.article}
+                        position={row.item.position}
+                        snapshot={snapshot}
+                        databaseDir={databaseDir}
+                      />
+                    </div>
+                  );
+                }
+                const seriesKey = `series:${row.series.id}`;
+                const seriesBs = evaluateWorkBlockStatus(row.series, snapshot, {
+                  blockedTagIds: blocklist.idSet,
+                  hideR18: !showR18,
+                });
+                if (seriesBs.blocked && !tempExpandedIds.has(seriesKey)) {
+                  return (
+                    <div key={seriesKey} className="col-span-full">
+                      <BlockedWorkCard
+                        title={`系列：${row.series.title}`}
+                        blockStatus={seriesBs}
+                        onExpandTemp={() => toggleTempExpand(seriesKey)}
+                      />
+                    </div>
+                  );
+                }
+                return (
+                  <div key={seriesKey} className="col-span-full flex flex-col">
+                    {seriesBs.blocked ? (
+                      <TempExpandedBanner
+                        blockStatus={seriesBs}
+                        onCollapse={() => toggleTempExpand(seriesKey)}
+                      />
+                    ) : null}
                     <LibrarySeriesGroup
                       row={row}
                       snapshot={snapshot}
@@ -957,35 +1340,84 @@ export function ArticlesPage() {
                       viewMode="card"
                       expanded={expandedSeries.has(row.series.id)}
                       onToggle={() => toggleSeries(row.series.id)}
+                      blockStatusByArticleId={blockStatusByArticleId}
+                      tempExpandedIds={tempExpandedIds}
+                      onToggleTempExpand={toggleTempExpand}
                     />
                   </div>
-                ),
-              )}
+                );
+              })}
             </div>
           ) : (
             <div className="flex flex-col gap-3">
-              {visibleRows.map((row) =>
-                row.kind === 'article' ? (
-                  <div key={row.item.article.id} className="tpr-paper-card overflow-hidden">
-                    <LibraryArticleListRow
-                      article={row.item.article}
-                      position={row.item.position}
+              {visibleRows.map((row) => {
+                if (row.kind === 'article') {
+                  const key = `article:${row.item.article.id}`;
+                  const bs = blockStatusByArticleId.get(row.item.article.id);
+                  if (bs?.blocked && !tempExpandedIds.has(key)) {
+                    return (
+                      <BlockedWorkCompactRow
+                        key={row.item.article.id}
+                        title={row.item.article.title}
+                        blockStatus={bs}
+                        onExpandTemp={() => toggleTempExpand(key)}
+                      />
+                    );
+                  }
+                  return (
+                    <div key={row.item.article.id} className="tpr-paper-card overflow-hidden">
+                      {bs?.blocked ? (
+                        <TempExpandedBanner
+                          blockStatus={bs}
+                          onCollapse={() => toggleTempExpand(key)}
+                        />
+                      ) : null}
+                      <LibraryArticleListRow
+                        article={row.item.article}
+                        position={row.item.position}
+                        snapshot={snapshot}
+                        databaseDir={databaseDir}
+                      />
+                    </div>
+                  );
+                }
+                const seriesKey = `series:${row.series.id}`;
+                const seriesBs = evaluateWorkBlockStatus(row.series, snapshot, {
+                  blockedTagIds: blocklist.idSet,
+                  hideR18: !showR18,
+                });
+                if (seriesBs.blocked && !tempExpandedIds.has(seriesKey)) {
+                  return (
+                    <BlockedWorkCompactRow
+                      key={seriesKey}
+                      title={`系列：${row.series.title}`}
+                      blockStatus={seriesBs}
+                      onExpandTemp={() => toggleTempExpand(seriesKey)}
+                    />
+                  );
+                }
+                return (
+                  <div key={seriesKey} className="flex flex-col">
+                    {seriesBs.blocked ? (
+                      <TempExpandedBanner
+                        blockStatus={seriesBs}
+                        onCollapse={() => toggleTempExpand(seriesKey)}
+                      />
+                    ) : null}
+                    <LibrarySeriesGroup
+                      row={row}
                       snapshot={snapshot}
                       databaseDir={databaseDir}
+                      viewMode="list"
+                      expanded={expandedSeries.has(row.series.id)}
+                      onToggle={() => toggleSeries(row.series.id)}
+                      blockStatusByArticleId={blockStatusByArticleId}
+                      tempExpandedIds={tempExpandedIds}
+                      onToggleTempExpand={toggleTempExpand}
                     />
                   </div>
-                ) : (
-                  <LibrarySeriesGroup
-                    key={`series:${row.series.id}`}
-                    row={row}
-                    snapshot={snapshot}
-                    databaseDir={databaseDir}
-                    viewMode="list"
-                    expanded={expandedSeries.has(row.series.id)}
-                    onToggle={() => toggleSeries(row.series.id)}
-                  />
-                ),
-              )}
+                );
+              })}
             </div>
           )}
 
@@ -1007,7 +1439,7 @@ export function ArticlesPage() {
                   id="library-page-size"
                   value={pageSize}
                   onChange={(event) => {
-                    setPageSize(Number(event.target.value));
+                    setPageSize(parsePageSize(event.target.value));
                     setPage(1);
                   }}
                   aria-label="每页显示条数"

@@ -79,6 +79,8 @@ export function SeriesPanel({
   visibleIds = null,
   focus = null,
   onOpenArticle,
+  onOpenBatchImport,
+  onBatchEditSeries,
 }: {
   snapshot: DBSnapshot;
   run: Run;
@@ -86,6 +88,8 @@ export function SeriesPanel({
   visibleIds?: Set<string> | null;
   focus?: { id: string; token: number } | null;
   onOpenArticle?: ((id: string) => void) | undefined;
+  onOpenBatchImport?: (opts?: { mode?: 'files' | 'split'; seriesId?: string }) => void;
+  onBatchEditSeries?: ((seriesId: string) => void) | undefined;
 }) {
   const services = useServices();
   const recent = useRecent();
@@ -163,7 +167,7 @@ export function SeriesPanel({
   return (
     <div className="tpr-editor-master-detail">
       <aside className="tpr-editor-list-pane" aria-label="系列列表栏">
-        <div className="border-b border-[var(--tpr-border-soft)] p-3">
+        <div className="flex flex-col gap-2 border-b border-[var(--tpr-border-soft)] p-3">
           <button
             type="button"
             className="tpr-btn-primary min-h-[34px] w-full text-[13px]"
@@ -184,6 +188,35 @@ export function SeriesPanel({
             </svg>
             <span>新建系列</span>
           </button>
+          {onOpenBatchImport ? (
+            <button
+              type="button"
+              className="tpr-btn-secondary-accent min-h-[32px] w-full text-[12.5px]"
+              onClick={() =>
+                onOpenBatchImport({
+                  mode: 'split',
+                  ...(editing ? { seriesId: editing.id } : {}),
+                })
+              }
+            >
+              <svg
+                className="h-[14px] w-[14px]"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <polyline points="14 2 14 8 20 8" />
+                <line x1="12" y1="18" x2="12" y2="12" />
+                <polyline points="9 15 12 12 15 15" />
+              </svg>
+              <span>批量导入连载</span>
+            </button>
+          ) : null}
         </div>
 
         {draftNotice ? (
@@ -265,6 +298,10 @@ export function SeriesPanel({
           draftId={box.draftId}
           draftStore={store}
           onOpenArticle={onOpenArticle}
+          onOpenBatchImport={onOpenBatchImport}
+          onBatchEditSeries={
+            editing && onBatchEditSeries ? () => onBatchEditSeries(editing.id) : undefined
+          }
           onCancel={closeForm}
           onDraftSaved={box.refresh}
           isDraftDiscarded={box.wasDiscarded}
@@ -329,6 +366,8 @@ function SeriesForm({
   draftId,
   draftStore,
   onOpenArticle,
+  onOpenBatchImport,
+  onBatchEditSeries,
   onSubmit,
   onCancel,
   onDelete,
@@ -341,6 +380,10 @@ function SeriesForm({
   draftId?: string | null;
   draftStore?: DraftStore | null;
   onOpenArticle?: ((id: string) => void) | undefined;
+  onOpenBatchImport?:
+    | ((opts?: { mode?: 'files' | 'split'; seriesId?: string }) => void)
+    | undefined;
+  onBatchEditSeries?: (() => void) | undefined;
   onSubmit(draft: Parameters<Editor['saveSeries']>[0], items: SeriesMetaSyncItem[]): Promise<void>;
   onCancel(): void;
   onDelete?: (() => Promise<void>) | undefined;
@@ -562,9 +605,20 @@ function SeriesForm({
                   {status === 'completed' ? '已完结 completed' : '连载中 ongoing'}
                 </span>
               </div>
-              <span className="tpr-font-mono-num text-[11.5px] text-[var(--tpr-muted)]">
-                {initial ? `ID: ${initial.id}` : '尚未写入数据库'}
-              </span>
+              <div className="flex items-center gap-2">
+                {initial && onOpenBatchImport ? (
+                  <button
+                    type="button"
+                    className="tpr-btn-secondary-accent min-h-[28px] px-2.5 text-[12px]"
+                    onClick={() => onOpenBatchImport({ mode: 'files', seriesId: initial.id })}
+                  >
+                    批量导入章节
+                  </button>
+                ) : null}
+                <span className="tpr-font-mono-num text-[11.5px] text-[var(--tpr-muted)]">
+                  {initial ? `ID: ${initial.id}` : '尚未写入数据库'}
+                </span>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
@@ -704,7 +758,7 @@ function SeriesForm({
       <ScrollToBottomButton targetRef={bottomSentinelRef} scrollContainerRef={scrollContainerRef} />
 
       <div className="tpr-editor-action-footer">
-        <div>
+        <div className="flex flex-wrap items-center gap-2">
           {onDelete ? (
             <button
               type="button"
@@ -712,6 +766,16 @@ function SeriesForm({
               onClick={() => void onDelete()}
             >
               删除系列
+            </button>
+          ) : null}
+          {initial && onBatchEditSeries ? (
+            <button
+              type="button"
+              className="tpr-btn-secondary-accent min-h-[34px] px-3 text-[12.5px]"
+              disabled={initial.articleIds.length === 0}
+              onClick={onBatchEditSeries}
+            >
+              批量编辑系列内文章（{initial.articleIds.length} 篇）
             </button>
           ) : null}
         </div>

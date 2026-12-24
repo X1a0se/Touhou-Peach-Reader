@@ -1,14 +1,18 @@
 import {
   type DBSnapshot,
   type FeaturedCard,
+  filterArticles,
+  filterFeaturedCards,
   getFeaturedCards,
   hasR18PlotTag,
   resolveTags,
 } from '@tpr/core';
 import { useMemo } from 'react';
 import { useNavigate } from 'react-router';
+import { useBlocklist } from '../../blocklist/BlocklistProvider.js';
 import { useServices } from '../../context.js';
 import { useFavorites } from '../../favorites/FavoritesProvider.js';
+import { useSettingsContext } from '../../settings/SettingsProvider.js';
 import { WordCount } from '../WordCount.js';
 import { BookCover } from '../work/BookCover.js';
 import { DualTagList } from '../work/DualTagList.js';
@@ -36,13 +40,24 @@ export function CuratedPicksGrid({ snapshot }: CuratedPicksGridProps) {
   const services = useServices();
   const navigate = useNavigate();
   const favorites = useFavorites();
+  const blocklist = useBlocklist();
+  const { settings } = useSettingsContext();
   const loadedDir = services.library.current()?.dir;
 
   const featuredCards = useMemo<FeaturedCard[]>(() => {
     if (!loadedDir) return [];
     const opts = { dir: loadedDir, join: services.platform.paths.join };
-    const shorts = getFeaturedCards(snapshot, opts, 'short').filter((c) => c.status === 'ok');
-    const series = getFeaturedCards(snapshot, opts, 'series').filter((c) => c.status === 'ok');
+    const filterOpts = { blockedTagIds: blocklist.ids, hideR18: !settings.showR18 };
+    const shorts = filterFeaturedCards(
+      snapshot,
+      getFeaturedCards(snapshot, opts, 'short').filter((c) => c.status === 'ok'),
+      filterOpts,
+    );
+    const series = filterFeaturedCards(
+      snapshot,
+      getFeaturedCards(snapshot, opts, 'series').filter((c) => c.status === 'ok'),
+      filterOpts,
+    );
     // 交错合并精选短文与精选系列，取前 4 条
     const merged: FeaturedCard[] = [];
     const maxLen = Math.max(shorts.length, series.length);
@@ -53,15 +68,17 @@ export function CuratedPicksGrid({ snapshot }: CuratedPicksGridProps) {
       if (ser && merged.length < 4) merged.push(ser);
     }
     return merged;
-  }, [snapshot, loadedDir, services.platform.paths.join]);
+  }, [snapshot, loadedDir, services.platform.paths.join, blocklist.ids, settings.showR18]);
 
   const recentArticles = useMemo(() => {
     if (featuredCards.length > 0) return [];
-    return snapshot.articles
-      .slice()
+    return filterArticles(snapshot, snapshot.articles, {
+      blockedTagIds: blocklist.ids,
+      hideR18: !settings.showR18,
+    })
       .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0))
       .slice(0, 4);
-  }, [snapshot.articles, featuredCards.length]);
+  }, [snapshot, featuredCards.length, blocklist.ids, settings.showR18]);
 
   const hasCurated = featuredCards.length > 0;
   if (!hasCurated && recentArticles.length === 0) return null;

@@ -6,8 +6,22 @@ export type { EmptyStateProps } from './components/EmptyState.js';
 export { EmptyState } from './components/EmptyState.js';
 export type { HighlightedTextProps } from './components/HighlightedText.js';
 export { HighlightedText } from './components/HighlightedText.js';
-export type { MarkdownProps } from './components/Markdown.js';
+export type { MarkdownProps, ResolvedMarkdownImage } from './components/Markdown.js';
 export { Markdown } from './components/Markdown.js';
+export type {
+  HighlightSegment,
+  InlineToken,
+  MarkdownBlock,
+  MarkdownDocument,
+  MarkdownFootnote,
+  ParseMarkdownOptions,
+} from './components/markdown-parser.js';
+export {
+  isSafeMarkdownUrl,
+  parseInlineTokens,
+  parseMarkdownDocument,
+  splitHighlightSegments,
+} from './components/markdown-parser.js';
 export type { PageHeaderProps } from './components/PageHeader.js';
 export { PageHeader } from './components/PageHeader.js';
 export type { PanelProps } from './components/Panel.js';

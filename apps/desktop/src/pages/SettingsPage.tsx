@@ -1,5 +1,7 @@
 import type {
   AppUpdateCheck,
+  PersonalBackupImportMode,
+  PersonalBackupSummary,
   ReadingFontAsset,
   ReadingFontFamily,
   ReadingTypographySettings,
@@ -12,6 +14,8 @@ import {
   DEFAULT_READING_TYPOGRAPHY,
   formatLogEntry,
   MAX_READING_FONTS,
+  PERSONAL_BACKUP_SCHEMA_VERSION,
+  READING_COLUMN_WIDTHS,
   READING_FONT_FAMILIES,
   REPOSITORY_URL,
 } from '@tpr/core';
@@ -20,6 +24,7 @@ import { Link } from 'react-router';
 import { useBlocklist } from '../blocklist/BlocklistProvider.js';
 import { useDatabaseUpdate } from '../components/DatabaseUpdateModal.js';
 import { useServices } from '../context.js';
+import { useFavorites } from '../favorites/FavoritesProvider.js';
 import {
   FONT_ACCEPT,
   fontStack,
@@ -32,6 +37,9 @@ import { exportDiagnosticLog } from '../logging/log-capture.js';
 import { prefersReducedMotion } from '../motion/viewTransition.js';
 import { useOnboarding } from '../onboarding/OnboardingProvider.js';
 import { type AppRuntimeInfo, getAppRuntimeInfo, hasTauriInvoke } from '../platform/app-info.js';
+import { readTextFile, saveJsonBackupFile } from '../platform/files.js';
+import { useReading } from '../reading/ReadingProvider.js';
+import { loadReaderLayoutPrefs, saveReaderLayoutPrefs } from '../reading/readerPrefs.js';
 import { useSettingsContext } from '../settings/SettingsProvider.js';
 
 const describe = (error: unknown): string =>
@@ -60,6 +68,7 @@ const SECTIONS: readonly { id: string; label: string }[] = [
   { id: 'appearance', label: '外观' },
   { id: 'typography', label: '阅读排版' },
   { id: 'blocklist', label: '屏蔽标签' },
+  { id: 'personal-backup', label: '数据备份' },
   { id: 'source', label: '数据库源' },
   { id: 'app-update', label: '程序更新' },
   { id: 'logs', label: '诊断日志' },
@@ -83,7 +92,9 @@ interface UndoToastState {
 export function SettingsPage() {
   const services = useServices();
   const library = useLibraryContext();
-  const { settings, ready, save } = useSettingsContext();
+  const { settings, ready, save, syncFromService } = useSettingsContext();
+  const favorites = useFavorites();
+  const reading = useReading();
   const blocklist = useBlocklist();
   const { start: startTour } = useOnboarding();
 
@@ -179,6 +190,16 @@ export function SettingsPage() {
   const [logNotice, setLogNotice] = useState<string | null>(null);
   const [logError, setLogError] = useState<string | null>(null);
   const [showLogPreview, setShowLogPreview] = useState(false);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [backupNotice, setBackupNotice] = useState<string | null>(null);
+  const [backupError, setBackupError] = useState<string | null>(null);
+  const [backupImportMode, setBackupImportMode] = useState<PersonalBackupImportMode>('merge');
+  const [pendingBackup, setPendingBackup] = useState<{
+    fileName: string;
+    jsonText: string;
+    summary: PersonalBackupSummary;
+  } | null>(null);
+  const backupInputRef = useRef<HTMLInputElement | null>(null);
   const appVersion = runtime?.version ?? services.app.getVersion();
 
   useEffect(() => {
@@ -254,6 +275,8 @@ export function SettingsPage() {
     settings.reading.fontSize,
     settings.reading.lineHeight,
     settings.reading.paragraphSpacing,
+    settings.reading.columnWidth,
+    settings.reading.textIndent,
     settings.reading,
   ]);
 
@@ -412,12 +435,7 @@ export function SettingsPage() {
     });
   };
 
-  const redownload = async (): Promise<void> => {
-    const target = source.trim() || settings.defaultSource;
-    if (target.length === 0) {
-      setError('先填一个默认数据库源地址');
-      return;
-    }
+  const executeRedownload = async (target: string): Promise<void> => {
     setError(null);
     setStatus('正在下载…');
     try {
@@ -445,6 +463,18 @@ export function SettingsPage() {
     }
   };
 
+  const redownload = (): void => {
+    const target = source.trim() || settings.defaultSource;
+    if (target.length === 0) {
+      setError('先填一个默认数据库源地址');
+      return;
+    }
+    library.guardOverwrite({
+      sourceLabel: '从数据库源重新下载并覆盖当前书库',
+      onProceed: () => executeRedownload(target),
+    });
+  };
+
   const renameDatabase = async (): Promise<void> => {
     if (!snapshot) return;
     setNameError(null);
@@ -459,6 +489,110 @@ export function SettingsPage() {
     } finally {
       setRenaming(false);
     }
+  };
+
+  const exportPersonalBackup = async (): Promise<void> => {
+    setBackupBusy(true);
+    setBackupError(null);
+    setBackupNotice(null);
+    try {
+      const exported = await services.backup.exportBackup({
+        readerLayout: loadReaderLayoutPrefs(),
+        ...(snapshot?.manifest.name ? { databaseName: snapshot.manifest.name } : {}),
+      });
+      const savedName = await saveJsonBackupFile(
+        services.platform,
+        exported.suggestedFileName,
+        exported.json,
+      );
+      if (savedName !== null) {
+        setBackupNotice(
+          `个人数据备份已导出：${savedName}（收藏 ${exported.summary.favoriteArticles + exported.summary.favoriteSeries} 项 · 分组 ${exported.summary.favoriteGroups} 个 · 阅读足迹 ${exported.summary.readingHistory} 条）`,
+        );
+      }
+    } catch (cause) {
+      setBackupError(`导出个人数据失败：${describe(cause)}`);
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const selectPersonalBackupFile = async (file: File): Promise<void> => {
+    setBackupError(null);
+    setBackupNotice(null);
+    setPendingBackup(null);
+    try {
+      const jsonText = await readTextFile(file);
+      const preview = services.backup.previewImport(jsonText);
+      if (!preview.ok) {
+        const detail = preview.errors
+          .slice(0, 4)
+          .map((item) => `${item.path}: ${item.message}`)
+          .join('；');
+        setBackupError(`备份文件校验未通过（现有数据未受影响）：${detail}`);
+        return;
+      }
+      setPendingBackup({
+        fileName: file.name,
+        jsonText,
+        summary: preview.summary,
+      });
+    } catch (cause) {
+      setBackupError(`读取备份文件失败：${describe(cause)}`);
+    }
+  };
+
+  const executePersonalBackupImport = async (mode: PersonalBackupImportMode): Promise<void> => {
+    if (!pendingBackup) return;
+    setBackupBusy(true);
+    setBackupError(null);
+    setBackupNotice(null);
+    try {
+      const result = await services.backup.importBackup(pendingBackup.jsonText, mode, {
+        currentReaderLayout: loadReaderLayoutPrefs(),
+        snapshot,
+      });
+      if (!result.ok) {
+        const detail = result.errors
+          .slice(0, 4)
+          .map((item) => `${item.path}: ${item.message}`)
+          .join('；');
+        setBackupError(`导入校验失败（现有数据未受影响）：${detail}`);
+        return;
+      }
+      if (result.readerLayout) {
+        saveReaderLayoutPrefs(result.readerLayout);
+      }
+      favorites.refresh();
+      reading.refresh();
+      blocklist.refresh();
+      syncFromService();
+      setPendingBackup(null);
+      const modeLabel = mode === 'merge' ? '合并导入' : '覆盖恢复';
+      const msg = `${modeLabel}完成：收藏 ${result.summary.favoriteArticles + result.summary.favoriteSeries} 项、分组 ${result.summary.favoriteGroups} 个、阅读足迹 ${result.summary.readingHistory} 条、屏蔽标签 ${result.summary.blockedTags} 个。`;
+      setBackupNotice(msg);
+      showUndoToast(msg);
+    } catch (cause) {
+      setBackupError(`导入个人数据失败：${describe(cause)}`);
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const requestImportPersonalBackup = (): void => {
+    if (!pendingBackup) return;
+    if (backupImportMode === 'overwrite') {
+      setConfirmState({
+        title: '确认以备份文件覆盖本机个人数据？',
+        body: `将使用「${pendingBackup.fileName}」覆盖当前数据库的收藏夹、自定义分组、阅读历史与进度、书签/笔记、屏蔽标签及外观排版偏好。`,
+        note: '仅影响个人阅读资产，不会修改书库正文与 .tpr 文件；建议覆盖前先导出一份当前备份。',
+        confirmLabel: '确认覆盖恢复',
+        danger: true,
+        onConfirm: () => executePersonalBackupImport('overwrite'),
+      });
+      return;
+    }
+    void executePersonalBackupImport('merge');
   };
 
   const exportLogs = async (): Promise<void> => {
@@ -936,7 +1070,7 @@ export function SettingsPage() {
                       段间距
                     </label>
                     <span className="tpr-font-mono-num text-[13px] font-semibold text-[var(--tpr-accent-text)]">
-                      {readingDraft.paragraphSpacing.toFixed(1)}em
+                      {readingDraft.paragraphSpacing.toFixed(2)}em
                     </span>
                   </div>
                   <input
@@ -944,7 +1078,7 @@ export function SettingsPage() {
                     type="range"
                     min={0}
                     max={2}
-                    step={0.1}
+                    step={0.05}
                     value={readingDraft.paragraphSpacing}
                     disabled={!ready}
                     aria-label="正文段间距"
@@ -964,6 +1098,62 @@ export function SettingsPage() {
                     <span>2.0em</span>
                   </div>
                 </div>
+
+                {/* 2.4 版心行宽与段首缩进（与阅读器排版浮层统一收口到 settings.reading） */}
+                <div className="border-t border-[var(--tpr-border-soft)] pt-4">
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="text-[13.5px] font-semibold text-[var(--tpr-fg)]">
+                      版心行宽
+                    </span>
+                    <span className="tpr-font-mono-num text-[12px] text-[var(--tpr-muted)]">
+                      {READING_COLUMN_WIDTHS.find((w) => w.value === readingDraft.columnWidth)
+                        ?.desc ?? readingDraft.columnWidth}
+                    </span>
+                  </div>
+                  <fieldset className="tpr-seg-group m-0" aria-label="版心行宽">
+                    {READING_COLUMN_WIDTHS.map((item) => {
+                      const active = readingDraft.columnWidth === item.value;
+                      return (
+                        <button
+                          key={item.value}
+                          type="button"
+                          aria-pressed={active}
+                          disabled={!ready}
+                          onClick={() => {
+                            const next = { ...readingDraft, columnWidth: item.value };
+                            setReadingDraft(next);
+                            void persist({ reading: next });
+                          }}
+                          className={`tpr-seg-btn${active ? ' is-active' : ''}`}
+                        >
+                          {item.label}
+                        </button>
+                      );
+                    })}
+                  </fieldset>
+                </div>
+
+                <label className="flex cursor-pointer select-none items-start gap-2.5">
+                  <input
+                    type="checkbox"
+                    className="tpr-checkbox mt-0.5"
+                    checked={readingDraft.textIndent}
+                    disabled={!ready}
+                    onChange={(event) => {
+                      const next = { ...readingDraft, textIndent: event.target.checked };
+                      setReadingDraft(next);
+                      void persist({ reading: next });
+                    }}
+                  />
+                  <span className="grid gap-0.5">
+                    <span className="text-[13.5px] font-semibold text-[var(--tpr-fg)]">
+                      中文段首缩进两字
+                    </span>
+                    <span className="text-[12px] text-[var(--tpr-muted)]">
+                      对话体或诗歌体可按需关闭，阅读器内可随时同步切换。
+                    </span>
+                  </span>
+                </label>
               </div>
             </div>
 
@@ -984,6 +1174,7 @@ export function SettingsPage() {
                     '--reading-font-size': `${readingDraft.fontSize}px`,
                     '--reading-line-height': String(readingDraft.lineHeight),
                     '--reading-paragraph-gap': `${readingDraft.paragraphSpacing}em`,
+                    '--tpr-reader-text-indent': readingDraft.textIndent ? '2em' : '0',
                   } as CSSProperties
                 }
               >
@@ -1051,10 +1242,11 @@ export function SettingsPage() {
                 id="heading-blocklist"
                 className="tpr-font-display m-0 text-[19px] font-bold text-[var(--tpr-fg)]"
               >
-                屏蔽标签
+                内容过滤与屏蔽标签
               </h2>
               <p className="mt-1 mb-0 text-[13px] text-[var(--tpr-muted)]">
-                被屏蔽标签的文章、系列与标签本身会从搜索结果与列表中排除；可在搜索页临时关闭。
+                控制全局 R18
+                显示开关与标签屏蔽名单；被屏蔽标签的作品会在文章库、首页抽卡、精选、顶栏搜索与全文搜索中排除（全文搜索页支持临时关闭）。
               </p>
             </div>
             <button
@@ -1076,6 +1268,98 @@ export function SettingsPage() {
           </div>
 
           <div className="flex flex-col gap-5 pt-5">
+            {/* 被屏蔽作品展示方式（显示屏蔽态占位 vs 彻底隐藏） */}
+            <div>
+              <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[13.5px] font-semibold text-[var(--tpr-fg)]">
+                  被屏蔽作品展示方式
+                </span>
+                <span className="tpr-font-mono-num text-[12px] text-[var(--tpr-muted)]">
+                  {settings.blockedDisplayMode === 'placeholder' ? '折叠显示屏蔽态' : '彻底隐藏'} ·{' '}
+                  {settings.showR18 ? '允许 R18' : '屏蔽 R18'} · {blocklist.tags.length} 个屏蔽标签
+                </span>
+              </div>
+              <p className="mt-0 mb-3 text-[12.5px] text-[var(--tpr-muted)]">
+                决定命中屏蔽规则的作品在文章库、搜索结果与首页抽卡中的呈现方式，更改会立即持久化并同步。
+              </p>
+              <fieldset
+                className="m-0 grid grid-cols-1 gap-3 border-0 p-0 sm:grid-cols-2"
+                aria-label="被屏蔽作品展示方式"
+              >
+                <button
+                  type="button"
+                  aria-pressed={settings.blockedDisplayMode === 'placeholder'}
+                  disabled={!ready}
+                  onClick={() => void persist({ blockedDisplayMode: 'placeholder' })}
+                  className={`tpr-mode-choice-card ${
+                    settings.blockedDisplayMode === 'placeholder' ? 'is-selected' : ''
+                  }`}
+                >
+                  <div className="flex w-full items-center justify-between gap-2">
+                    <span className="text-[13.5px] font-semibold text-[var(--tpr-fg)]">
+                      显示为已屏蔽状态
+                    </span>
+                    <span className="tpr-radio-dot" aria-hidden="true" />
+                  </div>
+                  <span className="text-[12.5px] leading-relaxed text-[var(--tpr-fg-2)]">
+                    在列表中折叠为实色素笺屏蔽卡片，明确标出是否涉及 R18
+                    或命中屏蔽标签，支持单条临时展开。
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  aria-pressed={settings.blockedDisplayMode === 'hide'}
+                  disabled={!ready}
+                  onClick={() => void persist({ blockedDisplayMode: 'hide' })}
+                  className={`tpr-mode-choice-card ${
+                    settings.blockedDisplayMode === 'hide' ? 'is-selected' : ''
+                  }`}
+                >
+                  <div className="flex w-full items-center justify-between gap-2">
+                    <span className="text-[13.5px] font-semibold text-[var(--tpr-fg)]">
+                      彻底隐藏
+                    </span>
+                    <span className="tpr-radio-dot" aria-hidden="true" />
+                  </div>
+                  <span className="text-[12.5px] leading-relaxed text-[var(--tpr-fg-2)]">
+                    从文章库、搜索结果、抽卡池与精选列表中完全移除；当结果全被隐藏时在空态提供弱提示与一键临时查看。
+                  </span>
+                </button>
+              </fieldset>
+            </div>
+
+            {/* 全局 R18 显示开关 */}
+            <div className="flex items-start justify-between gap-4 rounded-lg border border-[var(--tpr-border-soft)] bg-[var(--tpr-surface-warm)] px-4 py-3.5">
+              <label className="flex flex-1 cursor-pointer select-none items-start gap-3">
+                <input
+                  type="checkbox"
+                  className="tpr-checkbox mt-0.5"
+                  checked={settings.showR18}
+                  disabled={!ready}
+                  onChange={(event) => void persist({ showR18: event.target.checked })}
+                />
+                <span className="grid gap-0.5">
+                  <span className="text-[13.5px] font-semibold text-[var(--tpr-fg)]">
+                    全局显示 R18 分级作品
+                  </span>
+                  <span className="text-[12.5px] text-[var(--tpr-muted)]">
+                    默认开启。关闭后，文章库、首页抽卡、精选推荐、收藏夹与顶栏搜索默认隐藏含 R18
+                    情节标签的作品；页面内仍可临时覆盖本次显示。
+                  </span>
+                </span>
+              </label>
+              <span
+                className={`tpr-font-mono-num shrink-0 rounded px-2 py-0.5 text-[12px] ${
+                  settings.showR18
+                    ? 'bg-[var(--tpr-accent-soft)] text-[var(--tpr-accent-text)]'
+                    : 'bg-[var(--tpr-surface)] text-[var(--tpr-muted)] border border-[var(--tpr-border-soft)]'
+                }`}
+              >
+                {settings.showR18 ? '默认显示' : '默认隐藏'}
+              </span>
+            </div>
+
             {/* 已屏蔽列表 */}
             <div>
               <div className="mb-2 flex items-center justify-between">
@@ -1181,6 +1465,290 @@ export function SettingsPage() {
                 )}
               </div>
             </div>
+          </div>
+        </section>
+
+        {/* ==================== 4. 个人数据备份与恢复 (#settings-personal-backup) ==================== */}
+        <section
+          id="settings-personal-backup"
+          className="tpr-paper-card scroll-mt-16 p-6"
+          aria-labelledby="heading-personal-backup"
+        >
+          <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--tpr-border-soft)] pb-4">
+            <div>
+              <h2
+                id="heading-personal-backup"
+                className="tpr-font-display m-0 text-[19px] font-bold text-[var(--tpr-fg)]"
+              >
+                个人数据备份与恢复
+              </h2>
+              <p className="mt-1 mb-0 text-[13px] text-[var(--tpr-muted)]">
+                导出或迁移本机的收藏夹与自定义分组、阅读历史与进度、书签/笔记、屏蔽标签及外观排版偏好（不含书库正文）。
+              </p>
+            </div>
+            <span className="tpr-font-mono-num rounded bg-[var(--tpr-surface-warm)] px-2.5 py-1 text-[12px] text-[var(--tpr-fg-2)]">
+              JSON Schema v{PERSONAL_BACKUP_SCHEMA_VERSION}
+            </span>
+          </div>
+
+          <div className="flex flex-col gap-4 pt-5">
+            <div className="tpr-paper-well grid grid-cols-2 gap-3 p-4 sm:grid-cols-4">
+              <div>
+                <div className="text-[12px] text-[var(--tpr-muted)]">已收藏作品</div>
+                <div className="tpr-font-mono-num mt-0.5 text-[16px] font-semibold text-[var(--tpr-fg)]">
+                  {favorites.entries.articles.length + favorites.entries.series.length}
+                </div>
+              </div>
+              <div>
+                <div className="text-[12px] text-[var(--tpr-muted)]">自定义分组</div>
+                <div className="tpr-font-mono-num mt-0.5 text-[16px] font-semibold text-[var(--tpr-fg)]">
+                  {favorites.groups.length}
+                </div>
+              </div>
+              <div>
+                <div className="text-[12px] text-[var(--tpr-muted)]">阅读足迹</div>
+                <div className="tpr-font-mono-num mt-0.5 text-[16px] font-semibold text-[var(--tpr-fg)]">
+                  {reading.history.length}
+                </div>
+              </div>
+              <div>
+                <div className="text-[12px] text-[var(--tpr-muted)]">屏蔽标签</div>
+                <div className="tpr-font-mono-num mt-0.5 text-[16px] font-semibold text-[var(--tpr-fg)]">
+                  {blocklist.tags.length}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                disabled={backupBusy || !ready}
+                onClick={() => void exportPersonalBackup()}
+                className="tpr-btn-primary min-h-[36px] px-4 text-[13.5px]"
+              >
+                <svg
+                  className="h-[15px] w-[15px] shrink-0"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="7 10 12 15 17 10" />
+                  <line x1="12" y1="15" x2="12" y2="3" />
+                </svg>
+                <span>{backupBusy ? '处理中…' : '导出个人数据备份 (.json)'}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={backupBusy || !ready}
+                onClick={() => backupInputRef.current?.click()}
+                className="tpr-btn-secondary-accent min-h-[36px] px-4 text-[13.5px]"
+              >
+                <svg
+                  className="h-[15px] w-[15px] shrink-0"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="17 8 12 3 7 8" />
+                  <line x1="12" y1="3" x2="12" y2="15" />
+                </svg>
+                <span>选择备份文件导入 (.json)</span>
+              </button>
+
+              <input
+                ref={backupInputRef}
+                type="file"
+                accept=".json,application/json"
+                className="hidden"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = '';
+                  if (file) void selectPersonalBackupFile(file);
+                }}
+              />
+            </div>
+
+            {backupError !== null ? (
+              <div className="tpr-status-banner tpr-status-banner--danger text-[13px]" role="alert">
+                <span className="break-all">{backupError}</span>
+                <button
+                  type="button"
+                  className="tpr-btn-icon-only h-7 w-7 shrink-0"
+                  aria-label="关闭备份错误提示"
+                  onClick={() => setBackupError(null)}
+                >
+                  ×
+                </button>
+              </div>
+            ) : null}
+
+            {backupNotice !== null ? (
+              <div
+                className="tpr-status-banner tpr-status-banner--success text-[13px]"
+                role="status"
+              >
+                <span className="break-all">{backupNotice}</span>
+                <button
+                  type="button"
+                  className="tpr-btn-icon-only h-7 w-7 shrink-0"
+                  aria-label="关闭备份提示"
+                  onClick={() => setBackupNotice(null)}
+                >
+                  ×
+                </button>
+              </div>
+            ) : null}
+
+            {pendingBackup ? (
+              <div className="tpr-paper-well flex flex-col gap-4 p-4">
+                <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[var(--tpr-border-soft)] pb-3">
+                  <div>
+                    <div className="text-[13.5px] font-semibold text-[var(--tpr-fg)]">
+                      已校验备份文件：{pendingBackup.fileName}
+                    </div>
+                    <div className="tpr-font-mono-num mt-0.5 text-[12px] text-[var(--tpr-muted)]">
+                      Schema v{pendingBackup.summary.schemaVersion} · 导出时间{' '}
+                      {pendingBackup.summary.exportedAt.slice(0, 19).replace('T', ' ')}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="tpr-btn-ghost min-h-[28px] px-2.5 text-[12px]"
+                    onClick={() => setPendingBackup(null)}
+                  >
+                    取消导入
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5 text-[12.5px] text-[var(--tpr-fg-2)] sm:grid-cols-3">
+                  <div>
+                    收藏文章/系列：
+                    <span className="tpr-font-mono-num font-semibold text-[var(--tpr-fg)]">
+                      {pendingBackup.summary.favoriteArticles} /{' '}
+                      {pendingBackup.summary.favoriteSeries}
+                    </span>
+                  </div>
+                  <div>
+                    自定义分组：
+                    <span className="tpr-font-mono-num font-semibold text-[var(--tpr-fg)]">
+                      {pendingBackup.summary.favoriteGroups} 个
+                    </span>
+                  </div>
+                  <div>
+                    阅读进度/历史：
+                    <span className="tpr-font-mono-num font-semibold text-[var(--tpr-fg)]">
+                      {pendingBackup.summary.readingArticles} 篇 /{' '}
+                      {pendingBackup.summary.readingHistory} 条
+                    </span>
+                  </div>
+                  <div>
+                    书签与笔记：
+                    <span className="tpr-font-mono-num font-semibold text-[var(--tpr-fg)]">
+                      {pendingBackup.summary.bookmarks} 条
+                    </span>
+                  </div>
+                  <div>
+                    屏蔽标签：
+                    <span className="tpr-font-mono-num font-semibold text-[var(--tpr-fg)]">
+                      {pendingBackup.summary.blockedTags} 个
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-2">
+                  <div className="text-[13px] font-semibold text-[var(--tpr-fg)]">选择恢复策略</div>
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <label
+                      className={`flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 transition-colors ${
+                        backupImportMode === 'merge'
+                          ? 'border-[var(--tpr-accent-border)] bg-[var(--tpr-accent-soft)]'
+                          : 'border-[var(--tpr-border)] bg-[var(--tpr-surface)]'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="backupImportMode"
+                        value="merge"
+                        checked={backupImportMode === 'merge'}
+                        onChange={() => setBackupImportMode('merge')}
+                        className="mt-0.5"
+                      />
+                      <span className="grid gap-0.5">
+                        <span className="text-[13px] font-semibold text-[var(--tpr-fg)]">
+                          合并导入（推荐）
+                        </span>
+                        <span className="text-[12px] text-[var(--tpr-muted)]">
+                          保留本机现有收藏、分组与屏蔽列表，与备份取并集；同篇阅读进度保留较新记录。
+                        </span>
+                      </span>
+                    </label>
+
+                    <label
+                      className={`flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 transition-colors ${
+                        backupImportMode === 'overwrite'
+                          ? 'border-[var(--tpr-danger-border)] bg-[var(--tpr-danger-soft)]'
+                          : 'border-[var(--tpr-border)] bg-[var(--tpr-surface)]'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="backupImportMode"
+                        value="overwrite"
+                        checked={backupImportMode === 'overwrite'}
+                        onChange={() => setBackupImportMode('overwrite')}
+                        className="mt-0.5"
+                      />
+                      <span className="grid gap-0.5">
+                        <span className="text-[13px] font-semibold text-[var(--tpr-fg)]">
+                          覆盖恢复
+                        </span>
+                        <span className="text-[12px] text-[var(--tpr-muted)]">
+                          以备份文件整体替换当前数据库的收藏、分组、阅读足迹、书签与屏蔽标签。
+                        </span>
+                      </span>
+                    </label>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={backupBusy}
+                    onClick={() => setPendingBackup(null)}
+                    className="tpr-btn-ghost min-h-[34px] px-3.5 text-[13px]"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    disabled={backupBusy}
+                    onClick={requestImportPersonalBackup}
+                    className={
+                      backupImportMode === 'overwrite'
+                        ? 'tpr-btn-danger min-h-[34px] px-4 text-[13px]'
+                        : 'tpr-btn-primary min-h-[34px] px-4 text-[13px]'
+                    }
+                  >
+                    {backupBusy
+                      ? '恢复中…'
+                      : backupImportMode === 'overwrite'
+                        ? '执行覆盖恢复'
+                        : '执行合并导入'}
+                  </button>
+                </div>
+              </div>
+            ) : null}
           </div>
         </section>
 

@@ -34,6 +34,8 @@ export interface BlocklistService {
   toggle(tag: { id: string; name: string }): Promise<boolean>;
   remove(id: string): Promise<void>;
   clear(): Promise<void>;
+  /** 用备份/合并后的屏蔽列表整体替换并持久化。 */
+  replaceAll(tags: readonly BlockedTag[]): Promise<BlocklistState>;
 }
 
 export const BLOCKLIST_LIMIT = 500;
@@ -169,6 +171,13 @@ export function createBlocklist(
       await ensureLoaded();
       state.tags = [];
       await persist();
+    },
+
+    async replaceAll(tags) {
+      await ensureLoaded();
+      state = normalizeState({ version: 1, tags });
+      await persist();
+      return state;
     },
   };
 }
