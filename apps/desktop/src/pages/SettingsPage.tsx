@@ -12,6 +12,7 @@ import {
   DEFAULT_READING_TYPOGRAPHY,
   formatLogEntry,
   MAX_READING_FONTS,
+  READING_COLUMN_WIDTHS,
   READING_FONT_FAMILIES,
   REPOSITORY_URL,
 } from '@tpr/core';
@@ -254,6 +255,8 @@ export function SettingsPage() {
     settings.reading.fontSize,
     settings.reading.lineHeight,
     settings.reading.paragraphSpacing,
+    settings.reading.columnWidth,
+    settings.reading.textIndent,
     settings.reading,
   ]);
 
@@ -943,7 +946,7 @@ export function SettingsPage() {
                       段间距
                     </label>
                     <span className="tpr-font-mono-num text-[13px] font-semibold text-[var(--tpr-accent-text)]">
-                      {readingDraft.paragraphSpacing.toFixed(1)}em
+                      {readingDraft.paragraphSpacing.toFixed(2)}em
                     </span>
                   </div>
                   <input
@@ -951,7 +954,7 @@ export function SettingsPage() {
                     type="range"
                     min={0}
                     max={2}
-                    step={0.1}
+                    step={0.05}
                     value={readingDraft.paragraphSpacing}
                     disabled={!ready}
                     aria-label="正文段间距"
@@ -971,6 +974,62 @@ export function SettingsPage() {
                     <span>2.0em</span>
                   </div>
                 </div>
+
+                {/* 2.4 版心行宽与段首缩进（与阅读器排版浮层统一收口到 settings.reading） */}
+                <div className="border-t border-[var(--tpr-border-soft)] pt-4">
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="text-[13.5px] font-semibold text-[var(--tpr-fg)]">
+                      版心行宽
+                    </span>
+                    <span className="tpr-font-mono-num text-[12px] text-[var(--tpr-muted)]">
+                      {READING_COLUMN_WIDTHS.find((w) => w.value === readingDraft.columnWidth)
+                        ?.desc ?? readingDraft.columnWidth}
+                    </span>
+                  </div>
+                  <fieldset className="tpr-seg-group m-0" aria-label="版心行宽">
+                    {READING_COLUMN_WIDTHS.map((item) => {
+                      const active = readingDraft.columnWidth === item.value;
+                      return (
+                        <button
+                          key={item.value}
+                          type="button"
+                          aria-pressed={active}
+                          disabled={!ready}
+                          onClick={() => {
+                            const next = { ...readingDraft, columnWidth: item.value };
+                            setReadingDraft(next);
+                            void persist({ reading: next });
+                          }}
+                          className={`tpr-seg-btn${active ? ' is-active' : ''}`}
+                        >
+                          {item.label}
+                        </button>
+                      );
+                    })}
+                  </fieldset>
+                </div>
+
+                <label className="flex cursor-pointer select-none items-start gap-2.5">
+                  <input
+                    type="checkbox"
+                    className="tpr-checkbox mt-0.5"
+                    checked={readingDraft.textIndent}
+                    disabled={!ready}
+                    onChange={(event) => {
+                      const next = { ...readingDraft, textIndent: event.target.checked };
+                      setReadingDraft(next);
+                      void persist({ reading: next });
+                    }}
+                  />
+                  <span className="grid gap-0.5">
+                    <span className="text-[13.5px] font-semibold text-[var(--tpr-fg)]">
+                      中文段首缩进两字
+                    </span>
+                    <span className="text-[12px] text-[var(--tpr-muted)]">
+                      对话体或诗歌体可按需关闭，阅读器内可随时同步切换。
+                    </span>
+                  </span>
+                </label>
               </div>
             </div>
 
@@ -991,6 +1050,7 @@ export function SettingsPage() {
                     '--reading-font-size': `${readingDraft.fontSize}px`,
                     '--reading-line-height': String(readingDraft.lineHeight),
                     '--reading-paragraph-gap': `${readingDraft.paragraphSpacing}em`,
+                    '--tpr-reader-text-indent': readingDraft.textIndent ? '2em' : '0',
                   } as CSSProperties
                 }
               >

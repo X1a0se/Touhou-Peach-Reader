@@ -61,6 +61,38 @@ export function saveReaderLayoutPrefs(
   }
 }
 
+/**
+ * 一次性读取并清除旧版 localStorage 中的栏宽/缩进偏好，供迁移收口到 settings.reading。
+ * 若不存在旧键或解析失败，返回 null（不破坏当前设置）。
+ */
+export function consumeLegacyReaderLayoutPrefs(
+  storage: Pick<Storage, 'getItem' | 'removeItem'> | null | undefined = typeof window !==
+  'undefined'
+    ? window.localStorage
+    : null,
+): ReaderLayoutPrefs | null {
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    storage.removeItem(STORAGE_KEY);
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== 'object' || parsed === null) return null;
+    const obj = parsed as { columnWidth?: unknown; textIndent?: unknown };
+    return {
+      columnWidth: isColumnWidth(obj.columnWidth)
+        ? obj.columnWidth
+        : DEFAULT_READER_LAYOUT_PREFS.columnWidth,
+      textIndent:
+        typeof obj.textIndent === 'boolean'
+          ? obj.textIndent
+          : DEFAULT_READER_LAYOUT_PREFS.textIndent,
+    };
+  } catch {
+    return null;
+  }
+}
+
 /** 中文阅读速度估算：约 600 字/分钟，至少 1 分钟。 */
 export function estimateReadingMinutes(wordCount: number): number {
   if (!Number.isFinite(wordCount) || wordCount <= 0) return 1;

@@ -1,4 +1,5 @@
 import type { Platform } from '@tpr/platform';
+import { type AnnotationsService, createAnnotations } from './annotations.js';
 import { type BlocklistService, createBlocklist } from './blocklist.js';
 import { createLibrary, type Library } from './db/library.js';
 import { createEditor, type Editor } from './editor/index.js';
@@ -26,6 +27,7 @@ export interface Services {
   readonly library: Library;
   readonly favorites: Favorites;
   readonly reading: ReadingService;
+  readonly annotations: AnnotationsService;
   readonly blocklist: BlocklistService;
   readonly search: SearchService;
   readonly editor: Editor;
@@ -45,6 +47,7 @@ export function createServices(platform: Platform): Services {
     library,
     favorites: createFavorites(platform, () => library.current()?.databaseId ?? null),
     reading: createReading(platform, () => library.current()?.databaseId ?? null),
+    annotations: createAnnotations(platform, () => library.current()?.databaseId ?? null),
     blocklist: createBlocklist(platform, () => library.current()?.databaseId ?? null),
     search: createSearchService(library),
     editor: createEditor(platform, library),

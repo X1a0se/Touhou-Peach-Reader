@@ -7,6 +7,8 @@
 
 export type ReadingFontFamily = 'system' | 'serif' | 'sans' | 'kai';
 
+export type ReadingColumnWidth = '34em' | '40em' | '46em';
+
 export type ReadingFontFormat = 'ttf' | 'otf' | 'woff' | 'woff2';
 
 /** 导入到本机的字体；字体字节由桌面端存在 `$APPDATA/fonts/`，这里只存元数据。 */
@@ -22,6 +24,16 @@ export const MAX_READING_FONTS = 20;
 
 export const READING_FONT_FORMATS: readonly ReadingFontFormat[] = ['ttf', 'otf', 'woff', 'woff2'];
 
+export const READING_COLUMN_WIDTHS: readonly {
+  value: ReadingColumnWidth;
+  label: string;
+  desc: string;
+}[] = [
+  { value: '34em', label: '窄版', desc: '窄版（34em）' },
+  { value: '40em', label: '标准', desc: '标准（40em）' },
+  { value: '46em', label: '宽版', desc: '宽版（46em）' },
+];
+
 export interface ReadingTypographySettings {
   /** 字体类别；`system` 表示沿用界面默认字体 */
   fontFamily: ReadingFontFamily;
@@ -33,6 +45,10 @@ export interface ReadingTypographySettings {
   lineHeight: number;
   /** 段间距（em） */
   paragraphSpacing: number;
+  /** 版心宽度（em） */
+  columnWidth: ReadingColumnWidth;
+  /** 中文段首缩进两字 */
+  textIndent: boolean;
 }
 
 export const READING_FONT_FAMILIES: readonly { value: ReadingFontFamily; label: string }[] = [
@@ -48,9 +64,12 @@ export const DEFAULT_READING_TYPOGRAPHY: ReadingTypographySettings = {
   fontSize: 16,
   lineHeight: 1.85,
   paragraphSpacing: 0.9,
+  columnWidth: '40em',
+  textIndent: true,
 };
 
 const FONT_FAMILIES = new Set<ReadingFontFamily>(READING_FONT_FAMILIES.map((item) => item.value));
+const COLUMN_WIDTHS = new Set<ReadingColumnWidth>(READING_COLUMN_WIDTHS.map((item) => item.value));
 const FONT_FORMATS = new Set<ReadingFontFormat>(READING_FONT_FORMATS);
 const FONT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const FONT_FILE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -112,6 +131,12 @@ export function normalizeReadingTypography(value: unknown): ReadingTypographySet
     typeof raw.customFontId === 'string' && FONT_ID_RE.test(raw.customFontId.trim())
       ? raw.customFontId.trim()
       : null;
+  const columnWidth =
+    typeof raw.columnWidth === 'string' && COLUMN_WIDTHS.has(raw.columnWidth as ReadingColumnWidth)
+      ? (raw.columnWidth as ReadingColumnWidth)
+      : DEFAULT_READING_TYPOGRAPHY.columnWidth;
+  const textIndent =
+    typeof raw.textIndent === 'boolean' ? raw.textIndent : DEFAULT_READING_TYPOGRAPHY.textIndent;
   return {
     fontFamily,
     customFontId,
@@ -122,7 +147,9 @@ export function normalizeReadingTypography(value: unknown): ReadingTypographySet
       ) / 100,
     paragraphSpacing:
       Math.round(
-        clampNumber(raw.paragraphSpacing, DEFAULT_READING_TYPOGRAPHY.paragraphSpacing, 0, 2) * 10,
-      ) / 10,
+        clampNumber(raw.paragraphSpacing, DEFAULT_READING_TYPOGRAPHY.paragraphSpacing, 0, 2) * 100,
+      ) / 100,
+    columnWidth,
+    textIndent,
   };
 }

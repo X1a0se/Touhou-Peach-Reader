@@ -1,173 +1,229 @@
-import { Fragment, type ReactNode } from 'react';
+import { Fragment, type ReactNode, useId, useMemo } from 'react';
 import { cn } from '../lib/cn.js';
+import {
+  type InlineToken,
+  parseInlineTokens,
+  parseMarkdownDocument,
+  splitHighlightSegments,
+} from './markdown-parser.js';
+
+export interface ResolvedMarkdownImage {
+  src: string;
+  caption?: string | undefined;
+}
 
 export interface MarkdownProps {
   source: string;
   /** 链接点击回调；不传则用 target=_blank 打开（浏览器） */
   onLink?: (url: string) => void;
+  /** 解析正文内嵌插图 `![配文](tpr-image://<imageId>)` */
+  resolveImage?: (id: string) => ResolvedMarkdownImage | null;
+  /** 点击正文内嵌插图时的回调（如打开灯箱） */
+  onImageClick?: (id: string, resolved: ResolvedMarkdownImage, trigger: HTMLElement | null) => void;
+  /** 文内查找高亮关键词（大小写不敏感） */
+  highlightQuery?: string;
+  /** 当前高亮命中索引（0 基） */
+  activeHighlightIndex?: number;
+  /** 已加书签/批注的块索引集合，用于显示柔和边栏提示 */
+  annotatedBlockIndices?: ReadonlySet<number>;
+  /** 是否把单换行分隔的非空行各自渲染为独立段落（用于长文阅读器首行缩进与段距） */
+  singleLineBreakParagraphs?: boolean;
   className?: string;
 }
 
-const INLINE = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*]+\*)|(\[[^\]]+\]\([^)]+\))/g;
-
-function inlineNodes(text: string, keyPrefix: string, onLink?: (url: string) => void): ReactNode[] {
-  const nodes: ReactNode[] = [];
-  let last = 0;
-  let index = 0;
-  for (const match of text.matchAll(INLINE)) {
-    const start = match.index ?? 0;
-    if (start > last) nodes.push(text.slice(last, start));
-    const token = match[0];
-    const key = `${keyPrefix}-i${index++}`;
-    if (token.startsWith('`')) {
-      nodes.push(
-        <code key={key} className="rounded bg-muted px-1 py-0.5 font-mono text-[0.9em]">
-          {token.slice(1, -1)}
-        </code>,
-      );
-    } else if (token.startsWith('**')) {
-      nodes.push(
-        <strong key={key} className="font-semibold text-foreground">
-          {token.slice(2, -2)}
-        </strong>,
-      );
-    } else if (token.startsWith('*')) {
-      nodes.push(
-        <em key={key} className="italic">
-          {token.slice(1, -1)}
-        </em>,
-      );
-    } else {
-      const linkMatch = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(token);
-      const label = linkMatch?.[1] ?? token;
-      const url = linkMatch?.[2] ?? '';
-      nodes.push(
-        <a
-          key={key}
-          href={url}
-          target="_blank"
-          rel="noreferrer noopener"
-          className="text-rose-700 underline decoration-rose-300 underline-offset-2 hover:decoration-rose-600"
-          onClick={(event) => {
-            if (!onLink) return;
-            event.preventDefault();
-            onLink(url);
-          }}
-        >
-          {label}
-        </a>,
-      );
-    }
-    last = start + token.length;
-  }
-  if (last < text.length) nodes.push(text.slice(last));
-  return nodes;
+interface RenderContext {
+  scopeId: string;
+  onLink: ((url: string) => void) | undefined;
+  resolveImage: ((id: string) => ResolvedMarkdownImage | null) | undefined;
+  onImageClick:
+    | ((id: string, resolved: ResolvedMarkdownImage, trigger: HTMLElement | null) => void)
+    | undefined;
+  footnoteNumbers: ReadonlyMap<string, number>;
+  highlightQuery: string;
+  activeHighlightIndex: number;
+  matchCounter: { current: number };
 }
 
-type Block =
-  | { kind: 'heading'; level: number; text: string }
-  | { kind: 'code'; lang: string; text: string }
-  | { kind: 'quote'; lines: string[] }
-  | { kind: 'list'; ordered: boolean; items: string[] }
-  | { kind: 'rule' }
-  | { kind: 'paragraph'; lines: string[] };
+function scrollElementById(id: string): void {
+  if (typeof document === 'undefined') return;
+  const target = document.getElementById(id);
+  target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
 
-function parseBlocks(source: string): Block[] {
-  const lines = source.replace(/\r\n?/g, '\n').split('\n');
-  const blocks: Block[] = [];
-  let i = 0;
-
-  while (i < lines.length) {
-    const line = lines[i] ?? '';
-    const trimmed = line.trim();
-
-    if (trimmed === '') {
-      i += 1;
-      continue;
+function renderTextWithHighlight(text: string, keyPrefix: string, ctx: RenderContext): ReactNode {
+  if (ctx.highlightQuery === '') return text;
+  const segments = splitHighlightSegments(text, ctx.highlightQuery);
+  if (segments.length === 1 && !segments[0]?.match) return text;
+  return segments.map((seg, idx) => {
+    if (!seg.match) {
+      // biome-ignore lint/suspicious/noArrayIndexKey: 静态分段文本按渲染顺序定位
+      return <Fragment key={`${keyPrefix}-t${idx}`}>{seg.text}</Fragment>;
     }
+    const matchIndex = ctx.matchCounter.current++;
+    const isActive = matchIndex === ctx.activeHighlightIndex;
+    return (
+      <mark
+        key={`${keyPrefix}-m${matchIndex}`}
+        data-find-match={matchIndex}
+        className={isActive ? 'tpr-find-mark is-active' : 'tpr-find-mark'}
+      >
+        {seg.text}
+      </mark>
+    );
+  });
+}
 
-    const fence = /^(`{3,}|~{3,})(.*)$/.exec(trimmed);
-    if (fence) {
-      const marker = fence[1] ?? '```';
-      const lang = (fence[2] ?? '').trim();
-      const body: string[] = [];
-      i += 1;
-      while (i < lines.length) {
-        const current = lines[i] ?? '';
-        if (current.trim().startsWith(marker)) {
-          i += 1;
-          break;
-        }
-        body.push(current);
-        i += 1;
-      }
-      blocks.push({ kind: 'code', lang, text: body.join('\n') });
-      continue;
-    }
+function renderImageBlock(
+  imageId: string,
+  alt: string,
+  key: string,
+  ctx: RenderContext,
+  blockIndex?: number,
+): ReactNode {
+  const resolved = ctx.resolveImage ? ctx.resolveImage(imageId) : null;
+  const caption = alt || resolved?.caption || '';
 
-    const heading = /^(#{1,6})\s+(.*)$/.exec(trimmed);
-    if (heading) {
-      blocks.push({ kind: 'heading', level: heading[1]?.length ?? 1, text: heading[2] ?? '' });
-      i += 1;
-      continue;
-    }
-
-    if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
-      blocks.push({ kind: 'rule' });
-      i += 1;
-      continue;
-    }
-
-    if (trimmed.startsWith('>')) {
-      const quote: string[] = [];
-      while (i < lines.length) {
-        const current = (lines[i] ?? '').trim();
-        if (!current.startsWith('>')) break;
-        quote.push(current.replace(/^>\s?/, ''));
-        i += 1;
-      }
-      blocks.push({ kind: 'quote', lines: quote });
-      continue;
-    }
-
-    const bullet = /^[-*+]\s+(.*)$/.exec(trimmed);
-    const numbered = /^\d+[.)]\s+(.*)$/.exec(trimmed);
-    if (bullet || numbered) {
-      const ordered = Boolean(numbered);
-      const items: string[] = [];
-      while (i < lines.length) {
-        const current = (lines[i] ?? '').trim();
-        const match = ordered ? /^\d+[.)]\s+(.*)$/.exec(current) : /^[-*+]\s+(.*)$/.exec(current);
-        if (!match) break;
-        items.push(match[1] ?? '');
-        i += 1;
-      }
-      blocks.push({ kind: 'list', ordered, items });
-      continue;
-    }
-
-    const paragraph: string[] = [];
-    while (i < lines.length) {
-      const current = lines[i] ?? '';
-      const currentTrimmed = current.trim();
-      if (
-        currentTrimmed === '' ||
-        /^(#{1,6})\s+/.test(currentTrimmed) ||
-        /^(`{3,}|~{3,})/.test(currentTrimmed) ||
-        currentTrimmed.startsWith('>') ||
-        /^[-*+]\s+/.test(currentTrimmed) ||
-        /^\d+[.)]\s+/.test(currentTrimmed) ||
-        /^(-{3,}|\*{3,}|_{3,})$/.test(currentTrimmed)
-      ) {
-        break;
-      }
-      paragraph.push(currentTrimmed);
-      i += 1;
-    }
-    blocks.push({ kind: 'paragraph', lines: paragraph });
+  if (!resolved) {
+    return (
+      <figure
+        key={key}
+        data-block-index={blockIndex}
+        className="tpr-md-figure tpr-md-figure--missing"
+      >
+        <div className="tpr-md-figure-placeholder">插图未找到（{caption || imageId}）</div>
+      </figure>
+    );
   }
 
-  return blocks;
+  return (
+    <figure key={key} data-block-index={blockIndex} className="tpr-md-figure">
+      {ctx.onImageClick ? (
+        <button
+          type="button"
+          className="tpr-md-figure-trigger"
+          aria-label={caption ? `查看大图：${caption}` : '查看大图'}
+          onClick={(event) => ctx.onImageClick?.(imageId, resolved, event.currentTarget)}
+        >
+          <img
+            src={resolved.src}
+            alt={caption || '正文插图'}
+            className="tpr-md-figure-img"
+            loading="lazy"
+            decoding="async"
+          />
+        </button>
+      ) : (
+        <img
+          src={resolved.src}
+          alt={caption || '正文插图'}
+          className="tpr-md-figure-img"
+          loading="lazy"
+          decoding="async"
+        />
+      )}
+      {caption ? <figcaption className="tpr-md-figure-caption">{caption}</figcaption> : null}
+    </figure>
+  );
+}
+
+function renderTokens(
+  tokens: readonly InlineToken[],
+  keyPrefix: string,
+  ctx: RenderContext,
+): ReactNode[] {
+  return tokens.map((token, idx) => {
+    const key = `${keyPrefix}-i${idx}`;
+    switch (token.kind) {
+      case 'text':
+        return <Fragment key={key}>{renderTextWithHighlight(token.text, key, ctx)}</Fragment>;
+      case 'code':
+        return (
+          <code key={key} className="rounded bg-muted px-1 py-0.5 font-mono text-[0.9em]">
+            {renderTextWithHighlight(token.text, key, ctx)}
+          </code>
+        );
+      case 'boldItalic':
+        return (
+          <strong key={key} className="font-semibold text-foreground">
+            <em className="italic">{renderTokens(token.children, key, ctx)}</em>
+          </strong>
+        );
+      case 'bold':
+        return (
+          <strong key={key} className="font-semibold text-foreground">
+            {renderTokens(token.children, key, ctx)}
+          </strong>
+        );
+      case 'italic':
+        return (
+          <em key={key} className="italic">
+            {renderTokens(token.children, key, ctx)}
+          </em>
+        );
+      case 'strike':
+        return (
+          <del key={key} className="tpr-md-del">
+            {renderTokens(token.children, key, ctx)}
+          </del>
+        );
+      case 'ruby':
+        return (
+          <ruby key={key} className="tpr-md-ruby">
+            {renderTextWithHighlight(token.base, key, ctx)}
+            <rp>(</rp>
+            <rt>{token.ruby}</rt>
+            <rp>)</rp>
+          </ruby>
+        );
+      case 'footnoteRef': {
+        const num = ctx.footnoteNumbers.get(token.id);
+        if (num === undefined) {
+          return <Fragment key={key}>{`[^${token.id}]`}</Fragment>;
+        }
+        const refId = `${ctx.scopeId}-fnref-${token.id}`;
+        const targetId = `${ctx.scopeId}-fn-${token.id}`;
+        return (
+          <sup key={key} id={refId} className="tpr-md-fn-ref">
+            <a
+              href={`#${targetId}`}
+              aria-label={`跳转到脚注 ${num}`}
+              onClick={(event) => {
+                event.preventDefault();
+                scrollElementById(targetId);
+              }}
+            >
+              [{num}]
+            </a>
+          </sup>
+        );
+      }
+      case 'image':
+        return renderImageBlock(token.imageId, token.alt, key, ctx);
+      case 'link':
+        return (
+          <a
+            key={key}
+            href={token.url}
+            target="_blank"
+            rel="noreferrer noopener"
+            className="text-accent underline underline-offset-2 hover:opacity-85"
+            onClick={(event) => {
+              if (!ctx.onLink) return;
+              event.preventDefault();
+              ctx.onLink(token.url);
+            }}
+          >
+            {renderTextWithHighlight(token.label, key, ctx)}
+          </a>
+        );
+      default:
+        return null;
+    }
+  });
+}
+
+function renderInline(text: string, keyPrefix: string, ctx: RenderContext): ReactNode[] {
+  return renderTokens(parseInlineTokens(text), keyPrefix, ctx);
 }
 
 const headingClass: Record<number, string> = {
@@ -179,20 +235,54 @@ const headingClass: Record<number, string> = {
   6: 'font-semibold text-muted-foreground',
 };
 
-/** 受控的 Markdown 渲染：不注入 HTML，只认标题/段落/列表/引用/代码/规则线 + 四种行内标记。 */
-export function Markdown({ source, onLink, className }: MarkdownProps) {
-  const blocks = parseBlocks(source);
+/**
+ * 受控的 Markdown 渲染：绝不注入原始 HTML。
+ * 支持标题/段落/列表/引用/代码/分割线/本地插图/脚注 + 粗斜体/粗体/斜体/删除线/注音/链接。
+ */
+export function Markdown({
+  source,
+  onLink,
+  resolveImage,
+  onImageClick,
+  highlightQuery = '',
+  activeHighlightIndex = -1,
+  annotatedBlockIndices,
+  singleLineBreakParagraphs = false,
+  className,
+}: MarkdownProps) {
+  const scopeId = useId();
+  const doc = useMemo(
+    () => parseMarkdownDocument(source, { singleLineBreakParagraphs }),
+    [source, singleLineBreakParagraphs],
+  );
+
+  const ctx: RenderContext = {
+    scopeId,
+    onLink,
+    resolveImage,
+    onImageClick,
+    footnoteNumbers: doc.footnoteNumbers,
+    highlightQuery: highlightQuery.trim(),
+    activeHighlightIndex,
+    matchCounter: { current: 0 },
+  };
 
   return (
     <div className={cn('markdown-body text-foreground/90', className)}>
-      {blocks.map((block, index) => {
+      {doc.blocks.map((block, index) => {
         const key = `b${index}`;
+        const blockIndexAttr = annotatedBlockIndices !== undefined ? index : undefined;
+        const annotatedClass = annotatedBlockIndices?.has(index) ? 'tpr-md-block-annotated' : '';
         switch (block.kind) {
           case 'heading': {
             const Tag = `h${block.level}` as 'h1';
             return (
-              <Tag key={key} className={cn(headingClass[block.level] ?? headingClass[6])}>
-                {inlineNodes(block.text, key, onLink)}
+              <Tag
+                key={key}
+                data-block-index={blockIndexAttr}
+                className={cn(headingClass[block.level] ?? headingClass[6], annotatedClass)}
+              >
+                {renderInline(block.text, key, ctx)}
               </Tag>
             );
           }
@@ -200,15 +290,32 @@ export function Markdown({ source, onLink, className }: MarkdownProps) {
             return (
               <pre
                 key={key}
-                className="overflow-x-auto rounded-lg border border-border bg-muted/50 p-3 text-xs leading-6 text-foreground/90"
+                data-block-index={blockIndexAttr}
+                className={cn(
+                  'overflow-x-auto rounded-lg border border-border bg-muted/50 p-3 text-xs leading-6 text-foreground/90',
+                  annotatedClass,
+                )}
               >
-                <code>{block.text}</code>
+                <code>{renderTextWithHighlight(block.text, key, ctx)}</code>
               </pre>
             );
           case 'quote':
             return (
-              <blockquote key={key} className="border-l-2 border-accent pl-3 text-muted-foreground">
-                {inlineNodes(block.lines.join('\n'), key, onLink)}
+              <blockquote
+                key={key}
+                data-block-index={blockIndexAttr}
+                className={cn(
+                  'border-l-2 border-accent pl-3 text-muted-foreground',
+                  annotatedClass,
+                )}
+              >
+                {block.lines.map((line, lineIndex) => (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: Markdown 静态引用行按渲染顺序定位
+                  <Fragment key={`${key}-q${lineIndex}`}>
+                    {lineIndex > 0 ? <br /> : null}
+                    {renderInline(line, `${key}-q${lineIndex}`, ctx)}
+                  </Fragment>
+                ))}
               </blockquote>
             );
           case 'list': {
@@ -216,34 +323,74 @@ export function Markdown({ source, onLink, className }: MarkdownProps) {
             return (
               <List
                 key={key}
-                className={cn('ml-5 space-y-1', block.ordered ? 'list-decimal' : 'list-disc')}
+                data-block-index={blockIndexAttr}
+                className={cn(
+                  'ml-5 space-y-1',
+                  block.ordered ? 'list-decimal' : 'list-disc',
+                  annotatedClass,
+                )}
               >
                 {block.items.map((item, itemIndex) => (
                   // biome-ignore lint/suspicious/noArrayIndexKey: Markdown 静态列表项按渲染顺序定位
                   <li key={`${key}-${itemIndex}`}>
-                    {inlineNodes(item, `${key}-${itemIndex}`, onLink)}
+                    {renderInline(item, `${key}-${itemIndex}`, ctx)}
                   </li>
                 ))}
               </List>
             );
           }
           case 'rule':
-            return <hr key={key} className="my-5 border-border" />;
+            return (
+              <hr key={key} data-block-index={blockIndexAttr} className="my-5 border-border" />
+            );
+          case 'image':
+            return renderImageBlock(block.imageId, block.alt, key, ctx, blockIndexAttr);
           case 'paragraph':
           default:
             return (
-              <p key={key}>
+              <p
+                key={key}
+                data-block-index={blockIndexAttr}
+                className={annotatedClass || undefined}
+              >
                 {block.lines.map((line, lineIndex) => (
                   // biome-ignore lint/suspicious/noArrayIndexKey: Markdown 静态段落行按渲染顺序定位
                   <Fragment key={`${key}-${lineIndex}`}>
                     {lineIndex > 0 ? <br /> : null}
-                    {inlineNodes(line, `${key}-${lineIndex}`, onLink)}
+                    {renderInline(line, `${key}-${lineIndex}`, ctx)}
                   </Fragment>
                 ))}
               </p>
             );
         }
       })}
+
+      {doc.footnotes.length > 0 ? (
+        <section className="tpr-md-footnotes" aria-label="脚注">
+          <ol className="tpr-md-footnotes-list">
+            {doc.footnotes.map((fn) => {
+              const fnId = `${scopeId}-fn-${fn.id}`;
+              const refId = `${scopeId}-fnref-${fn.id}`;
+              return (
+                <li key={fn.id} id={fnId} className="tpr-md-footnote-item">
+                  <span>{renderInline(fn.text, `fn-${fn.id}`, ctx)}</span>
+                  <a
+                    href={`#${refId}`}
+                    className="tpr-md-fn-back"
+                    aria-label={`返回脚注 ${fn.number} 引用处`}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      scrollElementById(refId);
+                    }}
+                  >
+                    ↩
+                  </a>
+                </li>
+              );
+            })}
+          </ol>
+        </section>
+      ) : null}
     </div>
   );
 }

@@ -380,6 +380,7 @@
 
 /* Article Reading Sheet */
 .tpr-reader-article {
+  position: relative;
   background-color: var(--tpr-reader-article-bg);
   border: 1px solid var(--tpr-border-soft);
   border-radius: 12px;
@@ -629,6 +630,12 @@
   margin-top: 16px;
   padding-top: 14px;
   border-top: 1px solid var(--tpr-border-soft);
+}
+
+.tpr-choice-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
 }
 
 .tpr-choice-grid-3 {
@@ -1012,6 +1019,335 @@
   font-weight: 500;
   box-shadow: var(--tpr-elev-pop);
   animation: tprReaderPopDown var(--tpr-motion-fast) var(--tpr-ease-standard);
+}
+
+/* In-Article Find Bar (Ctrl+F / Cmd+F) — Solid Paper Surface */
+.tpr-find-bar {
+  position: fixed;
+  top: 66px;
+  right: 24px;
+  z-index: 43;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 372px;
+  max-width: calc(100vw - 32px);
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--tpr-border);
+  background-color: var(--tpr-surface);
+  box-shadow: var(--tpr-elev-pop);
+  animation: tprReaderPopDown var(--tpr-motion-fast) var(--tpr-ease-standard);
+}
+
+.tpr-reader-shell.is-focus-mode .tpr-find-bar {
+  top: 56px;
+}
+
+@media (max-width: 1024px) {
+  .tpr-find-bar {
+    right: 16px;
+  }
+}
+
+.tpr-find-input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--tpr-border);
+  border-radius: 6px;
+  background-color: var(--tpr-bg);
+  color: var(--tpr-fg);
+  font-size: 13px;
+}
+
+.tpr-find-input:focus {
+  outline: none;
+  border-color: var(--tpr-accent);
+  box-shadow: var(--tpr-focus-ring);
+}
+
+.tpr-find-input::placeholder {
+  color: var(--tpr-muted);
+}
+
+.tpr-find-counter {
+  font-family: var(--tpr-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--tpr-muted);
+  white-space: nowrap;
+  padding: 0 4px;
+}
+
+.tpr-find-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background-color: transparent;
+  color: var(--tpr-fg-2);
+  cursor: pointer;
+  transition:
+    background-color var(--tpr-motion-fast) var(--tpr-ease-standard),
+    color var(--tpr-motion-fast) var(--tpr-ease-standard);
+}
+
+.tpr-find-nav-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+@media (hover: hover) {
+  .tpr-find-nav-btn:hover:not(:disabled) {
+    background-color: var(--tpr-surface-hover);
+    color: var(--tpr-fg);
+  }
+}
+
+/* Search Highlight Marks inside Markdown Prose */
+.tpr-reader-prose mark.tpr-find-mark {
+  background-color: var(--tpr-hl-bg);
+  color: var(--tpr-hl-fg);
+  border-radius: 3px;
+  padding: 0 1px;
+}
+
+.tpr-reader-prose mark.tpr-find-mark.is-active {
+  background-color: var(--tpr-accent);
+  color: var(--tpr-accent-on);
+  box-shadow: 0 0 0 2px var(--tpr-accent-border);
+}
+
+/* Right Bookmarks & Annotations Drawer */
+@keyframes tprReaderSlideInRight {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.tpr-notes-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 45;
+  width: 368px;
+  max-width: 92vw;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--tpr-surface);
+  border-left: 1px solid var(--tpr-border);
+  box-shadow: var(--tpr-elev-pop);
+  animation: tprReaderSlideInRight var(--tpr-motion-base) var(--tpr-ease-standard);
+}
+
+.tpr-note-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--tpr-border-soft);
+  background-color: var(--tpr-bg);
+  transition: border-color var(--tpr-motion-fast) var(--tpr-ease-standard);
+}
+
+@media (hover: hover) {
+  .tpr-note-card:hover {
+    border-color: var(--tpr-border);
+  }
+}
+
+.tpr-note-excerpt {
+  margin: 0;
+  padding: 6px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--tpr-border-soft);
+  background-color: var(--tpr-surface-warm);
+  color: var(--tpr-fg-2);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.tpr-note-textarea {
+  width: 100%;
+  min-height: 68px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--tpr-border);
+  background-color: var(--tpr-bg);
+  color: var(--tpr-fg);
+  font-family: var(--tpr-font-ui);
+  font-size: 13px;
+  line-height: 1.55;
+  resize: vertical;
+}
+
+.tpr-note-textarea:focus {
+  outline: none;
+  border-color: var(--tpr-accent);
+  box-shadow: var(--tpr-focus-ring);
+}
+
+.tpr-note-textarea::placeholder {
+  color: var(--tpr-muted);
+}
+
+.tpr-notes-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9999px;
+  background-color: var(--tpr-accent-soft);
+  border: 1px solid var(--tpr-accent-border);
+  color: var(--tpr-accent-text);
+  font-family: var(--tpr-font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+/* Annotated Paragraph Indicator & Jump Flash */
+.tpr-reader-prose .tpr-md-block-annotated {
+  position: relative;
+  border-radius: 4px;
+  background-color: var(--tpr-surface-warm);
+  padding: 4px 10px;
+  margin-left: -10px;
+  margin-right: -10px;
+}
+
+.tpr-reader-prose .tpr-block-flash {
+  outline: 2px solid var(--tpr-accent-border);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+
+/* Text Selection Floating Popover (Solid Paper Surface, zero blur) */
+.tpr-selection-popover {
+  position: fixed;
+  z-index: 44;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border-radius: 9px;
+  border: 1px solid var(--tpr-border);
+  background-color: var(--tpr-surface);
+  box-shadow: var(--tpr-elev-pop);
+  animation: tprReaderPopDown var(--tpr-motion-fast) var(--tpr-ease-standard);
+}
+
+.tpr-selection-pop-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background-color: transparent;
+  color: var(--tpr-fg);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--tpr-motion-fast) var(--tpr-ease-standard),
+    color var(--tpr-motion-fast) var(--tpr-ease-standard);
+}
+
+@media (hover: hover) {
+  .tpr-selection-pop-btn:hover {
+    background-color: var(--tpr-accent-soft);
+    color: var(--tpr-accent-text);
+  }
+}
+
+.tpr-selection-pop-divider {
+  width: 1px;
+  height: 16px;
+  background-color: var(--tpr-border-soft);
+}
+
+/* Paragraph Hover Gutter Quick Actions */
+.tpr-para-gutter {
+  position: absolute;
+  right: 8px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  border: 1px solid var(--tpr-border);
+  background-color: var(--tpr-surface);
+  box-shadow: var(--tpr-elev-card);
+  opacity: 0.92;
+  transition:
+    opacity var(--tpr-motion-fast) var(--tpr-ease-standard),
+    border-color var(--tpr-motion-fast) var(--tpr-ease-standard);
+}
+
+@media (hover: hover) {
+  .tpr-para-gutter:hover {
+    opacity: 1;
+    border-color: var(--tpr-accent-border);
+  }
+}
+
+.tpr-para-gutter-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 5px;
+  background-color: transparent;
+  color: var(--tpr-muted);
+  cursor: pointer;
+  transition:
+    background-color var(--tpr-motion-fast) var(--tpr-ease-standard),
+    color var(--tpr-motion-fast) var(--tpr-ease-standard);
+}
+
+@media (hover: hover) {
+  .tpr-para-gutter-btn:hover {
+    background-color: var(--tpr-accent-soft);
+    color: var(--tpr-accent-text);
+  }
+}
+
+/* Inline Markdown Illustration Dark Brightness Alignment */
+:root.dark .tpr-md-figure-img,
+[data-theme="ink-night"] .tpr-md-figure-img {
+  filter: brightness(0.92);
+}
+
+@media (hover: hover) {
+  .tpr-md-figure-trigger:hover .tpr-md-figure-img {
+    filter: brightness(1);
+  }
+}
+
+.tpr-md-figure-trigger:focus-visible {
+  outline: 2px solid var(--tpr-accent);
+  outline-offset: 3px;
 }
 
 @media (prefers-reduced-motion: reduce) {
