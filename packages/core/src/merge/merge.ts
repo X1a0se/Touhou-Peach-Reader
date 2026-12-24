@@ -42,10 +42,41 @@ export interface Conflict {
   incomingUpdatedAt?: string;
 }
 
+export type DuplicateReason = 'name' | 'title' | 'sourceUrl' | 'contentHash';
+
 export interface Duplicate {
-  collection: 'authors' | 'tags';
+  collection: 'authors' | 'tags' | 'articles' | 'series';
   ids: string[];
   normalizedName: string;
+  /** 触发疑似重复的原因列表（如 ['title', 'sourceUrl', 'contentHash']）。 */
+  reasons?: DuplicateReason[];
+  /** 按实体 ID 映射的可读标题/名称，便于界面直接展示。 */
+  labels?: Record<string, string>;
+  /** 仅来自本次待合并包（本地基线中不存在）的新增 ID，可勾选跳过导入。 */
+  incomingOnlyIds?: string[];
+  /** 本地基线中已存在的 ID。 */
+  baseIds?: string[];
+}
+
+export interface FindDuplicatesOptions {
+  /** 文章 ID → 正文 SHA-256 哈希映射（用于检测同正文不同 ID 的文章）。 */
+  articleContentHashes?: ReadonlyMap<string, string>;
+  /** 本地基线快照中已存在的文章 ID 集合。 */
+  baseArticleIds?: ReadonlySet<string>;
+  /** 本地基线快照中已存在的系列 ID 集合。 */
+  baseSeriesIds?: ReadonlySet<string>;
+}
+
+export interface SkipIncomingSelection {
+  /** 维护者勾选跳过导入的新增文章 ID（仅对本地基线不存在的新增文章生效）。 */
+  articleIds?: ReadonlySet<string> | readonly string[];
+  /** 维护者勾选跳过导入的新增系列 ID（仅对本地基线不存在的新增系列生效）。 */
+  seriesIds?: ReadonlySet<string> | readonly string[];
+}
+
+export interface ApplyMergeOptions {
+  /** 合并前勾选跳过的疑似重复新增项（不写入目标库）。 */
+  skipIncoming?: SkipIncomingSelection;
 }
 
 export interface MergeReport {
@@ -209,6 +240,8 @@ export interface MergeDraft {
   resolutions: Map<string, MergedEntity>;
   /** conflictId → 冲突期间 base 侧的实体（回退用）。 */
   baseValues: Map<string, unknown>;
+  /** 文章 ID → 合并后有效正文的 SHA-256（用于检测不同 ID 同正文的疑似重复文章）。 */
+  articleContentHashes?: Map<string, string>;
 }
 
 /** 冲突里出现的正文差异需要正文来源；读不到正文时给可定位的错误。 */
@@ -656,6 +689,21 @@ export async function mergeDatabases(base: MergeSide, incoming: MergeSide): Prom
   draft.featured = mergeFeatured(base.snapshot.featured, incoming.snapshot.featured, draft);
   draft.credits = mergeCredits(base.snapshot.credits, incoming.snapshot.credits, draft);
 
+  // 收集文章正文哈希用于检测「不同 ID 但正文相同」的疑似重复文章
+  if (base.hashArticleContent || incoming.hashArticleContent) {
+    const hashes = new Map<string, string>();
+    await Promise.all(
+      draft.articles.map(async (article) => {
+        const useIncoming = draft.sources.articleContent.has(article.id);
+        const hash = useIncoming
+          ? ((await incoming.hashArticleContent?.(article.id)) ?? null)
+          : ((await base.hashArticleContent?.(article.id)) ?? null);
+        if (hash) hashes.set(article.id, hash);
+      }),
+    );
+    draft.articleContentHashes = hashes;
+  }
+
   return materialize(draft, base, incoming);
 }
 
@@ -693,6 +741,9 @@ export function materialize(
     version: snapshot.manifest.version,
   });
 
+  const baseArticleIds = new Set(draft.baseSnapshot.articles.map((article) => article.id));
+  const baseSeriesIds = new Set(draft.baseSnapshot.series.map((series) => series.id));
+
   const report: MergeReport = {
     base: summaryOf(draft.baseSnapshot),
     incoming: summaryOf(draft.incomingSnapshot),
@@ -701,7 +752,11 @@ export function materialize(
     kept: draft.counts.kept,
     conflicts: [...draft.conflicts],
     dangling: findDangling(merged),
-    possibleDuplicates: findDuplicates(merged),
+    possibleDuplicates: findDuplicates(merged, {
+      ...(draft.articleContentHashes ? { articleContentHashes: draft.articleContentHashes } : {}),
+      baseArticleIds,
+      baseSeriesIds,
+    }),
     warnings: [...(base?.warnings ?? []), ...(incoming?.warnings ?? [])],
   };
   return { merged, report, sources: draft.sources, draft };
@@ -824,27 +879,153 @@ export function findDangling(snapshot: DBSnapshot): Issue[] {
   return issues;
 }
 
-/** 归一化名字相同的作者/标签：合并不会自动去重，只做提示。 */
-export function findDuplicates(snapshot: DBSnapshot): Duplicate[] {
+const EMPTY_CONTENT_SHA256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+
+function normalizeTextKey(raw: string): string {
+  return raw.trim().normalize('NFKC').toLowerCase().replace(/\s+/gu, '');
+}
+
+function normalizeSourceUrl(raw: string | undefined): string {
+  if (!raw) return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    const protocol = parsed.protocol.toLowerCase();
+    const host = parsed.host.toLowerCase();
+    const pathname = parsed.pathname.replace(/\/+$/u, '') || '/';
+    return `${protocol}//${host}${pathname}${parsed.search}`;
+  } catch {
+    return trimmed.toLowerCase().replace(/\/+$/u, '');
+  }
+}
+
+/**
+ * 疑似重复检测：
+ * - 作者 / 标签：归一化名称相同但 ID 不同；
+ * - 文章：不同 ID 但归一化标题相同，或 sourceUrl 相同，或正文 SHA-256 哈希相同；
+ * - 系列：不同 ID 但归一化标题相同，或 sourceUrl 相同。
+ * 合并不会自动去重，只产出结构化清单供维护者查看或跳过导入。
+ */
+export function findDuplicates(
+  snapshot: DBSnapshot,
+  options: FindDuplicatesOptions = {},
+): Duplicate[] {
   const groups: Duplicate[] = [];
-  const scan = (collection: 'authors' | 'tags', items: { id: string; name: string }[]): void => {
+
+  const scanSimple = (
+    collection: 'authors' | 'tags',
+    items: { id: string; name: string }[],
+  ): void => {
     const buckets = new Map<string, string[]>();
+    const labelById = new Map<string, string>();
     for (const item of items) {
-      const key = item.name.trim().normalize('NFKC').toLowerCase().replace(/\s+/gu, '');
+      labelById.set(item.id, item.name);
+      const key = normalizeTextKey(item.name);
       if (!key) continue;
       const list = buckets.get(key);
       if (list) list.push(item.id);
       else buckets.set(key, [item.id]);
     }
     for (const [normalizedName, ids] of buckets) {
-      if (ids.length > 1) groups.push({ collection, ids, normalizedName });
+      if (ids.length > 1) {
+        const labels: Record<string, string> = {};
+        for (const id of ids) labels[id] = labelById.get(id) ?? id;
+        groups.push({ collection, ids, normalizedName, reasons: ['name'], labels });
+      }
     }
   };
-  scan(
+
+  scanSimple(
     'authors',
     snapshot.authors.map((author) => ({ id: author.id, name: author.canonicalName })),
   );
-  scan('tags', snapshot.tags);
+  scanSimple('tags', snapshot.tags);
+
+  const scanRich = (
+    collection: 'articles' | 'series',
+    items: ReadonlyArray<{ id: string; title: string; sourceUrl?: string | undefined }>,
+    baseIdsSet: ReadonlySet<string> | undefined,
+    contentHashes?: ReadonlyMap<string, string>,
+  ): void => {
+    const labelById = new Map<string, string>();
+    const titleBuckets = new Map<string, string[]>();
+    const urlBuckets = new Map<string, string[]>();
+    const hashBuckets = new Map<string, string[]>();
+
+    const pushBucket = (map: Map<string, string[]>, key: string, id: string): void => {
+      if (!key) return;
+      const list = map.get(key);
+      if (list) list.push(id);
+      else map.set(key, [id]);
+    };
+
+    for (const item of items) {
+      labelById.set(item.id, item.title);
+      pushBucket(titleBuckets, normalizeTextKey(item.title), item.id);
+      pushBucket(urlBuckets, normalizeSourceUrl(item.sourceUrl), item.id);
+      if (contentHashes) {
+        const hash = contentHashes.get(item.id);
+        if (hash && hash !== EMPTY_CONTENT_SHA256) {
+          pushBucket(hashBuckets, hash, item.id);
+        }
+      }
+    }
+
+    // 同一组 ID 同时命中多种规则（如标题 + sourceUrl + 正文哈希）时合并为一条记录
+    const mergedByIds = new Map<
+      string,
+      { ids: string[]; reasons: DuplicateReason[]; normalizedName: string }
+    >();
+
+    const collect = (
+      buckets: Map<string, string[]>,
+      reason: DuplicateReason,
+      formatKey: (key: string) => string,
+    ): void => {
+      for (const [rawKey, ids] of buckets) {
+        if (ids.length <= 1) continue;
+        const uniqueIds = [...new Set(ids)];
+        if (uniqueIds.length <= 1) continue;
+        const signature = [...uniqueIds].sort().join('\u0000');
+        const existing = mergedByIds.get(signature);
+        if (existing) {
+          if (!existing.reasons.includes(reason)) existing.reasons.push(reason);
+        } else {
+          mergedByIds.set(signature, {
+            ids: uniqueIds,
+            reasons: [reason],
+            normalizedName: formatKey(rawKey),
+          });
+        }
+      }
+    };
+
+    collect(titleBuckets, 'title', (key) => key);
+    collect(urlBuckets, 'sourceUrl', (key) => key);
+    collect(hashBuckets, 'contentHash', (key) => `sha256:${key.slice(0, 12)}`);
+
+    for (const entry of mergedByIds.values()) {
+      const labels: Record<string, string> = {};
+      for (const id of entry.ids) labels[id] = labelById.get(id) ?? id;
+      const dup: Duplicate = {
+        collection,
+        ids: entry.ids,
+        normalizedName: entry.normalizedName,
+        reasons: entry.reasons,
+        labels,
+      };
+      if (baseIdsSet) {
+        dup.baseIds = entry.ids.filter((id) => baseIdsSet.has(id));
+        dup.incomingOnlyIds = entry.ids.filter((id) => !baseIdsSet.has(id));
+      }
+      groups.push(dup);
+    }
+  };
+
+  scanRich('articles', snapshot.articles, options.baseArticleIds, options.articleContentHashes);
+  scanRich('series', snapshot.series, options.baseSeriesIds);
+
   return groups;
 }
 
@@ -857,16 +1038,23 @@ export interface AppliedConflicts {
   appliedConflicts: number;
 }
 
+function toIdSet(input?: ReadonlySet<string> | readonly string[]): Set<string> {
+  if (!input) return new Set();
+  return input instanceof Set ? new Set(input) : new Set(input);
+}
+
 /**
  * 把用户的裁决写进草稿并重算派生信息。
  * 选中 take-incoming 的实体整条替换（含空数组表示的清空绑定、图片的文件名与时间戳）；
- * 选 keep-base 的恢复成 base 侧实体。
+ * 选 keep-base 的恢复成 base 侧实体；
+ * 若指定了 `options.skipIncoming`，将对应的新增文章/系列从合并结果中剔除（不写入目标库）。
  *
  * 每个裁决都作用在合并前的原始草稿上，所以可以重复调用（换裁决不会叠加副作用）。
  */
 export function applyConflicts(
   draft: MergeDraft,
   decisions: Readonly<Record<string, Decision>>,
+  options?: ApplyMergeOptions,
 ): AppliedConflicts {
   const appliedIds: string[] = [];
 
@@ -888,6 +1076,77 @@ export function applyConflicts(
       appliedIds.push(conflict.conflictId);
     } else if (baseValue !== undefined) {
       replaceEntity(draft, conflict.collection, structuredClone(baseValue));
+    }
+  }
+
+  // 跳过维护者勾选的疑似重复新增文章/系列（仅对本地基线中不存在的新增项生效）
+  const skipArticleIds = toIdSet(options?.skipIncoming?.articleIds);
+  const skipSeriesIds = toIdSet(options?.skipIncoming?.seriesIds);
+  if (skipArticleIds.size > 0 || skipSeriesIds.size > 0) {
+    const baseArticleIds = new Set(draft.baseSnapshot.articles.map((item) => item.id));
+    const baseSeriesIds = new Set(draft.baseSnapshot.series.map((item) => item.id));
+    const baseFeaturedKeys = new Set(draft.baseSnapshot.featured.map((item) => featuredKey(item)));
+
+    const removedArticles = new Set<string>();
+    if (skipArticleIds.size > 0) {
+      const nextArticles: DBSnapshot['articles'] = [];
+      for (const article of draft.articles) {
+        if (skipArticleIds.has(article.id) && !baseArticleIds.has(article.id)) {
+          removedArticles.add(article.id);
+          draft.sources.articleContent.delete(article.id);
+          draft.articleContentHashes?.delete(article.id);
+          continue;
+        }
+        nextArticles.push(article);
+      }
+      draft.articles = nextArticles;
+      if (removedArticles.size > 0) {
+        draft.counts.added.articles = Math.max(
+          0,
+          draft.counts.added.articles - removedArticles.size,
+        );
+      }
+    }
+
+    const removedSeries = new Set<string>();
+    if (skipSeriesIds.size > 0) {
+      const nextSeries: DBSnapshot['series'] = [];
+      for (const series of draft.series) {
+        if (skipSeriesIds.has(series.id) && !baseSeriesIds.has(series.id)) {
+          removedSeries.add(series.id);
+          continue;
+        }
+        nextSeries.push(series);
+      }
+      draft.series = nextSeries;
+      if (removedSeries.size > 0) {
+        draft.counts.added.series = Math.max(0, draft.counts.added.series - removedSeries.size);
+      }
+    }
+
+    // 同步清理系列目录里指向已跳过文章的条目，避免产生 E_SERIES_ORDER
+    if (removedArticles.size > 0) {
+      draft.series = draft.series.map((series) =>
+        series.articleIds.some((id) => removedArticles.has(id))
+          ? { ...series, articleIds: series.articleIds.filter((id) => !removedArticles.has(id)) }
+          : series,
+      );
+    }
+
+    // 同步清理仅来自 incoming 的精选条目，避免指向已跳过文章/系列产生悬空推荐
+    if (removedArticles.size > 0 || removedSeries.size > 0) {
+      let removedFeatured = 0;
+      draft.featured = draft.featured.filter((entry) => {
+        if (baseFeaturedKeys.has(featuredKey(entry))) return true;
+        const skipped =
+          (entry.targetType === 'article' && removedArticles.has(entry.targetId)) ||
+          (entry.targetType === 'series' && removedSeries.has(entry.targetId));
+        if (skipped) removedFeatured += 1;
+        return !skipped;
+      });
+      if (removedFeatured > 0) {
+        draft.counts.added.featured = Math.max(0, draft.counts.added.featured - removedFeatured);
+      }
     }
   }
 
