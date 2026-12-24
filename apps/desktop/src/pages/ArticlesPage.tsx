@@ -6,8 +6,8 @@ import {
   resolveTags,
 } from '@tpr/core';
 import type { ArticleMeta } from '@tpr/schema';
-import { useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import { DelayedSkeleton } from '../components/motion/PaperSkeletons.js';
 import { WordCount } from '../components/WordCount.js';
 import { BookCover } from '../components/work/BookCover.js';
@@ -24,13 +24,24 @@ import { R18Summary } from '../components/work/R18Summary.js';
 import { WorkStatusBadge } from '../components/work/WorkStatusBadge.js';
 import { useServices } from '../context.js';
 import { useFavorites } from '../favorites/FavoritesProvider.js';
+import {
+  clampPage,
+  computeTotalPages,
+  loadArticlesSessionState,
+  loadArticlesViewMode,
+  type PageSize,
+  type ProgressFilter,
+  parsePageSize,
+  resolveArticlesState,
+  type SortMode,
+  type StatusFilter,
+  saveArticlesSessionState,
+  saveArticlesViewMode,
+  serializeArticlesSearchParams,
+  type ViewMode,
+} from '../library/articlesState.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
 import { useReading } from '../reading/ReadingProvider.js';
-
-type StatusFilter = 'all' | 'short' | 'ongoing' | 'completed';
-type ProgressFilter = 'all' | 'unread' | 'reading' | 'done';
-type SortMode = 'updated' | 'recent' | 'title-asc';
-type ViewMode = 'card' | 'list';
 
 const STATUS_FILTERS: ReadonlyArray<{ value: StatusFilter; label: string }> = [
   { value: 'all', label: '全部' },
@@ -418,17 +429,48 @@ export function ArticlesPage() {
   const services = useServices();
   const { snapshot, status } = useLibraryContext();
   const reading = useReading();
+  const [searchParams, setSearchParams] = useSearchParams();
 
-  const [query, setQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
-  const [progressFilter, setProgressFilter] = useState<ProgressFilter>('all');
-  const [onlyTranslated, setOnlyTranslated] = useState(false);
-  const [showR18, setShowR18] = useState(true);
-  const [sortMode, setSortMode] = useState<SortMode>('updated');
-  const [viewMode, setViewMode] = useState<ViewMode>('card');
-  const [pageSize, setPageSize] = useState<number>(12);
-  const [page, setPage] = useState<number>(1);
-  const [expandedSeries, setExpandedSeries] = useState<ReadonlySet<string>>(() => new Set());
+  const databaseId = snapshot?.manifest.databaseId;
+
+  const [initialState] = useState(() =>
+    resolveArticlesState(searchParams, loadArticlesSessionState(databaseId)),
+  );
+  const [hydratedDbId, setHydratedDbId] = useState<string | undefined>(databaseId);
+
+  const [query, setQuery] = useState(initialState.query);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>(initialState.statusFilter);
+  const [progressFilter, setProgressFilter] = useState<ProgressFilter>(initialState.progressFilter);
+  const [onlyTranslated, setOnlyTranslated] = useState(initialState.onlyTranslated);
+  const [showR18, setShowR18] = useState(initialState.showR18);
+  const [sortMode, setSortMode] = useState<SortMode>(initialState.sortMode);
+  const [viewMode, setViewMode] = useState<ViewMode>(() => loadArticlesViewMode());
+  const [pageSize, setPageSize] = useState<PageSize>(initialState.pageSize);
+  const [page, setPage] = useState<number>(initialState.page);
+  const [expandedSeries, setExpandedSeries] = useState<ReadonlySet<string>>(
+    () => new Set(initialState.expandedSeries),
+  );
+
+  // 冷启动等待数据库就绪后补做一次 sessionStorage 恢复；切换数据库时隔离各库展开态。
+  useEffect(() => {
+    if (!databaseId || hydratedDbId === databaseId) return;
+    const sessionState = loadArticlesSessionState(databaseId);
+    if (hydratedDbId === undefined) {
+      const resolved = resolveArticlesState(searchParams, sessionState);
+      setQuery(resolved.query);
+      setStatusFilter(resolved.statusFilter);
+      setProgressFilter(resolved.progressFilter);
+      setOnlyTranslated(resolved.onlyTranslated);
+      setShowR18(resolved.showR18);
+      setSortMode(resolved.sortMode);
+      setPageSize(resolved.pageSize);
+      setPage(resolved.page);
+      setExpandedSeries(new Set(resolved.expandedSeries));
+    } else {
+      setExpandedSeries(new Set(sessionState?.expandedSeries ?? []));
+    }
+    setHydratedDbId(databaseId);
+  }, [databaseId, hydratedDbId, searchParams]);
 
   const loaded = services.library.current();
   const databaseDir = loaded?.dir;
@@ -507,10 +549,66 @@ export function ArticlesPage() {
   );
 
   const totalRows = rows.length;
-  const totalPages = pageSize >= 999 ? 1 : Math.max(1, Math.ceil(totalRows / pageSize));
-  const safePage = Math.min(page, totalPages);
+  const totalPages = computeTotalPages(totalRows, pageSize);
+  const safePage = clampPage(page, totalPages);
   const startIndex = pageSize >= 999 ? 0 : (safePage - 1) * pageSize;
   const visibleRows = pageSize >= 999 ? rows : rows.slice(startIndex, startIndex + pageSize);
+
+  // 数据库就绪或切换后，若当前页码超出合法范围则安全钳制到合法页码。
+  useEffect(() => {
+    if (status !== 'ready' || !snapshot) return;
+    if (page !== safePage) {
+      setPage(safePage);
+    }
+  }, [status, snapshot, page, safePage]);
+
+  const filterState = useMemo(
+    () => ({
+      query,
+      statusFilter,
+      progressFilter,
+      onlyTranslated,
+      showR18,
+      sortMode,
+      pageSize,
+      page: status === 'ready' && snapshot ? safePage : page,
+    }),
+    [
+      query,
+      statusFilter,
+      progressFilter,
+      onlyTranslated,
+      showR18,
+      sortMode,
+      pageSize,
+      page,
+      safePage,
+      status,
+      snapshot,
+    ],
+  );
+
+  // 将筛选与分页状态同步至 URL searchParams（replace: true），并按 databaseId 写入 sessionStorage。
+  useEffect(() => {
+    if (databaseId && hydratedDbId !== databaseId) return;
+
+    const nextParams = serializeArticlesSearchParams(filterState);
+    if (nextParams.toString() !== searchParams.toString()) {
+      setSearchParams(nextParams, { replace: true });
+    }
+
+    if (databaseId) {
+      saveArticlesSessionState(databaseId, {
+        ...filterState,
+        expandedSeries: Array.from(expandedSeries),
+      });
+    }
+  }, [databaseId, hydratedDbId, filterState, expandedSeries, searchParams, setSearchParams]);
+
+  const changeViewMode = (mode: ViewMode): void => {
+    setViewMode(mode);
+    saveArticlesViewMode(mode);
+  };
 
   const hasActiveFilters =
     query.trim().length > 0 ||
@@ -601,7 +699,7 @@ export function ArticlesPage() {
               type="button"
               role="tab"
               aria-selected={viewMode === 'card'}
-              onClick={() => setViewMode('card')}
+              onClick={() => changeViewMode('card')}
               className={`tpr-seg-btn flex items-center gap-1.5 ${viewMode === 'card' ? 'is-active' : ''}`}
               title="卡片视图"
             >
@@ -626,7 +724,7 @@ export function ArticlesPage() {
               type="button"
               role="tab"
               aria-selected={viewMode === 'list'}
-              onClick={() => setViewMode('list')}
+              onClick={() => changeViewMode('list')}
               className={`tpr-seg-btn flex items-center gap-1.5 ${viewMode === 'list' ? 'is-active' : ''}`}
               title="紧凑列表视图"
             >
@@ -788,7 +886,10 @@ export function ArticlesPage() {
                   <button
                     type="button"
                     aria-label="移除关键词筛选"
-                    onClick={() => setQuery('')}
+                    onClick={() => {
+                      setQuery('');
+                      setPage(1);
+                    }}
                     className="tpr-active-pill-remove"
                   >
                     ×
@@ -801,7 +902,10 @@ export function ArticlesPage() {
                   <button
                     type="button"
                     aria-label="移除形态筛选"
-                    onClick={() => setStatusFilter('all')}
+                    onClick={() => {
+                      setStatusFilter('all');
+                      setPage(1);
+                    }}
                     className="tpr-active-pill-remove"
                   >
                     ×
@@ -816,7 +920,10 @@ export function ArticlesPage() {
                   <button
                     type="button"
                     aria-label="移除进度筛选"
-                    onClick={() => setProgressFilter('all')}
+                    onClick={() => {
+                      setProgressFilter('all');
+                      setPage(1);
+                    }}
                     className="tpr-active-pill-remove"
                   >
                     ×
@@ -829,7 +936,10 @@ export function ArticlesPage() {
                   <button
                     type="button"
                     aria-label="移除仅看译文筛选"
-                    onClick={() => setOnlyTranslated(false)}
+                    onClick={() => {
+                      setOnlyTranslated(false);
+                      setPage(1);
+                    }}
                     className="tpr-active-pill-remove"
                   >
                     ×
@@ -842,7 +952,10 @@ export function ArticlesPage() {
                   <button
                     type="button"
                     aria-label="恢复显示 R18"
-                    onClick={() => setShowR18(true)}
+                    onClick={() => {
+                      setShowR18(true);
+                      setPage(1);
+                    }}
                     className="tpr-active-pill-remove"
                   >
                     ×
@@ -1007,7 +1120,7 @@ export function ArticlesPage() {
                   id="library-page-size"
                   value={pageSize}
                   onChange={(event) => {
-                    setPageSize(Number(event.target.value));
+                    setPageSize(parsePageSize(event.target.value));
                     setPage(1);
                   }}
                   aria-label="每页显示条数"
