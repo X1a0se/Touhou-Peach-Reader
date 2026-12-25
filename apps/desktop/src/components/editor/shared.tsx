@@ -215,12 +215,134 @@ export function useFocusJump(
   }, [token, id]);
 }
 
-export function EntityEmptyState({ text }: { text: string }) {
+export function EntityEmptyState({
+  text,
+  collapsedBar,
+}: {
+  text: string;
+  collapsedBar?: ReactNode;
+}) {
   return (
-    <div className="flex h-full items-center justify-center bg-[var(--tpr-bg)] p-8">
-      <div className="max-w-[360px] rounded-xl border border-dashed border-[var(--tpr-border)] bg-[var(--tpr-surface)] px-6 py-8 text-center">
-        <p className="m-0 text-[13.5px] text-[var(--tpr-muted)]">{text}</p>
+    <div className="flex h-full flex-col bg-[var(--tpr-bg)]">
+      {collapsedBar ? <div className="px-6 pt-4">{collapsedBar}</div> : null}
+      <div className="flex flex-1 items-center justify-center p-8">
+        <div className="max-w-[360px] rounded-xl border border-dashed border-[var(--tpr-border)] bg-[var(--tpr-surface)] px-6 py-8 text-center">
+          <p className="m-0 text-[13.5px] text-[var(--tpr-muted)]">{text}</p>
+        </div>
       </div>
     </div>
+  );
+}
+
+/** 左侧列表栏折叠图标按钮（32×32，置于列表栏顶部右侧） */
+export function ListPaneCollapseButton({
+  onClick,
+  size = 'md',
+}: {
+  onClick(): void;
+  size?: 'sm' | 'md';
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`tpr-editor-list-collapse-btn ${size === 'sm' ? 'h-[26px] w-[26px]' : 'h-[32px] w-[32px]'}`}
+      title="收起列表栏"
+      aria-label="收起列表栏"
+    >
+      <svg
+        className={size === 'sm' ? 'h-[13px] w-[13px]' : 'h-[14px] w-[14px]'}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <rect x="3" y="4" width="18" height="16" rx="2" />
+        <line x1="9" y1="4" x2="9" y2="20" />
+        <polyline points="15 10 13 12 15 14" />
+      </svg>
+    </button>
+  );
+}
+
+/** 左侧实体列表栏折叠后，在右侧表单顶部展示的快捷展开条 */
+export function CollapsedListExpandBar({
+  label,
+  count,
+  currentTitle,
+  onExpand,
+}: {
+  label: string;
+  count: number;
+  currentTitle?: string | undefined;
+  onExpand(): void;
+}) {
+  return (
+    <div className="tpr-collapsed-list-bar">
+      <div className="flex min-w-0 items-center gap-2 text-[12.5px] text-[var(--tpr-fg-2)]">
+        <span className="shrink-0 font-medium">
+          已收起{label}列表栏（<span className="tpr-font-mono-num">{count}</span> 项）
+        </span>
+        {currentTitle ? (
+          <>
+            <span className="text-[var(--tpr-border)]" aria-hidden="true">
+              ·
+            </span>
+            <span className="tpr-truncate text-[var(--tpr-muted)]">当前：{currentTitle}</span>
+          </>
+        ) : null}
+      </div>
+      <button type="button" onClick={onExpand} className="tpr-collapsed-list-expand-btn">
+        <svg
+          className="h-[13px] w-[13px]"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <rect x="3" y="4" width="18" height="16" rx="2" />
+          <line x1="9" y1="4" x2="9" y2="20" />
+          <polyline points="13 10 15 12 13 14" />
+        </svg>
+        <span>展开{label}列表</span>
+      </button>
+    </div>
+  );
+}
+
+/** 统一线框 SVG 复选框（纯视觉，不依赖文本对勾） */
+export function PaperCheckbox({
+  checked,
+  tone = 'accent',
+}: {
+  checked: boolean;
+  tone?: 'accent' | 'warn';
+}) {
+  return (
+    <span
+      className={`tpr-paper-checkbox ${tone === 'warn' ? 'is-warn' : ''} ${checked ? 'is-checked' : ''}`}
+      aria-hidden="true"
+    >
+      {checked ? (
+        <svg
+          className="h-[11px] w-[11px]"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <polyline points="20 6 9 17 4 12" />
+        </svg>
+      ) : null}
+    </span>
   );
 }

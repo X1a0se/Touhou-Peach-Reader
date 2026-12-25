@@ -1,7 +1,14 @@
 import type { DBSnapshot, Editor, OrphanImagesReport } from '@tpr/core';
 import { sortByUpdatedAtDesc } from '@tpr/core';
 import type { CreditsEntry, ImageKind, Recommendation } from '@tpr/schema';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  type PointerEvent as ReactPointerEvent,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useServices } from '../../context.js';
 import { filterByQuery, joinSearchParts } from '../../editor/filter.js';
 import { formatBytes, prepareImageUpload, uploadNotice } from '../../editor/image-upload.js';
@@ -16,7 +23,16 @@ import { FeaturedTargetPicker } from '../FeaturedTargetPicker.js';
 import { ImageFilePicker } from '../ImageFilePicker.js';
 import { ListSearchInput } from '../ListSearchInput.js';
 import { RecommendationList } from '../Recommendation.js';
-import { errorText, Field, IMAGE_KIND_LABEL, type Run, useFocusJump } from './shared.js';
+import {
+  CollapsedListExpandBar,
+  errorText,
+  Field,
+  IMAGE_KIND_LABEL,
+  ListPaneCollapseButton,
+  PaperCheckbox,
+  type Run,
+  useFocusJump,
+} from './shared.js';
 
 const IMAGE_KINDS: ImageKind[] = ['cover', 'illustration', 'captioned', 'other'];
 
@@ -46,6 +62,9 @@ export function ImagesPanel({
   const [scanningOrphans, setScanningOrphans] = useState(false);
   const [cleaningOrphans, setCleaningOrphans] = useState(false);
   const [orphanReport, setOrphanReport] = useState<OrphanImagesReport | null>(null);
+  const [orphanScanActive, setOrphanScanActive] = useState(false);
+  const [orphanSelectedIds, setOrphanSelectedIds] = useState<Set<string>>(new Set());
+  const [orphanConfirmOpen, setOrphanConfirmOpen] = useState(false);
   const [scanNotice, setScanNotice] = useState<{ kind: 'info' | 'danger'; text: string } | null>(
     null,
   );
@@ -56,18 +75,18 @@ export function ImagesPanel({
 
   const scanOrphans = async (): Promise<void> => {
     if (scanningOrphans) return;
+    if (orphanScanActive) {
+      setOrphanScanActive(false);
+      setOrphanConfirmOpen(false);
+      return;
+    }
     setScanningOrphans(true);
     setScanNotice(null);
     try {
       const report = await editor.scanOrphanImages();
-      if (report.orphans.length === 0) {
-        setScanNotice({
-          kind: 'info',
-          text: `扫描完成（共检查 ${snapshot.images.length} 张图片、${report.scannedArticles} 篇文章正文）：未发现未使用图片。`,
-        });
-      } else {
-        setOrphanReport(report);
-      }
+      setOrphanReport(report);
+      setOrphanSelectedIds(new Set(report.orphans.map((item) => item.image.id)));
+      setOrphanScanActive(true);
     } catch (cause) {
       setScanNotice({ kind: 'danger', text: `扫描未使用图片失败：${errorText(cause)}` });
     } finally {
@@ -89,7 +108,10 @@ export function ImagesPanel({
         { kind: 'notice', id: 'clean-orphan-images' },
       );
       if (ok) {
+        setOrphanConfirmOpen(false);
+        setOrphanScanActive(false);
         setOrphanReport(null);
+        setOrphanSelectedIds(new Set());
         setScanNotice(null);
         if (selectedId && ids.includes(selectedId)) {
           setSelectedId(null);
@@ -100,10 +122,36 @@ export function ImagesPanel({
     }
   };
 
+  const orphanById = useMemo(
+    () => new Map((orphanReport?.orphans ?? []).map((item) => [item.image.id, item])),
+    [orphanReport],
+  );
+  const activeOrphans = useMemo(
+    () =>
+      (orphanReport?.orphans ?? []).filter((item) =>
+        snapshot.images.some((img) => img.id === item.image.id),
+      ),
+    [orphanReport, snapshot.images],
+  );
+  const selectedOrphanItems = useMemo(
+    () => activeOrphans.filter((item) => orphanSelectedIds.has(item.image.id)),
+    [activeOrphans, orphanSelectedIds],
+  );
+  const selectedOrphanBytes = useMemo(
+    () => selectedOrphanItems.reduce((sum, item) => sum + item.bytes, 0),
+    [selectedOrphanItems],
+  );
+  const allOrphansSelected =
+    activeOrphans.length > 0 && selectedOrphanItems.length === activeOrphans.length;
+
   const baseImages = recent.order(
     'image',
     sortByUpdatedAtDesc(
-      visibleIds ? snapshot.images.filter((image) => visibleIds.has(image.id)) : snapshot.images,
+      orphanScanActive
+        ? activeOrphans.map((item) => item.image)
+        : visibleIds
+          ? snapshot.images.filter((image) => visibleIds.has(image.id))
+          : snapshot.images,
     ),
   );
   const visibleImages = filterByQuery(baseImages, listQuery, (image) =>
@@ -171,7 +219,7 @@ export function ImagesPanel({
             <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
-                className="tpr-btn-secondary-accent min-h-[32px] px-3 text-[12.5px]"
+                className={`${orphanScanActive ? 'tpr-btn-primary' : 'tpr-btn-secondary-accent'} min-h-[32px] px-3 text-[12.5px]`}
                 disabled={scanningOrphans || snapshot.images.length === 0}
                 onClick={() => void scanOrphans()}
               >
@@ -188,7 +236,13 @@ export function ImagesPanel({
                   <circle cx="11" cy="11" r="8" />
                   <line x1="21" y1="21" x2="16.65" y2="16.65" />
                 </svg>
-                <span>{scanningOrphans ? '扫描中…' : '扫描未使用图片'}</span>
+                <span>
+                  {scanningOrphans
+                    ? '扫描中…'
+                    : orphanScanActive
+                      ? '正在查看未使用图片'
+                      : '查找未使用的图片'}
+                </span>
               </button>
               <CompressImagesSwitch compact />
             </div>
@@ -238,6 +292,78 @@ export function ImagesPanel({
           </div>
         </form>
 
+        {/* Amber Solid Paper Orphan Cleaning Bar */}
+        {orphanScanActive && orphanReport ? (
+          <section className="tpr-orphan-clean-bar" aria-label="未使用图片查找与清理条">
+            <div className="flex min-w-0 items-start gap-2.5">
+              <svg
+                className="mt-0.5 h-[17px] w-[17px] shrink-0 text-[var(--tpr-warn)]"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.85"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+                <line x1="12" y1="9" x2="12" y2="13" />
+                <line x1="12" y1="17" x2="12.01" y2="17" />
+              </svg>
+              <div className="min-w-0">
+                <div className="tpr-font-mono-num text-[13.5px] font-bold text-[var(--tpr-fg)]">
+                  {activeOrphans.length > 0
+                    ? `找到 ${activeOrphans.length} 张未使用的图片 · ${orphanReport.hasEstimated ? '约' : ''}可释放 ${formatBytes(orphanReport.totalBytes)}`
+                    : '检查完成：当前图库中的图片都已被使用'}
+                </div>
+                <div className="mt-0.5 text-[12px] text-[var(--tpr-warn-fg)]">
+                  已检查全库文章/系列封面、插图及 {orphanReport.scannedArticles} 篇文章正文
+                  {selectedOrphanItems.length > 0
+                    ? ` · 当前已选 ${selectedOrphanItems.length} 张（${orphanReport.hasEstimated ? '约 ' : ''}${formatBytes(selectedOrphanBytes)}）`
+                    : ''}
+                </div>
+              </div>
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              {activeOrphans.length > 0 ? (
+                <>
+                  <button
+                    type="button"
+                    className="tpr-btn-ghost min-h-[30px] px-2.5 text-[12px]"
+                    onClick={() =>
+                      setOrphanSelectedIds(
+                        allOrphansSelected
+                          ? new Set()
+                          : new Set(activeOrphans.map((item) => item.image.id)),
+                      )
+                    }
+                  >
+                    {allOrphansSelected ? '取消全选' : '全部选中'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selectedOrphanItems.length === 0 || cleaningOrphans}
+                    className="tpr-btn-danger-ghost min-h-[30px] px-2.5 text-[12px]"
+                    onClick={() => setOrphanConfirmOpen(true)}
+                  >
+                    一键清理选中 ({selectedOrphanItems.length})
+                  </button>
+                </>
+              ) : null}
+              <button
+                type="button"
+                className="tpr-btn-ghost min-h-[30px] px-2.5 text-[12px]"
+                onClick={() => {
+                  setOrphanScanActive(false);
+                  setOrphanConfirmOpen(false);
+                }}
+              >
+                退出查看
+              </button>
+            </div>
+          </section>
+        ) : null}
+
         {/* Gallery Grid + Sticky Inspector */}
         <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_310px]">
           <div className="flex flex-col gap-3">
@@ -262,24 +388,50 @@ export function ImagesPanel({
               <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3">
                 {visibleImages.map((image) => {
                   const active = selectedImg?.id === image.id;
+                  const orphanItem = orphanById.get(image.id);
+                  const orphanChecked = orphanScanActive && orphanSelectedIds.has(image.id);
                   return (
                     <button
                       key={image.id}
                       type="button"
                       data-image-id={image.id}
-                      onClick={() => setSelectedId(image.id)}
+                      onClick={() => {
+                        setSelectedId(image.id);
+                        if (orphanScanActive) {
+                          setOrphanSelectedIds((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(image.id)) next.delete(image.id);
+                            else next.add(image.id);
+                            return next;
+                          });
+                        }
+                      }}
                       className={`tpr-paper-card flex cursor-pointer flex-col overflow-hidden p-0 text-left transition-colors ${
-                        active
-                          ? 'border-[var(--tpr-accent)] ring-2 ring-[var(--tpr-accent-soft)]'
-                          : 'hover:border-[var(--tpr-muted)]'
+                        orphanScanActive
+                          ? `tpr-orphan-img-card ${orphanChecked ? 'is-orphan-selected' : ''}`
+                          : active
+                            ? 'border-[var(--tpr-accent)] ring-2 ring-[var(--tpr-accent-soft)]'
+                            : 'hover:border-[var(--tpr-muted)]'
                       }`}
                     >
-                      <div className="flex aspect-[4/3] w-full items-center justify-center overflow-hidden border-b border-[var(--tpr-border-soft)] bg-[var(--tpr-surface-warm)] p-2">
+                      <div className="relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden border-b border-[var(--tpr-border-soft)] bg-[var(--tpr-surface-warm)] p-2">
                         <img
                           src={toUrl(image)}
                           alt={image.caption ?? image.file}
                           className="max-h-full max-w-full rounded object-contain"
                         />
+                        {orphanScanActive ? (
+                          <>
+                            <span className="absolute top-2 left-2">
+                              <PaperCheckbox checked={orphanChecked} tone="warn" />
+                            </span>
+                            {orphanItem ? (
+                              <span className="tpr-orphan-badge absolute top-2 right-2">
+                                未引用 · {formatBytes(orphanItem.bytes)}
+                              </span>
+                            ) : null}
+                          </>
+                        ) : null}
                       </div>
                       <div className="flex w-full flex-col gap-1 p-2.5">
                         <div className="flex items-center justify-between gap-1.5">
@@ -407,12 +559,16 @@ export function ImagesPanel({
         </div>
       </div>
 
-      {orphanReport ? (
+      {orphanConfirmOpen && orphanReport ? (
         <OrphanImagesDialog
-          report={orphanReport}
+          report={{
+            ...orphanReport,
+            orphans: selectedOrphanItems,
+            totalBytes: selectedOrphanBytes,
+          }}
           toUrl={toUrl}
           busy={cleaningOrphans}
-          onCancel={() => setOrphanReport(null)}
+          onCancel={() => setOrphanConfirmOpen(false)}
           onConfirm={(ids, bytes) => void cleanOrphans(ids, bytes)}
         />
       ) : null}
@@ -644,12 +800,16 @@ export function FeaturedPanel({
   editor,
   visibleIds = null,
   focus = null,
+  listCollapsed = false,
+  onToggleListCollapsed,
 }: {
   snapshot: DBSnapshot;
   run: Run;
   editor: Editor;
   visibleIds?: Set<string> | null;
   focus?: { id: string; token: number } | null;
+  listCollapsed?: boolean;
+  onToggleListCollapsed?: (() => void) | undefined;
 }) {
   const services = useServices();
   const databaseId = services.library.current()?.databaseId ?? '';
@@ -763,18 +923,28 @@ export function FeaturedPanel({
     enabled: Boolean(box.draftId),
   });
 
+  const collapsedBar =
+    listCollapsed && onToggleListCollapsed ? (
+      <CollapsedListExpandBar
+        label="推荐语"
+        count={snapshot.featured.length}
+        currentTitle={targetId ? (getTitle(targetType, targetId) ?? targetId) : '新建精选推荐'}
+        onExpand={onToggleListCollapsed}
+      />
+    ) : null;
+
   return (
-    <div className="tpr-editor-master-detail">
+    <div className={`tpr-editor-master-detail ${listCollapsed ? 'is-list-collapsed' : ''}`}>
       {/* Left List Pane */}
       <aside className="tpr-editor-list-pane" aria-label="推荐语列表栏">
-        <div className="border-b border-[var(--tpr-border-soft)] p-3">
+        <div className="tpr-editor-list-top-row">
           <button
             type="button"
-            className="tpr-btn-primary min-h-[34px] w-full text-[13px]"
+            className="tpr-btn-primary min-h-[32px] min-w-0 flex-1 px-2.5 text-[12.5px]"
             onClick={startDraft}
           >
             <svg
-              className="h-[15px] w-[15px]"
+              className="h-[14px] w-[14px] shrink-0"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
@@ -786,8 +956,11 @@ export function FeaturedPanel({
               <line x1="12" y1="5" x2="12" y2="19" />
               <line x1="5" y1="12" x2="19" y2="12" />
             </svg>
-            <span>新建精选推荐</span>
+            <span className="tpr-truncate">新建精选推荐</span>
           </button>
+          {onToggleListCollapsed ? (
+            <ListPaneCollapseButton onClick={onToggleListCollapsed} />
+          ) : null}
         </div>
 
         <DraftList
@@ -867,6 +1040,7 @@ export function FeaturedPanel({
       >
         <div className="tpr-editor-form-scroll">
           <div className="tpr-editor-form-inner">
+            {collapsedBar}
             {draftError ? (
               <div className="tpr-status-banner tpr-status-banner--warn py-2.5 text-[12.5px]">
                 <span>草稿未保存：{draftError}</span>
@@ -1045,6 +1219,22 @@ const newCreditsKey = (): string => `credit-${Math.random().toString(36).slice(2
 const withCreditsKeys = (entries: readonly CreditsEntry[]): CreditsRow[] =>
   entries.map((entry) => ({ ...entry, key: newCreditsKey() }));
 
+interface CreditsDragState {
+  pointerId: number;
+  startX: number;
+  startY: number;
+  lastClientY: number;
+  fromIdx: number;
+  targetToIdx: number;
+  sourceCard: HTMLElement;
+  listEl: HTMLElement;
+  ghostEl: HTMLElement | null;
+  active: boolean;
+  offsetY: number;
+  fixedLeft: number;
+  autoScrollRaf: number | null;
+}
+
 export function CreditsPanel({
   snapshot,
   run,
@@ -1064,6 +1254,14 @@ export function CreditsPanel({
   const store = useDraftStore(databaseId);
   const box = useDraftBox<CreditsDraftPayload>(store, 'credits');
   const [rows, setRows] = useState<CreditsRow[]>(() => withCreditsKeys(snapshot.credits));
+  const [reorderedKey, setReorderedKey] = useState<string | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const listRef = useRef<HTMLOListElement | null>(null);
+  const dragRef = useRef<CreditsDragState | null>(null);
+  const rowsRef = useRef(rows);
+  const cleanupDragRef = useRef<() => void>(() => {});
+  rowsRef.current = rows;
+
   const matched = (index: number): boolean => !visibleIds || visibleIds.has(`credits:${index}`);
 
   useFocusJump(focus, (id) => {
@@ -1073,13 +1271,261 @@ export function CreditsPanel({
       ?.scrollIntoView({ block: 'center', behavior: reduced ? 'auto' : 'smooth' });
   });
 
-  const move = (index: number, delta: number) => {
-    const next = [...rows];
-    const [item] = next.splice(index, 1);
+  useEffect(() => {
+    if (!reorderedKey) return;
+    const timer = window.setTimeout(() => setReorderedKey(null), 260);
+    return () => window.clearTimeout(timer);
+  }, [reorderedKey]);
+
+  useEffect(() => {
+    return () => {
+      cleanupDragRef.current();
+    };
+  }, []);
+
+  const reorderRow = (fromIdx: number, toIdx: number): void => {
+    const current = rowsRef.current;
+    if (
+      fromIdx < 0 ||
+      fromIdx >= current.length ||
+      toIdx < 0 ||
+      toIdx >= current.length ||
+      fromIdx === toIdx
+    ) {
+      return;
+    }
+    const next = [...current];
+    const [item] = next.splice(fromIdx, 1);
     if (!item) return;
-    next.splice(Math.max(0, Math.min(next.length, index + delta)), 0, item);
+    next.splice(toIdx, 0, item);
+    setReorderedKey(item.key);
     setRows(next);
   };
+
+  const move = (index: number, delta: number) => {
+    reorderRow(index, index + delta);
+  };
+
+  const clearAckDropIndicators = (listEl: HTMLElement | null) => {
+    if (!listEl) return;
+    for (const el of listEl.querySelectorAll('.is-drop-before, .is-drop-after')) {
+      el.classList.remove('is-drop-before', 'is-drop-after');
+    }
+  };
+
+  const handleHeaderPointerDown = (
+    event: ReactPointerEvent<HTMLDivElement>,
+    fromIdx: number,
+  ): void => {
+    if (event.button !== 0 && event.pointerType === 'mouse') return;
+    if (rows.length <= 1) return;
+
+    const target = event.target as HTMLElement;
+    const btn = target.closest('button');
+    if (btn && !btn.hasAttribute('data-ack-drag-handle')) return;
+
+    const card = event.currentTarget.closest<HTMLElement>('[data-ack-card]');
+    const listEl = listRef.current;
+    if (!card || !listEl) return;
+
+    cleanupDragRef.current();
+
+    const updateDropTarget = (clientY: number) => {
+      const ds = dragRef.current;
+      if (!ds?.active) return;
+      const cards = [...ds.listEl.querySelectorAll<HTMLElement>('[data-ack-card]')];
+      if (cards.length === 0) return;
+
+      clearAckDropIndicators(ds.listEl);
+
+      let insertIdx: number | null = null;
+      let indicatorCard: HTMLElement | null = null;
+      let indicatorPos: 'before' | 'after' | null = null;
+
+      for (const candidateCard of cards) {
+        const rect = candidateCard.getBoundingClientRect();
+        const mid = rect.top + rect.height / 2;
+        if (clientY < mid) {
+          insertIdx = Number(candidateCard.getAttribute('data-idx'));
+          indicatorCard = candidateCard;
+          indicatorPos = 'before';
+          break;
+        }
+      }
+
+      if (insertIdx === null) {
+        const lastCard = cards[cards.length - 1];
+        if (lastCard) {
+          insertIdx = Number(lastCard.getAttribute('data-idx')) + 1;
+          indicatorCard = lastCard;
+          indicatorPos = 'after';
+        }
+      }
+
+      if (insertIdx === null) return;
+      const toIdx = insertIdx > ds.fromIdx ? insertIdx - 1 : insertIdx;
+      ds.targetToIdx = toIdx;
+
+      if (toIdx !== ds.fromIdx && indicatorCard && indicatorPos) {
+        indicatorCard.classList.add(indicatorPos === 'before' ? 'is-drop-before' : 'is-drop-after');
+      }
+    };
+
+    const tickAutoScroll = () => {
+      const ds = dragRef.current;
+      if (!ds?.active) return;
+      const scrollEl = scrollContainerRef.current;
+      if (scrollEl) {
+        const rect = scrollEl.getBoundingClientRect();
+        const edge = 64;
+        let delta = 0;
+        if (ds.lastClientY < rect.top + edge) {
+          delta = -Math.ceil(((rect.top + edge - ds.lastClientY) / edge) * 12);
+        } else if (ds.lastClientY > rect.bottom - edge) {
+          delta = Math.ceil(((ds.lastClientY - (rect.bottom - edge)) / edge) * 12);
+        }
+        if (delta !== 0) {
+          const prevTop = scrollEl.scrollTop;
+          scrollEl.scrollTop += delta;
+          if (scrollEl.scrollTop !== prevTop) {
+            updateDropTarget(ds.lastClientY);
+          }
+        }
+      }
+      ds.autoScrollRaf = window.requestAnimationFrame(tickAutoScroll);
+    };
+
+    const onPointerMove = (moveEvent: PointerEvent) => {
+      const ds = dragRef.current;
+      if (!ds || moveEvent.pointerId !== ds.pointerId) return;
+      ds.lastClientY = moveEvent.clientY;
+
+      if (!ds.active) {
+        const dx = moveEvent.clientX - ds.startX;
+        const dy = moveEvent.clientY - ds.startY;
+        if (Math.hypot(dx, dy) < 5) return;
+
+        ds.active = true;
+        if (document.activeElement instanceof HTMLElement) {
+          document.activeElement.blur();
+        }
+
+        const rect = ds.sourceCard.getBoundingClientRect();
+        ds.offsetY = ds.startY - rect.top;
+        ds.fixedLeft = rect.left;
+
+        const ghost = ds.sourceCard.cloneNode(true) as HTMLElement;
+        ghost.classList.remove(
+          'is-dragging',
+          'is-drop-before',
+          'is-drop-after',
+          'is-just-reordered',
+        );
+        ghost.classList.add('tpr-ack-drag-ghost');
+        ghost.setAttribute('aria-hidden', 'true');
+        ghost.style.width = `${rect.width}px`;
+        ghost.style.height = `${rect.height}px`;
+
+        const sourceInputs = ds.sourceCard.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+          'input, textarea',
+        );
+        const ghostInputs = ghost.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+          'input, textarea',
+        );
+        sourceInputs.forEach((inp, i) => {
+          const targetInp = ghostInputs[i];
+          if (targetInp) {
+            targetInp.value = inp.value;
+            targetInp.tabIndex = -1;
+          }
+        });
+        for (const ghostBtn of ghost.querySelectorAll('button')) {
+          ghostBtn.tabIndex = -1;
+        }
+
+        document.body.appendChild(ghost);
+        ds.ghostEl = ghost;
+
+        ds.sourceCard.classList.add('is-dragging');
+        document.body.classList.add('is-ack-dragging');
+        ds.autoScrollRaf = window.requestAnimationFrame(tickAutoScroll);
+      }
+
+      moveEvent.preventDefault();
+      if (ds.ghostEl) {
+        const ghostY = moveEvent.clientY - ds.offsetY;
+        const ghostX =
+          ds.fixedLeft + Math.max(-18, Math.min(18, (moveEvent.clientX - ds.startX) * 0.25));
+        ds.ghostEl.style.transform = `translate3d(${ghostX}px, ${ghostY}px, 0) scale(1.01)`;
+      }
+      updateDropTarget(moveEvent.clientY);
+    };
+
+    const cleanup = () => {
+      const ds = dragRef.current;
+      if (!ds) return;
+      if (ds.autoScrollRaf !== null) window.cancelAnimationFrame(ds.autoScrollRaf);
+      if (ds.ghostEl?.parentNode) ds.ghostEl.parentNode.removeChild(ds.ghostEl);
+      ds.sourceCard.classList.remove('is-dragging');
+      clearAckDropIndicators(ds.listEl);
+      document.body.classList.remove('is-ack-dragging');
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerCancel);
+      window.removeEventListener('keydown', onDragKeydown);
+      dragRef.current = null;
+    };
+
+    const onPointerUp = (upEvent: PointerEvent) => {
+      const ds = dragRef.current;
+      if (!ds || upEvent.pointerId !== ds.pointerId) return;
+      const wasActive = ds.active;
+      const startIndex = ds.fromIdx;
+      const targetIndex = ds.targetToIdx;
+      cleanup();
+
+      if (wasActive && targetIndex !== startIndex) {
+        reorderRow(startIndex, targetIndex);
+      }
+    };
+
+    const onPointerCancel = (cancelEvent: PointerEvent) => {
+      const ds = dragRef.current;
+      if (!ds || cancelEvent.pointerId !== ds.pointerId) return;
+      cleanup();
+    };
+
+    const onDragKeydown = (keyEvent: KeyboardEvent) => {
+      if (keyEvent.key === 'Escape' && dragRef.current) {
+        keyEvent.preventDefault();
+        cleanup();
+      }
+    };
+
+    cleanupDragRef.current = cleanup;
+    dragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      lastClientY: event.clientY,
+      fromIdx,
+      targetToIdx: fromIdx,
+      sourceCard: card,
+      listEl,
+      ghostEl: null,
+      active: false,
+      offsetY: 0,
+      fixedLeft: 0,
+      autoScrollRaf: null,
+    };
+
+    window.addEventListener('pointermove', onPointerMove, { passive: false });
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerCancel);
+    window.addEventListener('keydown', onDragKeydown);
+  };
+
+  const canReorder = rows.length > 1;
 
   const openDraft = (id: string) => {
     const draft = box.open(id);
@@ -1123,15 +1569,15 @@ export function CreditsPanel({
         });
       }}
     >
-      <div className="tpr-editor-form-scroll">
+      <div className="tpr-editor-form-scroll" ref={scrollContainerRef}>
         <div className="mx-auto flex max-w-[960px] flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="tpr-font-display m-0 text-[17px] font-bold text-[var(--tpr-fg)]">
-                鸣谢名单管理（整表编辑）
+              <h2 className="tpr-font-display m-0 text-[16px] font-bold text-[var(--tpr-fg)]">
+                鸣谢名单管理
               </h2>
-              <p className="m-0 mt-0.5 text-[12.5px] text-[var(--tpr-muted)]">
-                支持新增条目、上下移动调整展示顺序、删除与整体保存至 .tpr 数据库
+              <p className="m-0 mt-0.5 text-[12px] text-[var(--tpr-muted)]">
+                拖拽卡片标题栏或点右侧箭头调整展示顺序，整体保存至 .tpr 数据库
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -1211,150 +1657,200 @@ export function CreditsPanel({
             </div>
           ) : null}
 
-          <div className="flex flex-col gap-3">
-            {rows.map((row, index) => (
-              <div
-                key={row.key}
-                data-credits-index={index}
-                className={`tpr-paper-card flex flex-col gap-3 p-4 ${
-                  matched(index) && visibleIds
-                    ? 'border-[var(--tpr-accent)] ring-2 ring-[var(--tpr-accent-soft)]'
-                    : ''
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2 border-b border-[var(--tpr-border-soft)] pb-2">
-                  <span className="tpr-font-mono-num text-[12px] font-semibold text-[var(--tpr-muted)]">
-                    条目 #{index + 1}
-                  </span>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      className="tpr-btn-icon-only h-7 w-7"
-                      onClick={() => move(index, -1)}
-                      disabled={index === 0}
-                      aria-label="上移"
-                      title="上移"
-                    >
-                      <svg
-                        className="h-[14px] w-[14px]"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        aria-hidden="true"
+          <ol ref={listRef} className="tpr-ack-order-list m-0 flex flex-col gap-3 pl-0">
+            {rows.map((row, index) => {
+              const rowLabel = row.name.trim() || `条目 #${index + 1}`;
+              return (
+                <li
+                  key={row.key}
+                  data-credits-index={index}
+                  data-ack-card
+                  data-ack-id={row.key}
+                  data-idx={index}
+                  onDragStart={(event) => event.preventDefault()}
+                  className={`tpr-paper-card tpr-ack-order-card flex list-none flex-col gap-3 p-4 ${
+                    reorderedKey === row.key ? 'is-just-reordered' : ''
+                  } ${
+                    matched(index) && visibleIds
+                      ? 'border-[var(--tpr-accent)] ring-2 ring-[var(--tpr-accent-soft)]'
+                      : ''
+                  }`}
+                >
+                  <div
+                    data-ack-drag-header
+                    onPointerDown={(event) => handleHeaderPointerDown(event, index)}
+                    className={`tpr-ack-card-header ${canReorder ? 'is-draggable' : ''} flex items-center justify-between gap-2 border-b border-[var(--tpr-border-soft)] pb-2`}
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <button
+                        type="button"
+                        data-ack-drag-handle
+                        disabled={!canReorder}
+                        aria-label={`拖动调整「${rowLabel}」排序，聚焦后也可按上下方向键移动`}
+                        title={
+                          canReorder
+                            ? '按住拖动调整排序（聚焦后也可按 ↑ ↓ 键移动）'
+                            : '仅有一条鸣谢记录'
+                        }
+                        onKeyDown={(event) => {
+                          if (event.key === 'ArrowUp' && index > 0) {
+                            event.preventDefault();
+                            move(index, -1);
+                          } else if (event.key === 'ArrowDown' && index < rows.length - 1) {
+                            event.preventDefault();
+                            move(index, 1);
+                          }
+                        }}
+                        className="tpr-ack-drag-handle"
                       >
-                        <polyline points="18 15 12 9 6 15" />
-                      </svg>
-                    </button>
-                    <button
-                      type="button"
-                      className="tpr-btn-icon-only h-7 w-7"
-                      onClick={() => move(index, 1)}
-                      disabled={index === rows.length - 1}
-                      aria-label="下移"
-                      title="下移"
-                    >
-                      <svg
-                        className="h-[14px] w-[14px]"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        aria-hidden="true"
+                        <svg
+                          className="h-[14px] w-[14px]"
+                          viewBox="0 0 24 24"
+                          fill="currentColor"
+                          aria-hidden="true"
+                        >
+                          <circle cx="9" cy="6" r="1.5" />
+                          <circle cx="15" cy="6" r="1.5" />
+                          <circle cx="9" cy="12" r="1.5" />
+                          <circle cx="15" cy="12" r="1.5" />
+                          <circle cx="9" cy="18" r="1.5" />
+                          <circle cx="15" cy="18" r="1.5" />
+                        </svg>
+                      </button>
+                      <span className="tpr-ack-order-badge tpr-font-mono-num inline-flex items-center rounded border border-[var(--tpr-border-soft)] bg-[var(--tpr-surface-warm)] px-1.5 py-0.5 text-[11.5px] font-semibold text-[var(--tpr-muted)]">
+                        条目 #{index + 1}
+                      </span>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        className="tpr-btn-icon-only h-7 w-7"
+                        onClick={() => move(index, -1)}
+                        disabled={index === 0}
+                        aria-label="上移"
+                        title="上移"
                       >
-                        <polyline points="6 9 12 15 18 9" />
-                      </svg>
-                    </button>
-                    <button
-                      type="button"
-                      className="tpr-btn-icon-only h-7 w-7 text-[var(--tpr-danger-fg)]"
-                      onClick={() => setRows(rows.filter((_, i) => i !== index))}
-                      aria-label="删除"
-                      title="删除此条目"
-                    >
-                      <svg
-                        className="h-[14px] w-[14px]"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.9"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        aria-hidden="true"
+                        <svg
+                          className="h-[14px] w-[14px]"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <polyline points="18 15 12 9 6 15" />
+                        </svg>
+                      </button>
+                      <button
+                        type="button"
+                        className="tpr-btn-icon-only h-7 w-7"
+                        onClick={() => move(index, 1)}
+                        disabled={index === rows.length - 1}
+                        aria-label="下移"
+                        title="下移"
                       >
-                        <polyline points="3 6 5 6 21 6" />
-                        <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
-                      </svg>
-                    </button>
+                        <svg
+                          className="h-[14px] w-[14px]"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <polyline points="6 9 12 15 18 9" />
+                        </svg>
+                      </button>
+                      <button
+                        type="button"
+                        className="tpr-btn-icon-only h-7 w-7 text-[var(--tpr-danger-fg)]"
+                        onClick={() => setRows(rows.filter((_, i) => i !== index))}
+                        aria-label="删除"
+                        title="删除此条目"
+                      >
+                        <svg
+                          className="h-[14px] w-[14px]"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.9"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <polyline points="3 6 5 6 21 6" />
+                          <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                        </svg>
+                      </button>
+                    </div>
                   </div>
-                </div>
 
-                <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-                  <Field label="姓名 / 组织 (name)" required>
-                    <input
-                      className="tpr-paper-input h-[34px] font-semibold"
-                      value={row.name}
-                      placeholder="必填"
-                      onChange={(event) =>
-                        setRows(
-                          rows.map((item, i) =>
-                            i === index ? { ...item, name: event.target.value } : item,
-                          ),
-                        )
-                      }
-                    />
-                  </Field>
-                  <Field label="职责 / 角色 (role)">
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                    <Field label="姓名 / 组织 (name)" required>
+                      <input
+                        className="tpr-paper-input h-[34px] font-semibold"
+                        value={row.name}
+                        placeholder="必填"
+                        onChange={(event) =>
+                          setRows(
+                            rows.map((item, i) =>
+                              i === index ? { ...item, name: event.target.value } : item,
+                            ),
+                          )
+                        }
+                      />
+                    </Field>
+                    <Field label="职责 / 角色 (role)">
+                      <input
+                        className="tpr-paper-input h-[34px]"
+                        value={row.role ?? ''}
+                        placeholder="如：授权汉化、校对"
+                        onChange={(event) =>
+                          setRows(
+                            rows.map((item, i) =>
+                              i === index ? { ...item, role: event.target.value } : item,
+                            ),
+                          )
+                        }
+                      />
+                    </Field>
+                    <Field label="链接 (link)">
+                      <input
+                        className="tpr-paper-input tpr-font-mono-num h-[34px] text-[12px]"
+                        value={row.link ?? ''}
+                        placeholder="https://…"
+                        onChange={(event) =>
+                          setRows(
+                            rows.map((item, i) =>
+                              i === index ? { ...item, link: event.target.value } : item,
+                            ),
+                          )
+                        }
+                      />
+                    </Field>
+                  </div>
+
+                  <Field label="备注 (note)">
                     <input
                       className="tpr-paper-input h-[34px]"
-                      value={row.role ?? ''}
-                      placeholder="如：授权汉化、校对"
+                      value={row.note ?? ''}
+                      placeholder="补充致谢说明…"
                       onChange={(event) =>
                         setRows(
                           rows.map((item, i) =>
-                            i === index ? { ...item, role: event.target.value } : item,
+                            i === index ? { ...item, note: event.target.value } : item,
                           ),
                         )
                       }
                     />
                   </Field>
-                  <Field label="链接 (link)">
-                    <input
-                      className="tpr-paper-input tpr-font-mono-num h-[34px] text-[12px]"
-                      value={row.link ?? ''}
-                      placeholder="https://…"
-                      onChange={(event) =>
-                        setRows(
-                          rows.map((item, i) =>
-                            i === index ? { ...item, link: event.target.value } : item,
-                          ),
-                        )
-                      }
-                    />
-                  </Field>
-                </div>
-
-                <Field label="备注 (note)">
-                  <input
-                    className="tpr-paper-input h-[34px]"
-                    value={row.note ?? ''}
-                    placeholder="补充致谢说明…"
-                    onChange={(event) =>
-                      setRows(
-                        rows.map((item, i) =>
-                          i === index ? { ...item, note: event.target.value } : item,
-                        ),
-                      )
-                    }
-                  />
-                </Field>
-              </div>
-            ))}
-          </div>
+                </li>
+              );
+            })}
+          </ol>
         </div>
       </div>
 

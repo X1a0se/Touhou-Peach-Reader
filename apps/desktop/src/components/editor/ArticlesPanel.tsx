@@ -10,9 +10,14 @@ import {
 import type { ArticleMeta, Series, TagCategory } from '@tpr/schema';
 import { normalizeName } from '@tpr/schema';
 import { R18Badge } from '@tpr/ui';
-import { type MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { type MouseEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { useServices } from '../../context.js';
-import { type DraftStore, editDraftId, findDraftForTarget } from '../../editor/drafts.js';
+import {
+  type DraftStore,
+  editDraftId,
+  findDraftForTarget,
+  isEditDraft,
+} from '../../editor/drafts.js';
 import { filterByQuery, joinSearchParts } from '../../editor/filter.js';
 import { formatBytes } from '../../editor/image-upload.js';
 import { META_SYNC_FIELD_LABEL } from '../../editor/meta-sync.js';
@@ -30,7 +35,6 @@ import { useEditorEnter } from '../../motion/useEditorEnter.js';
 import { useReducedMotion } from '../../motion/useReducedMotion.js';
 import { useSettingsContext } from '../../settings/SettingsProvider.js';
 import { AuthorPicker } from '../AuthorPicker.js';
-import { DraftList } from '../DraftList.js';
 import { ListSearchInput } from '../ListSearchInput.js';
 import { R18Field } from '../R18Field.js';
 import { ScrollToBottomButton } from '../ScrollToBottomButton.js';
@@ -38,7 +42,16 @@ import { SeriesPicker } from '../SeriesPicker.js';
 import { TagPicker } from '../TagPicker.js';
 import { BatchArticlesBar } from './BatchArticlesBar.js';
 import { CoverAndIllustrationsCard } from './CoverAndIllustrationsCard.js';
-import { EntityEmptyState, errorText, Field, type Run, useFocusJump } from './shared.js';
+import {
+  CollapsedListExpandBar,
+  EntityEmptyState,
+  errorText,
+  Field,
+  ListPaneCollapseButton,
+  PaperCheckbox,
+  type Run,
+  useFocusJump,
+} from './shared.js';
 
 export interface ArticleDraftPayload {
   title: string;
@@ -85,6 +98,50 @@ function describePrefill(host: Series | null, result: SeriesPrefillResult): stri
   return `《${host.title}》的自动填策略是${policyText}，但这些字段都已有值，未覆盖。`;
 }
 
+function formatDraftTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const now = new Date();
+  const sameDay = date.toDateString() === now.toDateString();
+  return sameDay
+    ? date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+    : date.toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit' });
+}
+
+function computeBodyMetrics(text: string | null): {
+  chars: number;
+  paragraphs: number;
+  mins: number;
+  pillText: string;
+} {
+  if (text === null) {
+    return { chars: 0, paragraphs: 0, mins: 0, pillText: '正在读取正文…' };
+  }
+  const trimmed = text.trim();
+  const chars = trimmed.replace(/\s+/g, '').length;
+  const paragraphs = trimmed
+    ? trimmed.split(/\n\s*\n/).filter((p) => p.trim().length > 0).length
+    : 0;
+  const mins = chars > 0 ? Math.max(1, Math.round(chars / 450)) : 0;
+  const pillText =
+    chars === 0 ? '尚未填写正文' : `${chars.toLocaleString('zh-CN')} 字 · 约 ${mins} 分钟`;
+  return { chars, paragraphs, mins, pillText };
+}
+
+function extractBodyPreview(text: string | null, failed: boolean): string {
+  if (text === null) {
+    return failed
+      ? '正文读取失败；点击展开后可直接输入新正文，留空保存会保留原正文。'
+      : '正在读取正文…';
+  }
+  const clean = text
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!clean) return '暂无正文内容，点击此处展开编辑或导入文档…';
+  return clean.length > 140 ? `${clean.slice(0, 140)}…` : clean;
+}
+
 export function ArticlesPanel({
   snapshot,
   run,
@@ -92,8 +149,9 @@ export function ArticlesPanel({
   visibleIds = null,
   focus = null,
   batchRequest = null,
+  listCollapsed = false,
+  onToggleListCollapsed,
   onOpenSeries,
-  onOpenBatchImport,
 }: {
   snapshot: DBSnapshot;
   run: Run;
@@ -101,6 +159,8 @@ export function ArticlesPanel({
   visibleIds?: Set<string> | null;
   focus?: { id: string; token: number } | null;
   batchRequest?: { seriesId?: string; articleIds: string[]; token: number } | null;
+  listCollapsed?: boolean;
+  onToggleListCollapsed?: (() => void) | undefined;
   onOpenSeries?: (seriesId: string) => void;
   onOpenBatchImport?: (opts?: { mode?: 'files' | 'split'; seriesId?: string }) => void;
 }) {
@@ -113,9 +173,7 @@ export function ArticlesPanel({
   const [editing, setEditing] = useState<ArticleMeta | null>(null);
   const [creating, setCreating] = useState(false);
   const [draftPayload, setDraftPayload] = useState<ArticleDraftPayload | null>(null);
-  const [picked, setPicked] = useState<Set<string>>(new Set());
-  const [exportOpen, setExportOpen] = useState(false);
-  const [exportQuery, setExportQuery] = useState('');
+  const [draftsExpanded, setDraftsExpanded] = useState(false);
   const [listQuery, setListQuery] = useState('');
   const [seriesFilter, setSeriesFilter] = useState<string>('all');
   const [draftNotice, setDraftNotice] = useState<string | null>(null);
@@ -173,15 +231,6 @@ export function ArticlesPanel({
     setDraftPayload(null);
     setDraftNotice(null);
     box.close();
-  };
-
-  const togglePicked = (id: string) => {
-    setPicked((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
   };
 
   const toggleBatchItem = (id: string) => {
@@ -347,58 +396,125 @@ export function ArticlesPanel({
     });
   };
 
-  const exportMatchedIds = new Set(
-    filterByQuery(snapshot.articles, exportQuery, (article) =>
-      joinSearchParts([
-        article.title,
-        article.summary,
-        article.seriesId ? snapshot.maps.series.get(article.seriesId)?.title : undefined,
-        ...article.authorIds.map((id) => snapshot.maps.authors.get(id)?.canonicalName),
-      ]),
-    ).map((article) => article.id),
-  );
-  const exportVisible = snapshot.articles.filter(
-    (article) => exportMatchedIds.has(article.id) || picked.has(article.id),
-  );
+  const chapterOrderMap = useMemo(() => {
+    if (seriesFilter === 'all' || seriesFilter === 'short') return null;
+    const series = snapshot.maps.series.get(seriesFilter);
+    if (!series) return null;
+    return new Map(series.articleIds.map((id, index) => [id, index + 1]));
+  }, [seriesFilter, snapshot.maps.series]);
+
+  const scopedSeries =
+    seriesFilter !== 'all' && seriesFilter !== 'short'
+      ? (snapshot.maps.series.get(seriesFilter) ?? null)
+      : null;
 
   useFocusJump(focus, (id) => {
     const target = snapshot.articles.find((article) => article.id === id);
     if (target) openExisting(target);
   });
 
+  const collapsedBar =
+    listCollapsed && onToggleListCollapsed ? (
+      <CollapsedListExpandBar
+        label="文章"
+        count={snapshot.articles.length}
+        currentTitle={
+          batchMode
+            ? `多选批改（已选 ${selectedBatchArticles.length} 篇）`
+            : (editing?.title ?? (creating ? '新建文章' : undefined))
+        }
+        onExpand={onToggleListCollapsed}
+      />
+    ) : null;
+
   return (
-    <div className="tpr-editor-master-detail">
-      {/* Left Master List Pane */}
+    <div className={`tpr-editor-master-detail ${listCollapsed ? 'is-list-collapsed' : ''}`}>
+      {/* Left Collapsible Master List Pane (Compact 3-Stage Layout) */}
       <aside className="tpr-editor-list-pane" aria-label="文章列表栏">
-        <div className="flex flex-col gap-2 border-b border-[var(--tpr-border-soft)] p-3">
-          <button
-            type="button"
-            className="tpr-btn-primary min-h-[34px] w-full text-[13px]"
-            onClick={startNew}
-          >
-            <svg
-              className="h-[15px] w-[15px]"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <line x1="12" y1="5" x2="12" y2="19" />
-              <line x1="5" y1="12" x2="19" y2="12" />
-            </svg>
-            <span>新建文章</span>
-          </button>
-          {onOpenBatchImport ? (
+        {/* Stage 1: Top Action Row or Batch Selection Bar */}
+        {batchMode ? (
+          <div className="tpr-article-batch-bar">
+            <div className="flex items-center justify-between gap-2">
+              <span className="tpr-font-mono-num text-[12.5px] font-semibold text-[var(--tpr-accent-text)]">
+                已选 {selectedBatchArticles.length} 篇
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={exitBatchMode}
+                  className="tpr-btn-ghost min-h-[26px] px-2 text-[11.5px]"
+                >
+                  退出批选
+                </button>
+                {onToggleListCollapsed ? (
+                  <ListPaneCollapseButton size="sm" onClick={onToggleListCollapsed} />
+                ) : null}
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                className="tpr-btn-secondary-accent min-h-[27px] flex-1 px-2 text-[11.5px]"
+                disabled={visible.length === 0}
+                onClick={selectAllVisible}
+              >
+                全选当前 ({visible.length})
+              </button>
+              <button
+                type="button"
+                className="tpr-btn-ghost min-h-[27px] px-2 text-[11.5px]"
+                disabled={visible.length === 0}
+                onClick={invertVisibleSelection}
+              >
+                反选
+              </button>
+              <button
+                type="button"
+                className="tpr-btn-ghost min-h-[27px] px-2 text-[11.5px]"
+                disabled={selectedBatchArticles.length === 0}
+                onClick={() => {
+                  setBatchSelected(new Set());
+                  lastBatchAnchorRef.current = null;
+                }}
+              >
+                清空
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="tpr-article-list-top-actions">
             <button
               type="button"
-              className="tpr-btn-secondary-accent min-h-[32px] w-full text-[12.5px]"
-              onClick={() => onOpenBatchImport({ mode: 'files' })}
+              className="tpr-btn-primary min-h-[32px] min-w-0 flex-1 px-2.5 text-[12px]"
+              onClick={startNew}
             >
               <svg
-                className="h-[14px] w-[14px]"
+                className="h-[14px] w-[14px] shrink-0"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <line x1="12" y1="5" x2="12" y2="19" />
+                <line x1="5" y1="12" x2="19" y2="12" />
+              </svg>
+              <span className="tpr-truncate">新建文章</span>
+            </button>
+            <button
+              type="button"
+              className="tpr-btn-ghost min-h-[32px] shrink-0 px-2.5 text-[12px]"
+              disabled={snapshot.articles.length === 0}
+              title="进入多选批改模式（也支持 Ctrl/Cmd 点选或 Shift 区间连选）"
+              onClick={() => {
+                setBatchMode(true);
+                closeForm();
+              }}
+            >
+              <svg
+                className="h-[13px] w-[13px] shrink-0"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
@@ -407,15 +523,19 @@ export function ArticlesPanel({
                 strokeLinejoin="round"
                 aria-hidden="true"
               >
-                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                <polyline points="14 2 14 8 20 8" />
-                <line x1="12" y1="18" x2="12" y2="12" />
-                <polyline points="9 15 12 12 15 15" />
+                <rect x="3" y="5" width="6" height="6" rx="1" />
+                <polyline points="4.5 8 5.8 9.3 8 6.8" />
+                <line x1="12" y1="8" x2="21" y2="8" />
+                <rect x="3" y="13" width="6" height="6" rx="1" />
+                <line x1="12" y1="16" x2="21" y2="16" />
               </svg>
-              <span>批量导入</span>
+              <span>多选批改</span>
             </button>
-          ) : null}
-        </div>
+            {onToggleListCollapsed ? (
+              <ListPaneCollapseButton onClick={onToggleListCollapsed} />
+            ) : null}
+          </div>
+        )}
 
         {draftNotice ? (
           <div className="border-b border-[var(--tpr-border-soft)] px-3 py-2">
@@ -425,30 +545,35 @@ export function ArticlesPanel({
           </div>
         ) : null}
 
-        <DraftList
-          drafts={box.drafts}
-          selectedId={box.draftId}
-          onOpen={(draft) => openDraft(draft.id)}
-          onDelete={(id) => {
-            const wasOpen = box.draftId === id;
-            box.discard(id);
-            if (wasOpen) closeForm();
-          }}
-        />
-
-        {/* Collapsible Multi-Export Panel */}
-        <div className="border-b border-[var(--tpr-border-soft)] bg-[var(--tpr-bg)]/60">
+        {/* Stage 2: Collapsible Amber Draft Strip (Default Collapsed) */}
+        <div className="tpr-article-draft-bar-wrap">
           <button
             type="button"
-            aria-expanded={exportOpen}
-            onClick={() => setExportOpen((prev) => !prev)}
-            className="flex w-full cursor-pointer items-center justify-between gap-2 border-0 bg-transparent px-3 py-2 text-left transition-colors hover:bg-[var(--tpr-surface-warm)]"
+            aria-expanded={draftsExpanded}
+            onClick={() => setDraftsExpanded((prev) => !prev)}
+            className={`tpr-article-draft-toggle-btn ${box.drafts.length === 0 ? 'is-empty' : ''} ${draftsExpanded ? 'is-open' : ''}`}
           >
-            <span className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--tpr-fg-2)]">
+            <span className="inline-flex min-w-0 items-center gap-1.5">
               <svg
-                className={`h-[13px] w-[13px] text-[var(--tpr-muted)] transition-transform ${
-                  exportOpen ? '' : '-rotate-90'
-                }`}
+                className={`h-[13px] w-[13px] shrink-0 ${box.drafts.length > 0 ? 'text-[var(--tpr-warn)]' : 'text-[var(--tpr-muted)]'}`}
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 20h9" />
+                <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z" />
+              </svg>
+              <span className="whitespace-nowrap">草稿箱</span>
+              <span className="tpr-article-draft-amber-pill">{box.drafts.length}</span>
+            </span>
+            <span className="inline-flex shrink-0 items-center gap-1 text-[11px] opacity-85">
+              <span>{draftsExpanded ? '收起' : '展开'}</span>
+              <svg
+                className={`h-[13px] w-[13px] transition-transform ${draftsExpanded ? 'rotate-180' : ''}`}
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
@@ -459,179 +584,145 @@ export function ArticlesPanel({
               >
                 <polyline points="6 9 12 15 18 9" />
               </svg>
-              <span>多选导出（已选 {picked.size}）</span>
-            </span>
-            <span className="text-[10.5px] text-[var(--tpr-muted)]">
-              {exportOpen ? '收起' : '展开'}
             </span>
           </button>
-          {exportOpen ? (
-            <div className="flex flex-col gap-2 px-3 pb-2.5">
-              <ListSearchInput
-                value={exportQuery}
-                onChange={setExportQuery}
-                ariaLabel="搜索要导出的文章"
-                placeholder="按标题、简介、系列或作者过滤…"
-                className="h-[30px] text-[12px]"
-              />
-              <div className="max-h-[132px] divide-y divide-[var(--tpr-border-soft)] overflow-y-auto rounded-md border border-[var(--tpr-border-soft)] bg-[var(--tpr-surface)]">
-                {exportVisible.length === 0 ? (
-                  <p className="m-0 px-2.5 py-2 text-[11.5px] text-[var(--tpr-muted)]">
-                    没有匹配的文章。
-                  </p>
-                ) : (
-                  exportVisible.map((article) => {
-                    const series = article.seriesId
-                      ? snapshot.maps.series.get(article.seriesId)
-                      : undefined;
-                    return (
-                      <label
-                        key={article.id}
-                        className="flex cursor-pointer items-start gap-2 px-2.5 py-1.5 text-[12px] hover:bg-[var(--tpr-surface-warm)]"
+          {draftsExpanded ? (
+            <div className="flex max-h-[156px] flex-col gap-1.5 overflow-y-auto bg-[var(--tpr-warn-soft)]/55 px-2.5 py-2">
+              {box.drafts.length === 0 ? (
+                <p className="m-0 px-1 py-1 text-[11.5px] text-[var(--tpr-muted)]">
+                  当前暂无未保存的文章草稿
+                </p>
+              ) : (
+                box.drafts.map((d) => {
+                  const active = d.id === box.draftId;
+                  const edit = isEditDraft(d);
+                  return (
+                    <div
+                      key={d.id}
+                      className={`flex items-center gap-1.5 rounded-md border px-2 py-1.5 ${
+                        active
+                          ? 'border-[var(--tpr-warn)] bg-[var(--tpr-warn-soft)]'
+                          : 'border-[var(--tpr-warn-border)] bg-[var(--tpr-surface)]'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        aria-label={`打开草稿《${d.label}》`}
+                        onClick={() => openDraft(d.id)}
+                        className="min-w-0 flex-1 cursor-pointer border-0 bg-transparent p-0 text-left"
                       >
-                        <input
-                          type="checkbox"
-                          className="tpr-checkbox mt-0.5 h-3.5 w-3.5 shrink-0"
-                          checked={picked.has(article.id)}
-                          onChange={() => togglePicked(article.id)}
-                        />
-                        <span className="min-w-0 flex-1">
-                          <span className="tpr-truncate block font-medium text-[var(--tpr-fg)]">
-                            {article.title}
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span
+                            className={`shrink-0 rounded px-1.5 py-px text-[10px] font-semibold ${
+                              edit
+                                ? 'bg-[var(--tpr-accent-soft)] text-[var(--tpr-accent-text)]'
+                                : 'bg-[var(--tpr-surface-warm)] text-[var(--tpr-fg-2)]'
+                            }`}
+                          >
+                            {edit ? '编辑' : '新建'}
                           </span>
-                          <span className="tpr-truncate block text-[10.5px] text-[var(--tpr-muted)]">
-                            {series ? series.title : '独立短篇'}
+                          <span className="tpr-truncate text-[12px] font-medium text-[var(--tpr-fg)]">
+                            {d.label || '未命名'}
                           </span>
-                        </span>
-                      </label>
-                    );
-                  })
-                )}
-              </div>
-              <button
-                type="button"
-                className="tpr-btn-secondary-accent min-h-[30px] w-full text-[12px]"
-                disabled={picked.size === 0 || library.busy}
-                onClick={() => void library.exportSelection({ articles: [...picked] })}
-              >
-                导出选中（{picked.size}）
-              </button>
+                        </div>
+                        <div className="tpr-font-mono-num mt-0.5 text-[10.5px] text-[var(--tpr-muted)]">
+                          {formatDraftTime(d.updatedAt)} · 点击恢复
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`删除草稿《${d.label}》`}
+                        title="丢弃此草稿"
+                        onClick={() => {
+                          const wasOpen = box.draftId === d.id;
+                          box.discard(d.id);
+                          if (wasOpen) closeForm();
+                        }}
+                        className="tpr-btn-icon-only h-6 w-6 shrink-0"
+                      >
+                        <svg
+                          className="h-[12px] w-[12px]"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <line x1="18" y1="6" x2="6" y2="18" />
+                          <line x1="6" y1="6" x2="18" y2="18" />
+                        </svg>
+                      </button>
+                    </div>
+                  );
+                })
+              )}
             </div>
           ) : null}
         </div>
 
-        {/* Local List Filter + Series Scope + Batch Mode Bar */}
-        <div className="flex flex-col gap-2 border-b border-[var(--tpr-border-soft)] p-3">
+        {/* Stage 3: Keyword Filter + Series Scope Selector */}
+        <div className="tpr-article-filter-bar">
           <ListSearchInput
             value={listQuery}
             onChange={setListQuery}
             ariaLabel="过滤文章列表"
-            placeholder="搜索文章标题、简介或系列…"
-            className="h-[32px] text-[12.5px]"
+            placeholder="过滤标题、简介或系列…"
+            className="h-[30px] text-[12px]"
           />
-          <select
-            aria-label="按系列或形态筛选文章"
-            className="tpr-paper-select h-[30px] text-[12px]"
-            value={seriesFilter}
-            onChange={(event) => setSeriesFilter(event.target.value)}
-          >
-            <option value="all">全部文章（{baseArticles.length}）</option>
-            <option value="short">
-              仅独立短篇（{baseArticles.filter((article) => !article.seriesId).length}）
-            </option>
-            {snapshot.series.length > 0 ? (
-              <optgroup label="按系列筛选（章节顺序）">
-                {snapshot.series.map((series) => (
-                  <option key={series.id} value={series.id}>
-                    《{series.title}》（{series.articleIds.length} 篇）
-                  </option>
-                ))}
-              </optgroup>
+          <div className="flex flex-col gap-1">
+            <select
+              aria-label="按系列或形态筛选文章"
+              className="tpr-paper-select h-[30px] px-2 text-[12px]"
+              value={seriesFilter}
+              onChange={(event) => setSeriesFilter(event.target.value)}
+            >
+              <option value="all">全部文章 ({baseArticles.length})</option>
+              <option value="short">
+                独立短篇 ({baseArticles.filter((article) => !article.seriesId).length})
+              </option>
+              {snapshot.series.length > 0 ? (
+                <optgroup label="按系列筛选（章节顺序）">
+                  {snapshot.series.map((series) => (
+                    <option key={series.id} value={series.id}>
+                      系列：{series.title} ({series.articleIds.length})
+                    </option>
+                  ))}
+                </optgroup>
+              ) : null}
+            </select>
+            {scopedSeries ? (
+              <div className="flex items-center justify-between px-0.5 text-[10.5px] text-[var(--tpr-accent-text)]">
+                <span>按该系列章节顺序排列</span>
+                <div className="flex items-center gap-2">
+                  {!batchMode && visible.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => quickSelectSeries(scopedSeries.id)}
+                      className="cursor-pointer border-0 bg-transparent p-0 text-[10.5px] font-semibold text-[var(--tpr-accent-text)] hover:underline"
+                    >
+                      批改本系列
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => setSeriesFilter('all')}
+                    className="cursor-pointer border-0 bg-transparent p-0 text-[10.5px] text-[var(--tpr-muted)] underline hover:text-[var(--tpr-fg)]"
+                  >
+                    显示全部
+                  </button>
+                </div>
+              </div>
             ) : null}
-          </select>
-          {batchMode ? (
-            <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--tpr-accent-border)] bg-[var(--tpr-accent-soft)] p-2">
-              <div className="flex items-center justify-between gap-2 text-[11.5px]">
-                <span className="tpr-font-mono-num font-semibold text-[var(--tpr-accent-text)]">
-                  多选模式 · 已选 {selectedBatchArticles.length} 篇
-                </span>
-                <button
-                  type="button"
-                  onClick={exitBatchMode}
-                  className="cursor-pointer border-0 bg-transparent p-0 text-[11.5px] font-medium text-[var(--tpr-fg-2)] hover:text-[var(--tpr-fg)] hover:underline"
-                >
-                  退出
-                </button>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  className="tpr-btn-ghost min-h-[26px] px-2 text-[11.5px]"
-                  disabled={visible.length === 0}
-                  onClick={selectAllVisible}
-                >
-                  全选当前（{visible.length}）
-                </button>
-                <button
-                  type="button"
-                  className="tpr-btn-ghost min-h-[26px] px-2 text-[11.5px]"
-                  disabled={visible.length === 0}
-                  onClick={invertVisibleSelection}
-                >
-                  反选
-                </button>
-                {selectedBatchArticles.length > 0 ? (
-                  <button
-                    type="button"
-                    className="tpr-btn-ghost min-h-[26px] px-2 text-[11.5px]"
-                    onClick={() => {
-                      setBatchSelected(new Set());
-                      lastBatchAnchorRef.current = null;
-                    }}
-                  >
-                    清空
-                  </button>
-                ) : null}
-              </div>
-              <span className="text-[10.5px] text-[var(--tpr-muted)]">
-                提示：按住 Shift 点击可连续多选区间
-              </span>
-            </div>
-          ) : (
-            <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11.5px] text-[var(--tpr-muted)]">
-              <span className="tpr-font-mono-num">共 {visible.length} 篇</span>
-              <div className="flex items-center gap-1.5">
-                {seriesFilter !== 'all' && seriesFilter !== 'short' && visible.length > 0 ? (
-                  <button
-                    type="button"
-                    className="tpr-btn-secondary-accent min-h-[26px] px-2 text-[11.5px]"
-                    onClick={() => quickSelectSeries(seriesFilter)}
-                  >
-                    批量编辑本系列
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  className="tpr-btn-ghost min-h-[26px] px-2 text-[11.5px]"
-                  disabled={snapshot.articles.length === 0}
-                  title="也可直接按住 Ctrl/Shift 点击文章快速多选"
-                  onClick={() => {
-                    setBatchMode(true);
-                    closeForm();
-                  }}
-                >
-                  多选批量编辑
-                </button>
-              </div>
-            </div>
-          )}
+          </div>
         </div>
 
         {/* Scrollable Entity List */}
         <div className="flex flex-1 flex-col gap-1 overflow-y-auto p-2">
           {visible.length === 0 ? (
             <div className="px-3 py-6 text-center text-[12px] text-[var(--tpr-muted)]">
-              没有匹配的文章。
+              当前筛选条件下无匹配文章。
             </div>
           ) : (
             visible.map((article) => {
@@ -640,56 +731,55 @@ export function ArticlesPanel({
               const position = articleSeriesPosition(snapshot, article.id);
               const ser = article.seriesId ? snapshot.maps.series.get(article.seriesId) : undefined;
               const isR18 = hasR18PlotTag(snapshot, article.plotTagIds);
+              const orderNo = chapterOrderMap?.get(article.id) ?? null;
               return (
                 <button
                   key={article.id}
                   type="button"
                   onClick={(event) => handleListRowClick(article, event)}
-                  className={`tpr-editor-entity-row ${active ? 'is-active' : ''}`}
+                  className={`tpr-editor-entity-row ${batchMode ? 'flex-row items-start gap-2.5' : ''} ${active ? 'is-active' : ''}`}
                 >
-                  <div className="flex w-full min-w-0 items-center gap-1.5">
-                    {batchMode ? (
-                      <input
-                        type="checkbox"
-                        className="tpr-checkbox pointer-events-none h-3.5 w-3.5 shrink-0"
-                        checked={checked}
-                        readOnly
-                        tabIndex={-1}
-                        aria-hidden="true"
-                      />
-                    ) : null}
-                    <span className="tpr-truncate flex-1 text-[13px] font-semibold text-[var(--tpr-fg)]">
-                      {article.title}
+                  {batchMode ? (
+                    <span className="mt-0.5 shrink-0">
+                      <PaperCheckbox checked={checked} />
                     </span>
-                    {isR18 ? <R18Badge /> : null}
-                  </div>
-                  <div className="flex w-full min-w-0 items-center gap-1.5 text-[11px] text-[var(--tpr-muted)]">
-                    {ser ? (
-                      <>
-                        <span
-                          className={
-                            ser.status === 'completed'
-                              ? 'tpr-badge-completed h-[19px] px-1.5 text-[10.5px]'
-                              : 'tpr-badge-ongoing h-[19px] px-1.5 text-[10.5px]'
-                          }
-                        >
-                          {position
-                            ? `第 ${position.index} 篇`
-                            : ser.status === 'completed'
-                              ? '已完结'
-                              : '连载中'}
-                        </span>
-                        <span className="tpr-truncate">{ser.title}</span>
-                      </>
-                    ) : (
-                      <>
-                        <span className="tpr-badge-oneshot h-[19px] px-1.5 text-[10.5px]">
-                          短篇
-                        </span>
-                        <span>独立文章</span>
-                      </>
-                    )}
-                  </div>
+                  ) : null}
+                  <span className="flex min-w-0 flex-1 flex-col gap-1">
+                    <span className="flex w-full min-w-0 items-center gap-1.5">
+                      {orderNo ? <span className="tpr-chapter-order-num">{orderNo}</span> : null}
+                      <span className="tpr-truncate flex-1 text-[13px] font-semibold text-[var(--tpr-fg)]">
+                        {article.title}
+                      </span>
+                      {isR18 ? <R18Badge /> : null}
+                    </span>
+                    <span className="flex w-full min-w-0 items-center gap-1.5 text-[11px] text-[var(--tpr-muted)]">
+                      {ser ? (
+                        <>
+                          <span
+                            className={
+                              ser.status === 'completed'
+                                ? 'tpr-badge-completed h-[19px] px-1.5 text-[10.5px]'
+                                : 'tpr-badge-ongoing h-[19px] px-1.5 text-[10.5px]'
+                            }
+                          >
+                            {position && !orderNo
+                              ? `第 ${position.index} 篇`
+                              : ser.status === 'completed'
+                                ? '已完结'
+                                : '连载中'}
+                          </span>
+                          <span className="tpr-truncate">{ser.title}</span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="tpr-badge-oneshot h-[19px] px-1.5 text-[10.5px]">
+                            短篇
+                          </span>
+                          <span>独立文章</span>
+                        </>
+                      )}
+                    </span>
+                  </span>
                 </button>
               );
             })
@@ -705,6 +795,7 @@ export function ArticlesPanel({
             selectedArticles={selectedBatchArticles}
             run={run}
             editor={editor}
+            collapsedBar={collapsedBar}
             onClearSelection={() => setBatchSelected(new Set())}
             onAfterDelete={(deletedIds) => {
               for (const id of deletedIds) box.discard(editDraftId('article', id));
@@ -716,7 +807,10 @@ export function ArticlesPanel({
             }}
           />
         ) : (
-          <EntityEmptyState text="在左侧勾选要批量处理的文章，或点击「全选当前」开始批量编辑。" />
+          <EntityEmptyState
+            collapsedBar={collapsedBar}
+            text="在左侧勾选要批量处理的文章，或点击「全选当前」开始批量编辑。"
+          />
         )
       ) : creating || editing ? (
         <ArticleForm
@@ -726,6 +820,7 @@ export function ArticlesPanel({
           draft={draftPayload}
           draftId={box.draftId}
           draftStore={store}
+          collapsedBar={collapsedBar}
           onCancel={closeForm}
           onOpenSeries={onOpenSeries}
           onDraftSaved={box.refresh}
@@ -767,7 +862,10 @@ export function ArticlesPanel({
           }
         />
       ) : (
-        <EntityEmptyState text="从左侧选择一篇文章进行编辑，或点击「新建文章」开始创作。" />
+        <EntityEmptyState
+          collapsedBar={collapsedBar}
+          text="从左侧选择一篇文章进行编辑，或点击「新建文章」开始创作。"
+        />
       )}
     </div>
   );
@@ -779,6 +877,7 @@ function ArticleForm({
   draft,
   draftId,
   draftStore,
+  collapsedBar,
   onSubmit,
   onCancel,
   onDelete,
@@ -792,6 +891,7 @@ function ArticleForm({
   draft?: ArticleDraftPayload | null;
   draftId?: string | null;
   draftStore?: DraftStore | null;
+  collapsedBar?: ReactNode;
   onSubmit(draft: Parameters<Editor['saveArticle']>[0]): Promise<void>;
   onCancel(): void;
   onDelete?: (() => Promise<void>) | undefined;
@@ -839,6 +939,8 @@ function ArticleForm({
   const [busy, setBusy] = useState(false);
   const [importBusy, setImportBusy] = useState(false);
   const [importNotice, setImportNotice] = useState<string | null>(null);
+  // 智能正文折叠（策略 1）：新建文章默认展开，编辑已有文章默认折叠，导入文档自动展开
+  const [bodyExpanded, setBodyExpanded] = useState<boolean>(() => !initial || Boolean(draft));
   const documentInputRef = useRef<HTMLInputElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const bottomSentinelRef = useRef<HTMLDivElement | null>(null);
@@ -919,6 +1021,7 @@ function ArticleForm({
     void (async () => {
       const result = await importDocument(file);
       setContent(result.text);
+      setBodyExpanded(true);
       const extras: string[] = [];
       if (result.suggestedTitle && title.trim() === '') {
         setTitle(result.suggestedTitle);
@@ -1002,6 +1105,11 @@ function ArticleForm({
     ? snapshot.series.find((series) => series.id === seriesId)
     : undefined;
   const isR18 = hasR18PlotTag(snapshot, plotTagIds);
+  const bodyMetrics = useMemo(() => computeBodyMetrics(content), [content]);
+  const bodyPreview = useMemo(
+    () => extractBodyPreview(content, contentLoadFailed),
+    [content, contentLoadFailed],
+  );
 
   const changeSeries = (nextId: string): void => {
     const host = nextId ? (snapshot.series.find((series) => series.id === nextId) ?? null) : null;
@@ -1060,6 +1168,8 @@ function ArticleForm({
     >
       <div className="tpr-editor-form-scroll" ref={scrollContainerRef}>
         <div className="tpr-editor-form-inner">
+          {collapsedBar}
+
           {/* Non-blocking Status Notices */}
           {draftError ? (
             <div className="tpr-status-banner tpr-status-banner--warn py-2.5 text-[12.5px]">
@@ -1083,8 +1193,8 @@ function ArticleForm({
           <div className="tpr-paper-card flex flex-col gap-3.5 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--tpr-border-soft)] pb-2.5">
               <div className="flex items-center gap-2">
-                <h2 className="tpr-font-display m-0 text-[16px] font-bold text-[var(--tpr-fg)]">
-                  {initial ? '编辑文章' : '新建文章'}
+                <h2 className="tpr-font-display m-0 text-[15.5px] font-bold text-[var(--tpr-fg)]">
+                  基础信息
                 </h2>
                 {selectedSeries ? (
                   <span
@@ -1102,12 +1212,12 @@ function ArticleForm({
                 {isR18 ? <R18Badge /> : null}
               </div>
               <span className="tpr-font-mono-num text-[11.5px] text-[var(--tpr-muted)]">
-                {initial ? `ID: ${initial.id}` : '尚未写入数据库'}
+                {initial ? `ID: ${initial.id}` : '新建文章 · 尚未写入数据库'}
               </span>
             </div>
 
-            <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
-              <Field label="标题" required containerRef={titleEnterRef} className="md:col-span-2">
+            <div className="grid grid-cols-1 gap-3.5 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+              <Field label="标题" required containerRef={titleEnterRef}>
                 <input
                   className="tpr-paper-input tpr-font-display h-[36px] text-[15px] font-semibold"
                   value={title}
@@ -1121,15 +1231,6 @@ function ArticleForm({
                 <span className="text-[12.5px] font-semibold text-[var(--tpr-fg-2)]">所属系列</span>
                 <SeriesPicker series={seriesOptions} value={seriesId} onChange={changeSeries} />
               </div>
-
-              <Field label="原出处链接">
-                <input
-                  className="tpr-paper-input tpr-font-mono-num h-[36px] text-[12.5px]"
-                  value={sourceUrl}
-                  onChange={(event) => setSourceUrl(event.target.value)}
-                  placeholder="https://…"
-                />
-              </Field>
             </div>
 
             {selectedSeries ? (
@@ -1154,7 +1255,7 @@ function ArticleForm({
               <p className="m-0 text-[12px] text-[var(--tpr-muted)]">{prefillNotice}</p>
             ) : null}
 
-            <Field label="简介">
+            <Field label="简介摘要">
               <textarea
                 className="tpr-paper-textarea"
                 rows={2}
@@ -1165,90 +1266,18 @@ function ArticleForm({
             </Field>
           </div>
 
-          {/* Card 2: Markdown Body */}
-          <div className="tpr-paper-card flex flex-col gap-2.5 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-col">
-                <span className="text-[12.5px] font-semibold text-[var(--tpr-fg-2)]">
-                  正文内容（Markdown 等宽文本域）
-                </span>
-                <span className="text-[11.5px] text-[var(--tpr-muted)]">
-                  支持 .txt / .md / .docx；.md 自动提取首行标题，.docx 内嵌图片自动入库并挂为插图
-                </span>
-              </div>
-              <button
-                type="button"
-                className="tpr-btn-secondary-accent min-h-[32px] px-3 text-[12.5px]"
-                disabled={importBusy || (content === null && !contentLoadFailed)}
-                onClick={() => documentInputRef.current?.click()}
-              >
-                <svg
-                  className="h-[14px] w-[14px] shrink-0"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                  <polyline points="14 2 14 8 20 8" />
-                  <line x1="12" y1="18" x2="12" y2="12" />
-                  <polyline points="9 15 12 12 15 15" />
-                </svg>
-                <span>{importBusy ? '导入中…' : '导入 .txt / .md / .docx'}</span>
-              </button>
-              <input
-                ref={documentInputRef}
-                type="file"
-                accept={DOCUMENT_ACCEPT}
-                className="hidden"
-                disabled={importBusy || (content === null && !contentLoadFailed)}
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  event.target.value = '';
-                  if (file) importDocumentFile(file);
-                }}
-              />
-            </div>
-
-            {importNotice ? (
-              <div className="tpr-status-banner tpr-status-banner--success py-2 text-[12px]">
-                <span className="tpr-font-mono-num">{importNotice}</span>
-                <button
-                  type="button"
-                  onClick={() => setImportNotice(null)}
-                  className="cursor-pointer border-0 bg-transparent p-0 text-[11px] text-current opacity-80 hover:opacity-100"
-                >
-                  关闭
-                </button>
-              </div>
-            ) : null}
-
-            <textarea
-              aria-label="正文（Markdown）"
-              className="tpr-paper-textarea font-mono text-[13px] leading-[1.75]"
-              rows={11}
-              value={content ?? ''}
-              onChange={(event) => setContent(event.target.value)}
-              placeholder={
-                content === null
-                  ? contentLoadFailed
-                    ? '正文读取失败；可直接输入新正文，留空保存会保留原正文'
-                    : '正在读取正文…'
-                  : '在此输入 Markdown 正文…'
-              }
-            />
-
-            <div className="tpr-font-mono-num flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-[var(--tpr-muted)]">
-              <span>字数统计：{(content ?? '').length} 字符</span>
-              <span>保存后写到 articles/{initial?.id ?? '{id}'}.md</span>
-            </div>
-          </div>
-
-          {/* Card 3: Authors, Translators, Dual Tags & Inline R18 */}
+          {/* Card 2: Authors, Translators, Dual Tags, Inline R18 & Source URL */}
           <div className="tpr-paper-card flex flex-col gap-3.5 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--tpr-border-soft)] pb-2.5">
+              <h3 className="tpr-font-display m-0 text-[15px] font-bold text-[var(--tpr-fg)]">
+                作者、译者与双类标签
+              </h3>
+              <span className="tpr-font-mono-num text-[11.5px] text-[var(--tpr-muted)]">
+                作者 {authorIds.length} · 译者 {translatorIds.length} · 角色{' '}
+                {characterTagIds.length} · 剧情 {plotTagIds.length}
+              </span>
+            </div>
+
             <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
               <AuthorPicker
                 title="作者"
@@ -1263,6 +1292,7 @@ function ArticleForm({
                 onChange={setTranslatorIds}
               />
             </div>
+
             <div className="grid grid-cols-1 gap-3.5 border-t border-[var(--tpr-border-soft)] pt-3 md:grid-cols-2">
               <TagPicker
                 title="角色标签 (character)"
@@ -1290,9 +1320,20 @@ function ArticleForm({
                 }
               />
             </div>
+
+            <div className="border-t border-[var(--tpr-border-soft)] pt-3">
+              <Field label="原出处链接 (sourceUrl)">
+                <input
+                  className="tpr-paper-input tpr-font-mono-num h-[36px] text-[12.5px]"
+                  value={sourceUrl}
+                  onChange={(event) => setSourceUrl(event.target.value)}
+                  placeholder="https://…"
+                />
+              </Field>
+            </div>
           </div>
 
-          {/* Card 4: Cover & Illustrations */}
+          {/* Card 3: Cover & Illustrations (Collapsible) */}
           <CoverAndIllustrationsCard
             images={imageOptions}
             coverImageId={coverImageId}
@@ -1301,6 +1342,147 @@ function ArticleForm({
             onIllustrationsChange={setIllustrationImageIds}
           />
 
+          {/* Card 4: Smart Collapsible Body Editor (Strategy 1) */}
+          <div className="tpr-paper-card overflow-hidden">
+            <div
+              className={`tpr-collapsible-card-head-row cursor-default ${bodyExpanded ? 'is-open' : ''}`}
+            >
+              <button
+                type="button"
+                aria-expanded={bodyExpanded}
+                onClick={() => setBodyExpanded((prev) => !prev)}
+                className="flex min-w-0 flex-1 cursor-pointer flex-wrap items-center gap-2 border-0 bg-transparent p-0 text-left"
+              >
+                <svg
+                  className="h-4 w-4 shrink-0 text-[var(--tpr-muted)]"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.65"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                  <polyline points="14 2 14 8 20 8" />
+                  <line x1="8" y1="13" x2="16" y2="13" />
+                  <line x1="8" y1="17" x2="13" y2="17" />
+                </svg>
+                <h3 className="tpr-font-display m-0 text-[15px] font-bold text-[var(--tpr-fg)]">
+                  正文内容
+                </h3>
+                <span className="tpr-card-summary-pill">{bodyMetrics.pillText}</span>
+              </button>
+
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  className="tpr-btn-ghost min-h-[30px] px-2.5 text-[12px]"
+                  disabled={importBusy || (content === null && !contentLoadFailed)}
+                  onClick={() => documentInputRef.current?.click()}
+                >
+                  <svg
+                    className="h-[13px] w-[13px] shrink-0"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                    <polyline points="14 2 14 8 20 8" />
+                    <line x1="12" y1="18" x2="12" y2="12" />
+                    <polyline points="9 15 12 12 15 15" />
+                  </svg>
+                  <span>{importBusy ? '导入中…' : '导入文档'}</span>
+                </button>
+                <button
+                  type="button"
+                  aria-expanded={bodyExpanded}
+                  onClick={() => setBodyExpanded((prev) => !prev)}
+                  className={`${bodyExpanded ? 'tpr-btn-ghost' : 'tpr-btn-secondary-accent'} min-h-[30px] px-2.5 text-[12px]`}
+                >
+                  <span>{bodyExpanded ? '收起正文' : '展开编辑正文'}</span>
+                  <svg
+                    className={`h-[14px] w-[14px] transition-transform ${bodyExpanded ? 'rotate-180' : ''}`}
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <polyline points="6 9 12 15 18 9" />
+                  </svg>
+                </button>
+                <input
+                  ref={documentInputRef}
+                  type="file"
+                  accept={DOCUMENT_ACCEPT}
+                  className="hidden"
+                  disabled={importBusy || (content === null && !contentLoadFailed)}
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = '';
+                    if (file) importDocumentFile(file);
+                  }}
+                />
+              </div>
+            </div>
+
+            {!bodyExpanded ? (
+              <button
+                type="button"
+                className="tpr-body-preview-strip block w-full border-0 text-left"
+                title="点击展开正文编辑区"
+                onClick={() => setBodyExpanded(true)}
+              >
+                <p className="tpr-body-preview-text">{bodyPreview}</p>
+              </button>
+            ) : (
+              <div className="flex flex-col gap-3 p-4">
+                {importNotice ? (
+                  <div className="tpr-status-banner tpr-status-banner--success py-2 text-[12px]">
+                    <span className="tpr-font-mono-num">{importNotice}</span>
+                    <button
+                      type="button"
+                      onClick={() => setImportNotice(null)}
+                      className="cursor-pointer border-0 bg-transparent p-0 text-[11px] text-current opacity-80 hover:opacity-100"
+                    >
+                      关闭
+                    </button>
+                  </div>
+                ) : null}
+
+                <textarea
+                  aria-label="正文（Markdown）"
+                  className="tpr-paper-textarea is-literary-body"
+                  rows={15}
+                  value={content ?? ''}
+                  onChange={(event) => setContent(event.target.value)}
+                  placeholder={
+                    content === null
+                      ? contentLoadFailed
+                        ? '正文读取失败；可直接输入新正文，留空保存会保留原正文'
+                        : '正在读取正文…'
+                      : '在此撰写或粘贴文章正文（支持 Markdown 标题与段落）…'
+                  }
+                />
+
+                <div className="tpr-font-mono-num flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-[var(--tpr-muted)]">
+                  <span>
+                    共 {bodyMetrics.chars.toLocaleString('zh-CN')} 字 · {bodyMetrics.paragraphs} 段
+                    {bodyMetrics.mins ? ` · 预计阅读 ${bodyMetrics.mins} 分钟` : ''}
+                  </span>
+                  <span>支持 .txt / .md / .docx · 保存至 articles/{initial?.id ?? '{id}'}.md</span>
+                </div>
+              </div>
+            )}
+          </div>
+
           <div ref={bottomSentinelRef} className="h-px w-full" aria-hidden="true" />
         </div>
       </div>
@@ -1308,39 +1490,43 @@ function ArticleForm({
       {/* Floating Scroll-to-Bottom Button */}
       <ScrollToBottomButton targetRef={bottomSentinelRef} scrollContainerRef={scrollContainerRef} />
 
-      {/* Sticky Bottom Action Footer */}
+      {/* Compact Sticky Bottom Action Footer (~48px) */}
       <div className="tpr-editor-action-footer">
-        <div className="flex items-center gap-2">
-          {onDelete ? (
-            <button
-              type="button"
-              className="tpr-btn-danger-ghost min-h-[34px] px-3 text-[12.5px]"
-              onClick={() => void onDelete()}
-            >
-              删除文章
-            </button>
-          ) : null}
+        <div className="flex min-w-0 items-center gap-2 text-[12px] text-[var(--tpr-muted)]">
+          <span className="tpr-font-mono-num whitespace-nowrap">
+            {bodyMetrics.chars.toLocaleString('zh-CN')} 字
+          </span>
           {onExport ? (
             <button
               type="button"
-              className="tpr-btn-ghost min-h-[34px] px-3 text-[12.5px]"
+              className="tpr-btn-ghost min-h-[28px] px-2 text-[11.5px]"
               onClick={onExport}
+              title="单独导出当前文章"
             >
-              导出当前文章
+              导出此篇
             </button>
           ) : null}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
+          {onDelete ? (
+            <button
+              type="button"
+              className="tpr-btn-danger-ghost min-h-[32px] px-3 text-[12.5px]"
+              onClick={() => void onDelete()}
+            >
+              删除
+            </button>
+          ) : null}
           <button
             type="button"
-            className="tpr-btn-ghost min-h-[34px] px-3 text-[12.5px]"
+            className="tpr-btn-ghost min-h-[32px] px-3 text-[12.5px]"
             onClick={onCancel}
           >
             取消
           </button>
           <button
             type="submit"
-            className="tpr-btn-primary min-h-[34px] px-4 text-[13px]"
+            className="tpr-btn-primary min-h-[32px] px-4 text-[13px]"
             disabled={busy}
           >
             {busy ? '保存中…' : '保存文章'}

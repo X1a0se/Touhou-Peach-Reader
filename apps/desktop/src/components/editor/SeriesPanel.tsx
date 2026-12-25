@@ -3,7 +3,7 @@ import { hasR18PlotTag, sortByUpdatedAtDesc } from '@tpr/core';
 import type { Series, SeriesAutoFillField, TagCategory } from '@tpr/schema';
 import { normalizeName } from '@tpr/schema';
 import { R18Badge } from '@tpr/ui';
-import { useMemo, useRef, useState } from 'react';
+import { type ReactNode, useMemo, useRef, useState } from 'react';
 import { useServices } from '../../context.js';
 import { type DraftStore, editDraftId, findDraftForTarget } from '../../editor/drafts.js';
 import { filterByQuery, joinSearchParts } from '../../editor/filter.js';
@@ -32,7 +32,15 @@ import { ScrollToBottomButton } from '../ScrollToBottomButton.js';
 import { SeriesAutoFillFieldPicker, SeriesMetaSyncDialog } from '../SeriesMetaSyncDialog.js';
 import { TagPicker } from '../TagPicker.js';
 import { CoverAndIllustrationsCard } from './CoverAndIllustrationsCard.js';
-import { EntityEmptyState, errorText, Field, type Run, useFocusJump } from './shared.js';
+import {
+  CollapsedListExpandBar,
+  EntityEmptyState,
+  errorText,
+  Field,
+  ListPaneCollapseButton,
+  type Run,
+  useFocusJump,
+} from './shared.js';
 
 export interface SeriesDraftPayload {
   title: string;
@@ -78,6 +86,8 @@ export function SeriesPanel({
   editor,
   visibleIds = null,
   focus = null,
+  listCollapsed = false,
+  onToggleListCollapsed,
   onOpenArticle,
   onOpenBatchImport,
   onBatchEditSeries,
@@ -87,6 +97,8 @@ export function SeriesPanel({
   editor: Editor;
   visibleIds?: Set<string> | null;
   focus?: { id: string; token: number } | null;
+  listCollapsed?: boolean;
+  onToggleListCollapsed?: (() => void) | undefined;
   onOpenArticle?: ((id: string) => void) | undefined;
   onOpenBatchImport?: (opts?: { mode?: 'files' | 'split'; seriesId?: string }) => void;
   onBatchEditSeries?: ((seriesId: string) => void) | undefined;
@@ -164,17 +176,27 @@ export function SeriesPanel({
     box.close();
   };
 
+  const collapsedBar =
+    listCollapsed && onToggleListCollapsed ? (
+      <CollapsedListExpandBar
+        label="系列"
+        count={snapshot.series.length}
+        currentTitle={editing?.title ?? (creating ? '新建系列' : undefined)}
+        onExpand={onToggleListCollapsed}
+      />
+    ) : null;
+
   return (
-    <div className="tpr-editor-master-detail">
+    <div className={`tpr-editor-master-detail ${listCollapsed ? 'is-list-collapsed' : ''}`}>
       <aside className="tpr-editor-list-pane" aria-label="系列列表栏">
-        <div className="flex flex-col gap-2 border-b border-[var(--tpr-border-soft)] p-3">
+        <div className="tpr-editor-list-top-row">
           <button
             type="button"
-            className="tpr-btn-primary min-h-[34px] w-full text-[13px]"
+            className="tpr-btn-primary min-h-[32px] min-w-0 flex-1 px-2.5 text-[12.5px]"
             onClick={startNew}
           >
             <svg
-              className="h-[15px] w-[15px]"
+              className="h-[14px] w-[14px] shrink-0"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
@@ -186,36 +208,10 @@ export function SeriesPanel({
               <line x1="12" y1="5" x2="12" y2="19" />
               <line x1="5" y1="12" x2="19" y2="12" />
             </svg>
-            <span>新建系列</span>
+            <span className="tpr-truncate">新建系列</span>
           </button>
-          {onOpenBatchImport ? (
-            <button
-              type="button"
-              className="tpr-btn-secondary-accent min-h-[32px] w-full text-[12.5px]"
-              onClick={() =>
-                onOpenBatchImport({
-                  mode: 'split',
-                  ...(editing ? { seriesId: editing.id } : {}),
-                })
-              }
-            >
-              <svg
-                className="h-[14px] w-[14px]"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                <polyline points="14 2 14 8 20 8" />
-                <line x1="12" y1="18" x2="12" y2="12" />
-                <polyline points="9 15 12 12 15 15" />
-              </svg>
-              <span>批量导入连载</span>
-            </button>
+          {onToggleListCollapsed ? (
+            <ListPaneCollapseButton onClick={onToggleListCollapsed} />
           ) : null}
         </div>
 
@@ -297,6 +293,7 @@ export function SeriesPanel({
           draft={draftPayload}
           draftId={box.draftId}
           draftStore={store}
+          collapsedBar={collapsedBar}
           onOpenArticle={onOpenArticle}
           onOpenBatchImport={onOpenBatchImport}
           onBatchEditSeries={
@@ -353,7 +350,10 @@ export function SeriesPanel({
           }
         />
       ) : (
-        <EntityEmptyState text="从左侧选择一个系列进行编辑，或点击「新建系列」。" />
+        <EntityEmptyState
+          collapsedBar={collapsedBar}
+          text="从左侧选择一个系列进行编辑，或点击「新建系列」。"
+        />
       )}
     </div>
   );
@@ -365,6 +365,7 @@ function SeriesForm({
   draft,
   draftId,
   draftStore,
+  collapsedBar,
   onOpenArticle,
   onOpenBatchImport,
   onBatchEditSeries,
@@ -379,6 +380,7 @@ function SeriesForm({
   draft?: SeriesDraftPayload | null;
   draftId?: string | null;
   draftStore?: DraftStore | null;
+  collapsedBar?: ReactNode;
   onOpenArticle?: ((id: string) => void) | undefined;
   onOpenBatchImport?:
     | ((opts?: { mode?: 'files' | 'split'; seriesId?: string }) => void)
@@ -580,6 +582,7 @@ function SeriesForm({
     >
       <div className="tpr-editor-form-scroll" ref={scrollContainerRef}>
         <div className="tpr-editor-form-inner">
+          {collapsedBar}
           {draftError ? (
             <div className="tpr-status-banner tpr-status-banner--warn py-2.5 text-[12.5px]">
               <span>草稿未保存：{draftError}</span>
@@ -605,14 +608,24 @@ function SeriesForm({
                   {status === 'completed' ? '已完结 completed' : '连载中 ongoing'}
                 </span>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {initial && onBatchEditSeries ? (
+                  <button
+                    type="button"
+                    className="tpr-btn-ghost min-h-[30px] px-2.5 text-[12px]"
+                    disabled={initial.articleIds.length === 0}
+                    onClick={onBatchEditSeries}
+                  >
+                    批量编辑本系列文章
+                  </button>
+                ) : null}
                 {initial && onOpenBatchImport ? (
                   <button
                     type="button"
-                    className="tpr-btn-secondary-accent min-h-[28px] px-2.5 text-[12px]"
-                    onClick={() => onOpenBatchImport({ mode: 'files', seriesId: initial.id })}
+                    className="tpr-btn-ghost min-h-[30px] px-2.5 text-[12px]"
+                    onClick={() => onOpenBatchImport({ mode: 'split', seriesId: initial.id })}
                   >
-                    批量导入章节
+                    批量导入连载
                   </button>
                 ) : null}
                 <span className="tpr-font-mono-num text-[11.5px] text-[var(--tpr-muted)]">
@@ -671,12 +684,14 @@ function SeriesForm({
             </Field>
           </div>
 
-          {/* Card 2: Ordered Chapters */}
+          {/* Card 2: Ordered Chapters (Drag-and-Drop + Arrow Reorder) */}
           <ArticleOrderPicker
             articles={snapshot.articles}
             value={articleIds}
             onChange={setArticleIds}
             onOpenArticle={onOpenArticle}
+            onBatchEditSeries={onBatchEditSeries}
+            scrollContainerRef={scrollContainerRef}
           />
 
           {/* Card 3: AutoFillFields */}

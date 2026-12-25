@@ -3,7 +3,7 @@ import { countAuthorImpact, sortByUpdatedAtDesc } from '@tpr/core';
 import type { Author, Tag, TagCategory } from '@tpr/schema';
 import { isR18Tag, normalizeName } from '@tpr/schema';
 import { R18Badge } from '@tpr/ui';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useServices } from '../../context.js';
 import { editDraftId, findDraftForTarget } from '../../editor/drafts.js';
 import { filterByQuery, joinSearchParts, matchesQuery } from '../../editor/filter.js';
@@ -16,7 +16,14 @@ import { useReducedMotion } from '../../motion/useReducedMotion.js';
 import { useSettingsContext } from '../../settings/SettingsProvider.js';
 import { DraftList } from '../DraftList.js';
 import { ListSearchInput } from '../ListSearchInput.js';
-import { EntityEmptyState, Field, type Run, useFocusJump } from './shared.js';
+import {
+  CollapsedListExpandBar,
+  EntityEmptyState,
+  Field,
+  ListPaneCollapseButton,
+  type Run,
+  useFocusJump,
+} from './shared.js';
 
 export interface AuthorDraftPayload {
   canonicalName: string;
@@ -117,12 +124,16 @@ export function AuthorsPanel({
   editor,
   visibleIds = null,
   focus = null,
+  listCollapsed = false,
+  onToggleListCollapsed,
 }: {
   snapshot: DBSnapshot;
   run: Run;
   editor: Editor;
   visibleIds?: Set<string> | null;
   focus?: { id: string; token: number } | null;
+  listCollapsed?: boolean;
+  onToggleListCollapsed?: (() => void) | undefined;
 }) {
   const services = useServices();
   const recent = useRecent();
@@ -263,17 +274,27 @@ export function AuthorsPanel({
         })
       : undefined;
 
+  const collapsedBar =
+    listCollapsed && onToggleListCollapsed ? (
+      <CollapsedListExpandBar
+        label="作者"
+        count={snapshot.authors.length}
+        currentTitle={editing?.canonicalName || (editing ? '新建作者' : undefined)}
+        onExpand={onToggleListCollapsed}
+      />
+    ) : null;
+
   return (
-    <div className="tpr-editor-master-detail">
+    <div className={`tpr-editor-master-detail ${listCollapsed ? 'is-list-collapsed' : ''}`}>
       <aside className="tpr-editor-list-pane" aria-label="作者列表栏">
-        <div className="border-b border-[var(--tpr-border-soft)] p-3">
+        <div className="tpr-article-list-top-actions">
           <button
             type="button"
-            className="tpr-btn-primary min-h-[34px] w-full text-[13px]"
+            className="tpr-btn-primary min-h-[32px] min-w-0 flex-1 px-2.5 text-[12px]"
             onClick={startNew}
           >
             <svg
-              className="h-[15px] w-[15px]"
+              className="h-[14px] w-[14px] shrink-0"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
@@ -285,8 +306,37 @@ export function AuthorsPanel({
               <line x1="12" y1="5" x2="12" y2="19" />
               <line x1="5" y1="12" x2="19" y2="12" />
             </svg>
-            <span>新建作者</span>
+            <span className="tpr-truncate">新建作者</span>
           </button>
+          <button
+            type="button"
+            disabled={snapshot.authors.length < 2}
+            title="合并重复作者并自动迁移引用与别名"
+            onClick={() => {
+              const source = editing?.id ?? visibleAuthors[0]?.id ?? snapshot.authors[0]?.id;
+              if (source) setMergeSourceId(source);
+            }}
+            className="tpr-btn-secondary-accent min-h-[32px] shrink-0 px-2 text-[12px]"
+          >
+            <svg
+              className="h-[13px] w-[13px] shrink-0"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="18" cy="18" r="3" />
+              <circle cx="6" cy="6" r="3" />
+              <path d="M6 21V9a9 9 0 0 0 9 9" />
+            </svg>
+            <span>合并</span>
+          </button>
+          {onToggleListCollapsed ? (
+            <ListPaneCollapseButton onClick={onToggleListCollapsed} />
+          ) : null}
         </div>
 
         {draftNotice ? (
@@ -373,6 +423,7 @@ export function AuthorsPanel({
         >
           <div className="tpr-editor-form-scroll">
             <div className="tpr-editor-form-inner">
+              {collapsedBar}
               {draftError ? (
                 <div className="tpr-status-banner tpr-status-banner--warn py-2.5 text-[12.5px]">
                   <span>草稿未保存：{draftError}</span>
@@ -500,7 +551,10 @@ export function AuthorsPanel({
           </div>
         </form>
       ) : (
-        <EntityEmptyState text="从左侧选择一位作者进行编辑，或点击「新建作者」。" />
+        <EntityEmptyState
+          collapsedBar={collapsedBar}
+          text="从左侧选择一位作者进行编辑，或点击「新建作者」。"
+        />
       )}
 
       {mergeSourceId ? (
@@ -765,12 +819,16 @@ export function TagsPanel({
   editor,
   visibleIds = null,
   focus = null,
+  listCollapsed = false,
+  onToggleListCollapsed,
 }: {
   snapshot: DBSnapshot;
   run: Run;
   editor: Editor;
   visibleIds?: Set<string> | null;
   focus?: { id: string; token: number } | null;
+  listCollapsed?: boolean;
+  onToggleListCollapsed?: (() => void) | undefined;
 }) {
   const services = useServices();
   const recent = useRecent();
@@ -891,17 +949,29 @@ export function TagsPanel({
     isDiscarded: box.wasDiscarded,
   });
 
+  const collapsedBar =
+    listCollapsed && onToggleListCollapsed ? (
+      <CollapsedListExpandBar
+        label="标签"
+        count={snapshot.tags.length}
+        currentTitle={
+          merging ? '同分类标签合并' : editing?.name || (editing ? '新建标签' : undefined)
+        }
+        onExpand={onToggleListCollapsed}
+      />
+    ) : null;
+
   return (
-    <div className="tpr-editor-master-detail">
+    <div className={`tpr-editor-master-detail ${listCollapsed ? 'is-list-collapsed' : ''}`}>
       <aside className="tpr-editor-list-pane" aria-label="标签列表栏">
-        <div className="flex flex-col gap-2 border-b border-[var(--tpr-border-soft)] p-3">
+        <div className="tpr-article-list-top-actions">
           <button
             type="button"
-            className="tpr-btn-primary min-h-[34px] w-full text-[13px]"
+            className="tpr-btn-primary min-h-[32px] min-w-0 flex-1 px-2.5 text-[12px]"
             onClick={startNew}
           >
             <svg
-              className="h-[15px] w-[15px]"
+              className="h-[14px] w-[14px] shrink-0"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
@@ -913,11 +983,11 @@ export function TagsPanel({
               <line x1="12" y1="5" x2="12" y2="19" />
               <line x1="5" y1="12" x2="19" y2="12" />
             </svg>
-            <span>新建标签</span>
+            <span className="tpr-truncate">新建标签</span>
           </button>
           <button
             type="button"
-            className={`tpr-btn-secondary-accent min-h-[32px] w-full text-[12.5px] ${
+            className={`tpr-btn-secondary-accent min-h-[32px] shrink-0 px-2 text-[12px] ${
               merging ? 'bg-[var(--tpr-accent-soft)]' : ''
             }`}
             onClick={() => {
@@ -927,8 +997,11 @@ export function TagsPanel({
               box.close();
             }}
           >
-            合并同分类标签…
+            合并标签
           </button>
+          {onToggleListCollapsed ? (
+            <ListPaneCollapseButton onClick={onToggleListCollapsed} />
+          ) : null}
         </div>
 
         {draftNotice ? (
@@ -1016,6 +1089,7 @@ export function TagsPanel({
           snapshot={snapshot}
           run={run}
           editor={editor}
+          collapsedBar={collapsedBar}
           onDone={() => setMerging(false)}
         />
       ) : editing ? (
@@ -1044,6 +1118,7 @@ export function TagsPanel({
         >
           <div className="tpr-editor-form-scroll">
             <div className="tpr-editor-form-inner">
+              {collapsedBar}
               {draftError ? (
                 <div className="tpr-status-banner tpr-status-banner--warn py-2.5 text-[12.5px]">
                   <span>草稿未保存：{draftError}</span>
@@ -1151,7 +1226,10 @@ export function TagsPanel({
           </div>
         </form>
       ) : (
-        <EntityEmptyState text="从左侧选择一个标签进行编辑，或点击「新建标签」/「合并同分类标签…」。" />
+        <EntityEmptyState
+          collapsedBar={collapsedBar}
+          text="从左侧选择一个标签进行编辑，或点击「新建标签」/「合并标签」。"
+        />
       )}
     </div>
   );
@@ -1161,11 +1239,13 @@ function MergeTagsForm({
   snapshot,
   run,
   editor,
+  collapsedBar,
   onDone,
 }: {
   snapshot: DBSnapshot;
   run: Run;
   editor: Editor;
+  collapsedBar?: ReactNode;
   onDone(): void;
 }) {
   const [targetId, setTargetId] = useState('');
@@ -1227,6 +1307,7 @@ function MergeTagsForm({
     <div className="tpr-editor-form-pane">
       <div className="tpr-editor-form-scroll">
         <div className="tpr-editor-form-inner">
+          {collapsedBar}
           <div className="tpr-paper-card flex flex-col gap-4 p-5">
             <div className="border-b border-[var(--tpr-border-soft)] pb-2.5">
               <h2 className="tpr-font-display m-0 text-[16px] font-bold text-[var(--tpr-fg)]">

@@ -1,7 +1,7 @@
 import type { BatchArticleEditPatch, DBSnapshot, Editor } from '@tpr/core';
 import type { ArticleMeta, TagCategory } from '@tpr/schema';
 import { normalizeName } from '@tpr/schema';
-import { useEffect, useId, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { useServices } from '../../context.js';
 import { useRecent } from '../../editor/RecentProvider.js';
 import { useLibraryContext } from '../../library/LibraryProvider.js';
@@ -18,6 +18,7 @@ export interface BatchArticlesBarProps {
   selectedArticles: readonly ArticleMeta[];
   run: Run;
   editor: Editor;
+  collapsedBar?: ReactNode;
   onClearSelection(): void;
   onAfterDelete(deletedIds: readonly string[]): void;
 }
@@ -27,6 +28,7 @@ export function BatchArticlesBar({
   selectedArticles,
   run,
   editor,
+  collapsedBar,
   onClearSelection,
   onAfterDelete,
 }: BatchArticlesBarProps) {
@@ -194,6 +196,7 @@ export function BatchArticlesBar({
     <div className="tpr-editor-form-pane">
       <div className="tpr-editor-form-scroll">
         <div className="tpr-editor-form-inner">
+          {collapsedBar}
           {/* Batch Header Summary */}
           <div className="tpr-paper-card flex flex-col gap-3 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--tpr-border-soft)] pb-2.5">

@@ -64,11 +64,20 @@ export function EditorPage() {
   );
 }
 
+const MASTER_DETAIL_TABS: ReadonlySet<EditorTab> = new Set([
+  'articles',
+  'series',
+  'authors',
+  'tags',
+  'featured',
+]);
+
 function EditorPageBody() {
   const services = useServices();
   const { snapshot, refresh } = useLibraryContext();
   const [tab, setTab] = useState<EditorTab>('articles');
   const [tabToken, setTabToken] = useState(0);
+  const [listPaneCollapsed, setListPaneCollapsed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -283,168 +292,213 @@ function EditorPageBody() {
     }
   };
 
+  const hasMasterList = MASTER_DETAIL_TABS.has(tab);
+
   return (
     <div className="tpr-editor-viewport">
-      {/* Row 1: Editor Header Bar + Global Cross-Tab Search + Feedback Slot */}
+      {/* Row 1: Compact Single-Row Toolbar (46px, no subtitle) + Feedback Slot */}
       <div className="flex flex-col">
         <div className="tpr-editor-header-bar">
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-4">
-            <div className="shrink-0">
-              <h1 className="tpr-font-display m-0 text-[21px] leading-tight font-bold text-[var(--tpr-fg)]">
-                数据库编辑器
-              </h1>
-              <p className="m-0 mt-0.5 text-[11.5px] text-[var(--tpr-muted)]">
-                管理本地 .tpr 书库全部实体与关联元数据
-              </p>
-            </div>
-
-            {/* Global Cross-Tab Search Combobox */}
-            <div className="relative min-w-[260px] max-w-[520px] flex-1">
-              <div className="relative flex items-center">
+          {/* Left: List Collapse Toggle + Refined Serif Title */}
+          <div className="tpr-editor-header-left">
+            <button
+              type="button"
+              disabled={!hasMasterList}
+              aria-expanded={hasMasterList ? !listPaneCollapsed : false}
+              aria-label={listPaneCollapsed ? '展开左侧实体列表栏' : '折叠左侧实体列表栏'}
+              title={
+                hasMasterList
+                  ? listPaneCollapsed
+                    ? '展开左侧实体列表栏'
+                    : '折叠左侧实体列表栏'
+                  : '当前分区为全宽视图'
+              }
+              onClick={() => setListPaneCollapsed((prev) => !prev)}
+              className={`tpr-editor-list-toggle-btn ${listPaneCollapsed && hasMasterList ? 'is-list-hidden' : ''}`}
+            >
+              {listPaneCollapsed && hasMasterList ? (
                 <svg
-                  className="pointer-events-none absolute left-3 h-[15px] w-[15px] text-[var(--tpr-muted)]"
+                  className="h-4 w-4"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
-                  strokeWidth="1.8"
+                  strokeWidth="1.65"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   aria-hidden="true"
                 >
-                  <circle cx="11" cy="11" r="7.5" />
-                  <path d="M20 20l-3.8-3.8" />
+                  <rect x="3" y="4" width="18" height="16" rx="2" />
+                  <line x1="9" y1="4" x2="9" y2="20" />
+                  <polyline points="13 10 15 12 13 14" />
                 </svg>
-                <input
-                  ref={searchInputRef}
-                  type="text"
-                  role="combobox"
-                  aria-label="搜索编辑器内容"
-                  aria-expanded={searchOpen && Boolean(search)}
-                  aria-controls="editor-search-results"
-                  aria-activedescendant={
-                    searchOpen && hits[activeHit]
-                      ? `editor-hit-${hits[activeHit].kind}-${hits[activeHit].id}`
-                      : undefined
-                  }
-                  placeholder="搜索文章、系列、作者、标签、图片、推荐语、鸣谢…（不含正文）"
-                  value={query}
-                  onChange={(event) => {
-                    setQuery(event.target.value);
-                    setSearchOpen(true);
-                    setActiveHit(0);
-                  }}
-                  onFocus={() => setSearchOpen(true)}
-                  onBlur={() => setTimeout(() => setSearchOpen(false), 140)}
-                  onKeyDown={onSearchKeyDown}
-                  className="tpr-paper-input h-[36px] bg-[var(--tpr-surface)] pl-9 text-[13px]"
-                />
-              </div>
-
-              {search && searchOpen ? (
-                <div className="tpr-global-search-popover">
-                  <div className="flex items-center justify-between border-b border-[var(--tpr-border-soft)] bg-[var(--tpr-bg)] px-3 py-1.5 text-[11.5px] text-[var(--tpr-muted)]">
-                    <span>按实体分组直达，不包含正文检索（共 {matched} 项）</span>
-                    <button
-                      type="button"
-                      onMouseDown={(event) => event.preventDefault()}
-                      onClick={() => setSearchOpen(false)}
-                      className="cursor-pointer border-0 bg-transparent text-[11px] text-[var(--tpr-muted)] hover:text-[var(--tpr-fg)]"
-                    >
-                      收起 Esc
-                    </button>
-                  </div>
-                  <div
-                    id="editor-search-results"
-                    role="listbox"
-                    aria-label="编辑器搜索结果"
-                    className="max-h-[340px] overflow-y-auto p-1.5"
-                  >
-                    {hits.length === 0 ? (
-                      <p className="m-0 p-4 text-center text-[12.5px] text-[var(--tpr-muted)]">
-                        没有匹配项。
-                      </p>
-                    ) : null}
-                    {EDITOR_KINDS.map((kind) => {
-                      const group = hits.filter((hit) => hit.kind === kind);
-                      if (group.length === 0) return null;
-                      return (
-                        <div key={kind} className="mb-1.5 last:mb-0">
-                          <div className="flex items-center justify-between px-2.5 py-1 text-[11px] font-semibold text-[var(--tpr-muted)]">
-                            <span>{EDITOR_KIND_LABEL[kind]}</span>
-                            <span className="tpr-font-mono-num">{search.totals[kind]}</span>
-                          </div>
-                          {group.map((hit) => {
-                            const index = hits.indexOf(hit);
-                            return (
-                              <button
-                                key={`${hit.kind}:${hit.id}`}
-                                type="button"
-                                role="option"
-                                id={`editor-hit-${hit.kind}-${hit.id}`}
-                                aria-selected={index === activeHit}
-                                aria-label={`打开${EDITOR_KIND_LABEL[hit.kind]}《${hit.label}》`}
-                                onMouseDown={(event) => event.preventDefault()}
-                                onClick={() => pickHit(hit)}
-                                onMouseEnter={() => setActiveHit(index)}
-                                className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border-0 px-2.5 py-1.5 text-left transition-colors ${
-                                  index === activeHit
-                                    ? 'bg-[var(--tpr-accent-soft)] text-[var(--tpr-accent-text)]'
-                                    : 'bg-transparent text-[var(--tpr-fg)] hover:bg-[var(--tpr-surface-warm)]'
-                                }`}
-                              >
-                                <span className="tpr-truncate text-[13px] font-medium">
-                                  {hit.label}
-                                </span>
-                                {hit.detail ? (
-                                  <span className="tpr-truncate max-w-[160px] shrink-0 text-[11px] text-[var(--tpr-muted)]">
-                                    {hit.detail}
-                                  </span>
-                                ) : null}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              ) : null}
-            </div>
+              ) : (
+                <svg
+                  className="h-4 w-4"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.65"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <rect x="3" y="4" width="18" height="16" rx="2" />
+                  <line x1="9" y1="4" x2="9" y2="20" />
+                  <polyline points="15 10 13 12 15 14" />
+                </svg>
+              )}
+            </button>
+            <h1 className="tpr-editor-title-heading">数据库编辑器</h1>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          {/* Center: Global Cross-7-Entity Search Combobox (34px height) */}
+          <div className="tpr-editor-global-search-wrap">
+            <div className="relative flex items-center">
+              <svg
+                className="pointer-events-none absolute left-2.5 h-[14px] w-[14px] text-[var(--tpr-muted)]"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.75"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="11" cy="11" r="7.5" />
+                <path d="M20 20l-3.8-3.8" />
+              </svg>
+              <input
+                ref={searchInputRef}
+                type="text"
+                role="combobox"
+                aria-label="搜索编辑器内容"
+                aria-expanded={searchOpen && Boolean(search)}
+                aria-controls="editor-search-results"
+                aria-activedescendant={
+                  searchOpen && hits[activeHit]
+                    ? `editor-hit-${hits[activeHit].kind}-${hits[activeHit].id}`
+                    : undefined
+                }
+                placeholder="搜索文章、系列、作者、标签、图片、推荐语、鸣谢…"
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  setSearchOpen(true);
+                  setActiveHit(0);
+                }}
+                onFocus={() => setSearchOpen(true)}
+                onBlur={() => setTimeout(() => setSearchOpen(false), 140)}
+                onKeyDown={onSearchKeyDown}
+                className="tpr-paper-input h-[34px] bg-[var(--tpr-surface)] pl-[34px] text-[12.5px]"
+              />
+            </div>
+
+            {search && searchOpen ? (
+              <div className="tpr-global-search-popover">
+                <div className="flex items-center justify-between border-b border-[var(--tpr-border-soft)] bg-[var(--tpr-bg)] px-3 py-1.5 text-[11.5px] text-[var(--tpr-muted)]">
+                  <span>按实体分组直达，不包含正文检索（共 {matched} 项）</span>
+                  <button
+                    type="button"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => setSearchOpen(false)}
+                    className="cursor-pointer border-0 bg-transparent text-[11px] text-[var(--tpr-muted)] hover:text-[var(--tpr-fg)]"
+                  >
+                    收起 Esc
+                  </button>
+                </div>
+                <div
+                  id="editor-search-results"
+                  role="listbox"
+                  aria-label="编辑器搜索结果"
+                  className="max-h-[340px] overflow-y-auto p-1.5"
+                >
+                  {hits.length === 0 ? (
+                    <p className="m-0 p-4 text-center text-[12.5px] text-[var(--tpr-muted)]">
+                      没有匹配项。
+                    </p>
+                  ) : null}
+                  {EDITOR_KINDS.map((kind) => {
+                    const group = hits.filter((hit) => hit.kind === kind);
+                    if (group.length === 0) return null;
+                    return (
+                      <div key={kind} className="mb-1.5 last:mb-0">
+                        <div className="flex items-center justify-between px-2.5 py-1 text-[11px] font-semibold text-[var(--tpr-muted)]">
+                          <span>{EDITOR_KIND_LABEL[kind]}</span>
+                          <span className="tpr-font-mono-num">{search.totals[kind]}</span>
+                        </div>
+                        {group.map((hit) => {
+                          const index = hits.indexOf(hit);
+                          return (
+                            <button
+                              key={`${hit.kind}:${hit.id}`}
+                              type="button"
+                              role="option"
+                              id={`editor-hit-${hit.kind}-${hit.id}`}
+                              aria-selected={index === activeHit}
+                              aria-label={`打开${EDITOR_KIND_LABEL[hit.kind]}《${hit.label}》`}
+                              onMouseDown={(event) => event.preventDefault()}
+                              onClick={() => pickHit(hit)}
+                              onMouseEnter={() => setActiveHit(index)}
+                              className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border-0 px-2.5 py-1.5 text-left transition-colors ${
+                                index === activeHit
+                                  ? 'bg-[var(--tpr-accent-soft)] text-[var(--tpr-accent-text)]'
+                                  : 'bg-transparent text-[var(--tpr-fg)] hover:bg-[var(--tpr-surface-warm)]'
+                              }`}
+                            >
+                              <span className="tpr-truncate text-[13px] font-medium">
+                                {hit.label}
+                              </span>
+                              {hit.detail ? (
+                                <span className="tpr-truncate max-w-[160px] shrink-0 text-[11px] text-[var(--tpr-muted)]">
+                                  {hit.detail}
+                                </span>
+                              ) : null}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+          </div>
+
+          {/* Right: Compact Batch Import & Export Database Buttons */}
+          <div className="tpr-editor-header-actions">
             <button
               type="button"
               onClick={() => openBatchImport({ mode: tab === 'series' ? 'split' : 'files' })}
-              className="tpr-btn-secondary-accent min-h-[34px] px-3 text-[12.5px]"
+              className="tpr-btn-header-compact"
+              title="批量导入文稿或拆章建连载"
             >
               <svg
                 className="h-[14px] w-[14px] shrink-0"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
-                strokeWidth="1.8"
+                strokeWidth="1.7"
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 aria-hidden="true"
               >
-                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                <polyline points="14 2 14 8 20 8" />
-                <line x1="12" y1="18" x2="12" y2="12" />
-                <polyline points="9 15 12 12 15 15" />
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
               </svg>
               <span>批量导入</span>
             </button>
             <Link
               to="/export"
-              className="tpr-btn-secondary-accent min-h-[34px] px-3 text-[12.5px] no-underline"
+              className="tpr-btn-header-compact tpr-btn-header-compact--accent"
+              title="前往导出本地 .tpr 数据库"
             >
               <svg
                 className="h-[14px] w-[14px] shrink-0"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
-                strokeWidth="1.8"
+                strokeWidth="1.7"
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 aria-hidden="true"
@@ -519,9 +573,9 @@ function EditorPageBody() {
         ) : null}
       </div>
 
-      {/* Row 2: 7 Primary Tabs Bar */}
+      {/* Row 2: 7 Equal-Level Primary Tabs Bar */}
       <div className="tpr-editor-tabs-bar" role="tablist" aria-label="编辑器工作分区">
-        <div className="flex items-center gap-1">
+        <div className="tpr-editor-tabs-group">
           {EDITOR_TABS.map((item) => (
             <button
               key={item.key}
@@ -555,6 +609,8 @@ function EditorPageBody() {
             visibleIds={search ? search.ids.articles : null}
             focus={focus?.kind === 'articles' ? focus : null}
             batchRequest={batchRequest}
+            listCollapsed={listPaneCollapsed}
+            onToggleListCollapsed={() => setListPaneCollapsed((prev) => !prev)}
             onOpenSeries={openSeriesFromArticle}
             onOpenBatchImport={openBatchImport}
           />
@@ -566,6 +622,8 @@ function EditorPageBody() {
             editor={services.editor}
             visibleIds={search ? search.ids.series : null}
             focus={focus?.kind === 'series' ? focus : null}
+            listCollapsed={listPaneCollapsed}
+            onToggleListCollapsed={() => setListPaneCollapsed((prev) => !prev)}
             onOpenArticle={openArticleFromSeries}
             onOpenBatchImport={openBatchImport}
             onBatchEditSeries={batchEditSeriesArticles}
@@ -578,6 +636,8 @@ function EditorPageBody() {
             editor={services.editor}
             visibleIds={search ? search.ids.authors : null}
             focus={focus?.kind === 'authors' ? focus : null}
+            listCollapsed={listPaneCollapsed}
+            onToggleListCollapsed={() => setListPaneCollapsed((prev) => !prev)}
           />
         ) : null}
         {tab === 'tags' ? (
@@ -587,6 +647,8 @@ function EditorPageBody() {
             editor={services.editor}
             visibleIds={search ? search.ids.tags : null}
             focus={focus?.kind === 'tags' ? focus : null}
+            listCollapsed={listPaneCollapsed}
+            onToggleListCollapsed={() => setListPaneCollapsed((prev) => !prev)}
           />
         ) : null}
         {tab === 'images' ? (
@@ -605,6 +667,8 @@ function EditorPageBody() {
             editor={services.editor}
             visibleIds={search ? search.ids.featured : null}
             focus={focus?.kind === 'featured' ? focus : null}
+            listCollapsed={listPaneCollapsed}
+            onToggleListCollapsed={() => setListPaneCollapsed((prev) => !prev)}
           />
         ) : null}
         {tab === 'credits' ? (
