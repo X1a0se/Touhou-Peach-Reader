@@ -75,72 +75,109 @@ export function HomePage() {
           {/* 区块三：底部「精选速览」（无精选时回退最近更新） */}
           <CuratedPicksGrid snapshot={snapshot} />
 
-          {/* 书库概览与全库导出条（保留原首页数据库统计与导出全库 .tpr 入口） */}
-          <section aria-label="当前数据库概览" className="tpr-paper-card p-5">
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-baseline gap-2.5">
-                  <span className="text-[11px] font-semibold tracking-wider text-[var(--tpr-meta)]">
-                    当前数据库
-                  </span>
-                  <h2 className="tpr-font-display tpr-truncate m-0 text-[18px] font-bold text-[var(--tpr-fg)]">
-                    {snapshot.manifest.name}
-                  </h2>
-                  <span className="tpr-font-mono-num text-[12px] text-[var(--tpr-muted)]">
-                    更新于 {snapshot.manifest.updatedAt.slice(0, 10)}
-                  </span>
-                  {hasUnexportedLocalEdits ? (
-                    <span className="tpr-coll-badge tpr-coll-badge--warn">有未导出编辑</span>
-                  ) : null}
-                </div>
-                <dl className="mt-2.5 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[12.5px] text-[var(--tpr-muted)]">
-                  {(
-                    [
-                      ['文章', snapshot.manifest.counts.articles],
-                      ['系列', snapshot.manifest.counts.series],
-                      ['作者', snapshot.manifest.counts.authors],
-                      ['标签', snapshot.manifest.counts.tags],
-                      ['图片', snapshot.manifest.counts.images],
-                      ['鸣谢', snapshot.manifest.counts.credits],
-                    ] as const
-                  ).map(([label, value]) => (
-                    <div key={label} className="inline-flex items-baseline gap-1.5">
-                      <dt>{label}</dt>
-                      <dd className="tpr-font-mono-num m-0 font-semibold text-[var(--tpr-fg)]">
-                        {formatCount(value)}
-                      </dd>
+          {/* 区块四：底部「当前数据库概览与快捷导出条」（书尾清册风格，对齐 index.html） */}
+          <section aria-labelledby="tprDbOverviewHeading">
+            <div className="tpr-paper-card tpr-db-overview-strip">
+              <div className="tpr-db-overview-head">
+                <div className="tpr-db-identity">
+                  <div className="tpr-db-identity-mark" aria-hidden="true">
+                    <svg
+                      className="h-[18px] w-[18px] shrink-0"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.65"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <ellipse cx="12" cy="5" rx="9" ry="3" />
+                      <path d="M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5" />
+                      <path d="M3 12c0 1.66 4.03 3 9 3s9-1.34 9-3" />
+                    </svg>
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2
+                        id="tprDbOverviewHeading"
+                        className="tpr-font-display tpr-truncate m-0 text-[15.5px] font-bold text-[var(--tpr-fg)]"
+                      >
+                        {snapshot.manifest.name}
+                      </h2>
+                      {hasUnexportedLocalEdits ? (
+                        <span className="tpr-coll-badge tpr-coll-badge--warn">有未导出编辑</span>
+                      ) : (
+                        <span className="tpr-db-status-dot">离线就绪</span>
+                      )}
                     </div>
-                  ))}
-                </dl>
+                    <div className="tpr-font-mono-num tpr-truncate mt-0.5 text-[12px] text-[var(--tpr-muted)]">
+                      更新于 {snapshot.manifest.updatedAt.slice(0, 10)} · 本地 .tpr 归档清册
+                    </div>
+                  </div>
+                </div>
+
+                <div className="tpr-db-overview-actions">
+                  <Link to="/export" className="tpr-btn-ghost no-underline">
+                    <svg
+                      className="h-3.5 w-3.5 shrink-0"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.7"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <polyline points="9 11 12 14 22 4" />
+                      <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+                    </svg>
+                    <span>选择导出</span>
+                  </Link>
+                  <button
+                    type="button"
+                    className="tpr-btn-secondary-accent tpr-btn-sm shrink-0"
+                    disabled={busy}
+                    onClick={() => void exportAll()}
+                  >
+                    <svg
+                      className="h-3.5 w-3.5 shrink-0"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.75"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                      <polyline points="17 8 12 3 7 8" />
+                      <line x1="12" y1="3" x2="12" y2="15" />
+                    </svg>
+                    <span>导出全库 .tpr</span>
+                  </button>
+                </div>
               </div>
 
-              <div className="flex shrink-0 flex-wrap items-center gap-2">
-                <Link to="/export" className="tpr-btn-ghost no-underline">
-                  <span>选择导出</span>
-                </Link>
-                <button
-                  type="button"
-                  className="tpr-btn-ghost shrink-0"
-                  disabled={busy}
-                  onClick={() => void exportAll()}
-                >
-                  <svg
-                    className="h-4 w-4 shrink-0"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.75"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                    <polyline points="17 8 12 3 7 8" />
-                    <line x1="12" y1="3" x2="12" y2="15" />
-                  </svg>
-                  <span>导出全库 .tpr</span>
-                </button>
-              </div>
+              <dl className="tpr-db-stats-ledger m-0" aria-label="当前数据库条目统计">
+                {(
+                  [
+                    ['文章', snapshot.manifest.counts.articles, '篇'],
+                    ['系列', snapshot.manifest.counts.series, '部'],
+                    ['作者', snapshot.manifest.counts.authors, '位'],
+                    ['标签', snapshot.manifest.counts.tags, '枚'],
+                    ['图片', snapshot.manifest.counts.images, '张'],
+                    ['鸣谢', snapshot.manifest.counts.credits, '项'],
+                  ] as const
+                ).map(([label, value, unit]) => (
+                  <div key={label} className="tpr-db-stat-cell">
+                    <dd className="tpr-db-stat-value m-0">
+                      <span>{formatCount(value)}</span>
+                      <span className="tpr-db-stat-unit">{unit}</span>
+                    </dd>
+                    <dt className="tpr-db-stat-label">{label}</dt>
+                  </div>
+                ))}
+              </dl>
             </div>
           </section>
 

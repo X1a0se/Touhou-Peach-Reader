@@ -10,7 +10,7 @@ import {
 } from '@tpr/core';
 import type { ArticleMeta } from '@tpr/schema';
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { useBlocklist } from '../../blocklist/BlocklistProvider.js';
 import { useServices } from '../../context.js';
 import { useFavorites } from '../../favorites/FavoritesProvider.js';
@@ -131,35 +131,47 @@ export function GachaDiscoveryStage({ snapshot }: GachaDiscoveryStageProps) {
   };
 
   const poolCount = filteredSnapshot.articles.length;
-  const excludedTotalCount = snapshot.articles.length - poolCount;
-  const hasPoolSetting = poolFilter !== 'all' || readingFilter !== 'all';
+  const blockedArticleCount = useMemo(() => {
+    if (blocklist.idSet.size === 0) return 0;
+    let count = 0;
+    for (const article of snapshot.articles) {
+      if (
+        article.characterTagIds.some((id) => blocklist.idSet.has(id)) ||
+        article.plotTagIds.some((id) => blocklist.idSet.has(id))
+      ) {
+        count += 1;
+      }
+    }
+    return count;
+  }, [snapshot.articles, blocklist.idSet]);
+  const hasPoolSetting = poolFilter !== 'all' || readingFilter !== 'all' || isR18Overridden;
 
-  const toggleReadingFilter = (target: Exclude<ReadingPoolFilter, 'all'>) => {
-    setReadingFilter((current) => (current === target ? 'all' : target));
+  const resetPoolFilters = () => {
+    setPoolFilter('all');
+    setReadingFilter('all');
+    setR18Override(null);
   };
 
   return (
     <section aria-labelledby="tprGachaHeading">
       {/* Stage Header */}
-      <div className="mb-3.5 flex flex-wrap items-end justify-between gap-4">
-        <div className="flex items-center gap-2.5">
-          <h2
-            id="tprGachaHeading"
-            className="tpr-font-display m-0 text-[22px] font-bold text-[var(--tpr-fg)]"
-          >
+      <div className="tpr-section-head">
+        <div className="tpr-section-title-group">
+          <h2 id="tprGachaHeading" className="tpr-section-title">
             随便看看
           </h2>
-          <span className="rounded-full bg-[var(--tpr-accent-soft)] px-2 py-0.5 text-[12px] font-medium text-[var(--tpr-accent-text)]">
-            书库拾遗
-          </span>
+          <span className="tpr-section-eyebrow-pill">书库拾遗</span>
         </div>
+        <span className="text-[12.5px] text-[var(--tpr-muted)]">
+          从当前符合条件的本地书库中随机翻阅
+        </span>
       </div>
 
       {/* Warm Paper Gacha Stage */}
       <div className="tpr-paper-stage flex flex-col gap-4 p-5 sm:p-6">
-        {/* Action Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3">
+        {/* Layer 1: Primary Draw Buttons + Live Pool & Draw Counters */}
+        <div className="tpr-gacha-action-bar">
+          <div className="tpr-gacha-draw-actions">
             <button
               type="button"
               className="tpr-btn-primary"
@@ -171,7 +183,7 @@ export function GachaDiscoveryStage({ snapshot }: GachaDiscoveryStageProps) {
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
-                strokeWidth="1.9"
+                strokeWidth="1.75"
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 aria-hidden="true"
@@ -192,7 +204,7 @@ export function GachaDiscoveryStage({ snapshot }: GachaDiscoveryStageProps) {
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
-                strokeWidth="1.8"
+                strokeWidth="1.7"
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 aria-hidden="true"
@@ -204,50 +216,122 @@ export function GachaDiscoveryStage({ snapshot }: GachaDiscoveryStageProps) {
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 text-[12.5px] text-[var(--tpr-muted)]">
+          <div className="tpr-gacha-status-cluster">
+            <span
+              className={`tpr-gacha-pool-count ${poolCount === 0 ? 'tpr-gacha-pool-count--empty' : ''}`}
+            >
+              <span className="tpr-gacha-pool-dot" aria-hidden="true" />
+              <span>当前卡池 {poolCount} 篇</span>
+            </span>
+            <span aria-hidden="true" className="text-[var(--tpr-border)]">
+              ·
+            </span>
+            <span className="tpr-font-mono-num">本次已抽 {drawCount} 次</span>
+            {hasPoolSetting ? (
+              <button type="button" onClick={resetPoolFilters} className="tpr-btn-ghost tpr-btn-xs">
+                重置筛选
+              </button>
+            ) : null}
+          </div>
+        </div>
+
+        {/* Layer 2: Compact Restrained Pool Settings Strip */}
+        <section className="tpr-gacha-pool-bar" aria-label="卡池筛选设置">
+          <div className="tpr-gacha-pool-filters">
+            {/* 篇幅分段 */}
+            <div className="tpr-pool-control-unit">
+              <span className="tpr-pool-control-label" id="tprPoolScopeLabel">
+                篇幅
+              </span>
+              <div
+                className="tpr-seg-group tpr-seg-group--recessed tpr-seg-group--compact"
+                role="tablist"
+                aria-labelledby="tprPoolScopeLabel"
+              >
+                {(
+                  [
+                    ['all', '全部作品'],
+                    ['oneshot', '仅短篇'],
+                    ['series', '仅系列'],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    role="tab"
+                    aria-selected={poolFilter === id}
+                    className={`tpr-seg-btn ${poolFilter === id ? 'is-active' : ''}`}
+                    onClick={() => setPoolFilter(id)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <span className="tpr-pool-divider" aria-hidden="true" />
+
+            {/* 阅读状态分段 */}
+            <div className="tpr-pool-control-unit">
+              <span className="tpr-pool-control-label" id="tprPoolStatusLabel">
+                阅读状态
+              </span>
+              <div
+                className="tpr-seg-group tpr-seg-group--recessed tpr-seg-group--compact"
+                role="tablist"
+                aria-labelledby="tprPoolStatusLabel"
+              >
+                {(
+                  [
+                    ['all', '全部'],
+                    ['exclude-done', '排除已读完'],
+                    ['unread', '仅未读'],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    role="tab"
+                    aria-selected={readingFilter === id}
+                    className={`tpr-seg-btn ${readingFilter === id ? 'is-active' : ''}`}
+                    onClick={() => setReadingFilter(id)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="tpr-gacha-pool-safety">
+            {/* R18 临时开关 */}
             <button
               type="button"
-              aria-pressed={showR18}
+              role="switch"
+              aria-checked={showR18}
               onClick={() => {
                 const next = !showR18;
                 setR18Override(next === settings.showR18 ? null : next);
               }}
-              className={`tpr-filter-toggle min-h-[30px] text-[12px] ${showR18 ? 'is-active' : ''}`}
+              className={`tpr-pool-r18-toggle ${showR18 ? 'is-on' : ''}`}
               title={`全局设置：${settings.showR18 ? '默认显示 R18' : '默认隐藏 R18'}；点击可本次临时覆盖抽卡池`}
             >
-              <span className="tpr-filter-toggle-dot" aria-hidden="true" />
+              <span className="tpr-pool-switch-track" aria-hidden="true">
+                <span className="tpr-pool-switch-thumb" />
+              </span>
               <span>
-                {isR18Overridden
-                  ? showR18
-                    ? '含 R18（本次）'
-                    : '隐藏 R18（本次）'
-                  : showR18
-                    ? '含 R18'
-                    : '隐藏 R18（全局）'}
+                {isR18Overridden ? (showR18 ? '含 R18（本次）' : '隐藏 R18（本次）') : '含 R18'}
               </span>
             </button>
-            <span className="tpr-font-mono-num">当前卡池 {poolCount} 篇</span>
-            {blocklist.ids.length > 0 ? (
-              <>
-                <span aria-hidden="true" className="text-[var(--tpr-border)]">
-                  |
-                </span>
-                <span className="tpr-font-mono-num">已排除 {blocklist.ids.length} 个屏蔽标签</span>
-              </>
-            ) : null}
-            <span aria-hidden="true" className="text-[var(--tpr-border)]">
-              |
-            </span>
-            <span className="tpr-font-mono-num">本次已抽 {drawCount} 次</span>
-          </div>
-        </div>
 
-        {/* Unified Gacha Pool Settings Strip */}
-        <fieldset className="tpr-gacha-prefs-bar m-0" aria-label="抽卡卡池设置">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--tpr-muted)]">
+            {/* 屏蔽标签排除计数 */}
+            <Link
+              to="/settings"
+              className="tpr-pool-blocked-pill"
+              title="前往设置中心管理全局屏蔽标签"
+            >
               <svg
-                className="h-3.5 w-3.5"
+                className="h-[13px] w-[13px] shrink-0"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
@@ -256,119 +340,15 @@ export function GachaDiscoveryStage({ snapshot }: GachaDiscoveryStageProps) {
                 strokeLinejoin="round"
                 aria-hidden="true"
               >
-                <path d="M4 21v-7" />
-                <path d="M4 10V3" />
-                <path d="M12 21v-9" />
-                <path d="M12 8V3" />
-                <path d="M20 21v-5" />
-                <path d="M20 12V3" />
-                <path d="M2 14h4" />
-                <path d="M10 8h4" />
-                <path d="M18 16h4" />
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                <line x1="9" y1="9" x2="15" y2="15" />
+                <line x1="15" y1="9" x2="9" y2="15" />
               </svg>
-              <span>卡池设置</span>
-            </span>
-
-            <div className="tpr-seg-group" role="tablist" aria-label="抽卡作品类型">
-              {(
-                [
-                  ['all', '全部作品'],
-                  ['oneshot', '仅短篇'],
-                  ['series', '仅系列'],
-                ] as const
-              ).map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  role="tab"
-                  aria-selected={poolFilter === id}
-                  className={`tpr-seg-btn !min-h-[26px] !px-2.5 !text-[12.5px] ${poolFilter === id ? 'is-active' : ''}`}
-                  onClick={() => setPoolFilter(id)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-
-            <span aria-hidden="true" className="hidden h-4 w-px bg-[var(--tpr-border)] sm:inline" />
-
-            <button
-              type="button"
-              role="switch"
-              aria-checked={readingFilter === 'unread'}
-              title="仅抽取尚未阅读过的作品（进度为 0%）"
-              onClick={() => toggleReadingFilter('unread')}
-              className="tpr-gacha-switch"
-            >
-              <svg
-                className="tpr-gacha-switch-icon h-3.5 w-3.5 shrink-0"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M12 3l1.5 4.2L17.7 8.7l-4.2 1.5L12 14.4l-1.5-4.2-4.2-1.5 4.2-1.5L12 3z" />
-                <path d="M19 15l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2z" />
-              </svg>
-              <span>仅抽未读</span>
-              <span className="tpr-gacha-switch-track" aria-hidden="true">
-                <span className="tpr-gacha-switch-thumb" />
-              </span>
-            </button>
-
-            <button
-              type="button"
-              role="switch"
-              aria-checked={readingFilter === 'exclude-done'}
-              title="跳过已读完（≥99%）的作品，保留未读与阅读中"
-              onClick={() => toggleReadingFilter('exclude-done')}
-              className="tpr-gacha-switch"
-            >
-              <svg
-                className="tpr-gacha-switch-icon h-3.5 w-3.5 shrink-0"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
-                <polyline points="22 4 12 14.01 9 11.01" />
-              </svg>
-              <span>排除已读完</span>
-              <span className="tpr-gacha-switch-track" aria-hidden="true">
-                <span className="tpr-gacha-switch-thumb" />
-              </span>
-            </button>
+              <span>屏蔽标签排除</span>
+              <span className="tpr-pool-blocked-num">{blockedArticleCount} 篇</span>
+            </Link>
           </div>
-
-          <div className="flex items-center gap-2.5 text-[12px] text-[var(--tpr-muted)]">
-            {hasPoolSetting ? (
-              <>
-                <span className="tpr-font-mono-num">
-                  {excludedTotalCount > 0 ? `已过滤 ${excludedTotalCount} 篇` : '全部符合当前条件'}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPoolFilter('all');
-                    setReadingFilter('all');
-                  }}
-                  className="border-0 bg-transparent p-0 text-[12px] font-medium text-[var(--tpr-accent-text)] hover:underline"
-                >
-                  重置
-                </button>
-              </>
-            ) : (
-              <span>同时作用于单抽与十连</span>
-            )}
-          </div>
-        </fieldset>
+        </section>
 
         {/* Dynamic Gacha Results */}
         <div aria-live="polite">
@@ -381,16 +361,13 @@ export function GachaDiscoveryStage({ snapshot }: GachaDiscoveryStageProps) {
                     ? '当前卡池中的作品已全部读完，关闭「排除已读完」即可重温馆藏。'
                     : '当前筛选条件下暂无可抽取作品。'}
               </p>
-              {readingFilter !== 'all' || poolFilter !== 'all' ? (
+              {hasPoolSetting ? (
                 <button
                   type="button"
-                  onClick={() => {
-                    setReadingFilter('all');
-                    setPoolFilter('all');
-                  }}
-                  className="tpr-btn-secondary-accent min-h-[34px] px-3.5 text-[12.5px]"
+                  onClick={resetPoolFilters}
+                  className="tpr-btn-secondary-accent tpr-btn-sm"
                 >
-                  重置卡池筛选
+                  恢复默认筛选
                 </button>
               ) : null}
             </div>
@@ -496,7 +473,7 @@ export function GachaDiscoveryStage({ snapshot }: GachaDiscoveryStageProps) {
                         </div>
 
                         <div>
-                          <h3 className="tpr-font-display m-0 text-[20px] font-bold leading-snug text-[var(--tpr-fg)]">
+                          <h3 className="tpr-font-display tpr-work-card-title m-0 text-[20px] font-bold leading-snug">
                             {article.title}
                           </h3>
                           {creators ? (
@@ -518,7 +495,7 @@ export function GachaDiscoveryStage({ snapshot }: GachaDiscoveryStageProps) {
                         <DualTagList tags={tags} maxVisible={5} />
                         <button
                           type="button"
-                          className="tpr-btn-primary min-h-[36px] px-4 text-[13.5px]"
+                          className="tpr-btn-primary tpr-btn-sm"
                           onClick={(event) => {
                             event.stopPropagation();
                             navigate(`/article/${article.id}`);
@@ -641,7 +618,7 @@ export function GachaDiscoveryStage({ snapshot }: GachaDiscoveryStageProps) {
                               />
                             </div>
 
-                            <h3 className="tpr-font-display tpr-truncate mt-1.5 mb-0 text-[16px] font-bold leading-snug text-[var(--tpr-fg)]">
+                            <h3 className="tpr-font-display tpr-work-card-title tpr-truncate mt-1.5 mb-0 text-[16px] font-bold leading-snug">
                               {article.title}
                             </h3>
                             {creators ? (
@@ -663,13 +640,25 @@ export function GachaDiscoveryStage({ snapshot }: GachaDiscoveryStageProps) {
                             <DualTagList tags={tags} maxVisible={3} className="min-w-0" />
                             <button
                               type="button"
-                              className="shrink-0 whitespace-nowrap border-0 bg-transparent p-0 text-[12.5px] font-medium text-[var(--tpr-accent-text)] hover:underline"
+                              className="tpr-btn-link text-[12.5px]"
                               onClick={(event) => {
                                 event.stopPropagation();
                                 navigate(`/article/${article.id}`);
                               }}
                             >
-                              阅读 →
+                              <span>阅读</span>
+                              <svg
+                                className="tpr-btn-link-arrow h-3.5 w-3.5 shrink-0"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="1.75"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                aria-hidden="true"
+                              >
+                                <polyline points="9 18 15 12 9 6" />
+                              </svg>
                             </button>
                           </div>
                         </div>

@@ -64,8 +64,8 @@ export function HomeEmptyState({ busy, onDownload, onPick, onFiles }: HomeEmptyS
               </p>
             </div>
 
-            <div className="flex flex-col gap-3">
-              <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-col gap-3.5">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
                   className="tpr-btn-primary"
@@ -77,7 +77,7 @@ export function HomeEmptyState({ busy, onDownload, onPick, onFiles }: HomeEmptyS
                     viewBox="0 0 24 24"
                     fill="none"
                     stroke="currentColor"
-                    strokeWidth="1.8"
+                    strokeWidth="1.75"
                     strokeLinecap="round"
                     strokeLinejoin="round"
                     aria-hidden="true"
@@ -100,7 +100,7 @@ export function HomeEmptyState({ busy, onDownload, onPick, onFiles }: HomeEmptyS
                     viewBox="0 0 24 24"
                     fill="none"
                     stroke="currentColor"
-                    strokeWidth="1.85"
+                    strokeWidth="1.75"
                     strokeLinecap="round"
                     strokeLinejoin="round"
                     aria-hidden="true"
@@ -113,7 +113,7 @@ export function HomeEmptyState({ busy, onDownload, onPick, onFiles }: HomeEmptyS
                 </button>
               </div>
 
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px] text-[var(--tpr-muted)]">
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[12.5px] text-[var(--tpr-muted)]">
                 <span className="inline-flex items-center gap-1.5">
                   <svg
                     className="h-3.5 w-3.5 shrink-0 text-[var(--tpr-success)]"
@@ -229,13 +229,15 @@ export function HomeEmptyState({ busy, onDownload, onPick, onFiles }: HomeEmptyS
 
       {/* 建库与上手三入口 */}
       <section aria-labelledby="tprEmptyPathsHeading">
-        <div className="mb-3.5 flex items-baseline justify-between gap-3">
-          <h2
-            id="tprEmptyPathsHeading"
-            className="tpr-font-display m-0 text-[19px] font-bold text-[var(--tpr-fg)]"
-          >
-            快速开始
-          </h2>
+        <div className="tpr-section-head">
+          <div className="tpr-section-title-group">
+            <h2
+              id="tprEmptyPathsHeading"
+              className="tpr-font-display m-0 text-[19px] font-bold text-[var(--tpr-fg)]"
+            >
+              快速开始
+            </h2>
+          </div>
           <span className="text-[12.5px] text-[var(--tpr-muted)]">任选以下方式完成首次建库</span>
         </div>
 
@@ -266,18 +268,15 @@ export function HomeEmptyState({ busy, onDownload, onPick, onFiles }: HomeEmptyS
                 前往导入页填入 GitHub 仓库或 Release 链接，一键拉取并校验最新离线同人书库。
               </p>
             </div>
-            <div className="border-t border-[var(--tpr-border-soft)] pt-2">
-              <a
-                href="#/import"
-                className="inline-flex items-center gap-1 text-[13px] font-semibold text-[var(--tpr-accent-text)] hover:underline"
-              >
+            <div className="flex items-center justify-start border-t border-[var(--tpr-border-soft)] pt-2.5">
+              <a href="#/import" className="tpr-btn-link -ml-1.5">
                 <span>前往导入与合并</span>
                 <svg
-                  className="h-3.5 w-3.5"
+                  className="tpr-btn-link-arrow h-3.5 w-3.5 shrink-0"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
-                  strokeWidth="1.9"
+                  strokeWidth="1.75"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   aria-hidden="true"
@@ -313,18 +312,15 @@ export function HomeEmptyState({ busy, onDownload, onPick, onFiles }: HomeEmptyS
                 三分钟了解 .tpr 书库结构、双类标签检索、增量合并以及阅读器排版偏好配置。
               </p>
             </div>
-            <div className="border-t border-[var(--tpr-border-soft)] pt-2">
-              <a
-                href="#/guide"
-                className="inline-flex items-center gap-1 text-[13px] font-semibold text-[var(--tpr-accent-text)] hover:underline"
-              >
+            <div className="flex items-center justify-start border-t border-[var(--tpr-border-soft)] pt-2.5">
+              <a href="#/guide" className="tpr-btn-link -ml-1.5">
                 <span>查看新手教程</span>
                 <svg
-                  className="h-3.5 w-3.5"
+                  className="tpr-btn-link-arrow h-3.5 w-3.5 shrink-0"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
-                  strokeWidth="1.9"
+                  strokeWidth="1.75"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   aria-hidden="true"
@@ -360,18 +356,15 @@ export function HomeEmptyState({ busy, onDownload, onPick, onFiles }: HomeEmptyS
                 不依赖外部书库，直接在内置编辑器新建短篇或系列章节，随时导出分享为 .tpr 包。
               </p>
             </div>
-            <div className="border-t border-[var(--tpr-border-soft)] pt-2">
-              <a
-                href="#/editor"
-                className="inline-flex items-center gap-1 text-[13px] font-semibold text-[var(--tpr-accent-text)] hover:underline"
-              >
+            <div className="flex items-center justify-start border-t border-[var(--tpr-border-soft)] pt-2.5">
+              <a href="#/editor" className="tpr-btn-link -ml-1.5">
                 <span>打开编辑器</span>
                 <svg
-                  className="h-3.5 w-3.5"
+                  className="tpr-btn-link-arrow h-3.5 w-3.5 shrink-0"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
-                  strokeWidth="1.9"
+                  strokeWidth="1.75"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   aria-hidden="true"
@@ -444,7 +437,7 @@ export function HomeEmptyState({ busy, onDownload, onPick, onFiles }: HomeEmptyS
               <span>随便看看 · 书库拾遗</span>
             </div>
             <p className="m-0 text-[12.5px] leading-relaxed text-[var(--tpr-muted)]">
-              按全部、短篇或系列卡池单抽与十连巡礼，随时邂逅馆藏佳作。
+              按篇幅、阅读状态与分级筛选卡池，单抽或十连巡礼邂逅馆藏佳作。
             </p>
           </div>
 
@@ -462,10 +455,10 @@ export function HomeEmptyState({ busy, onDownload, onPick, onFiles }: HomeEmptyS
               >
                 <path d="M12 3l2.2 5.4L20 9.2l-4.4 3.8 1.3 5.7L12 15.8 7.1 18.7l1.3-5.7L4 9.2l5.8-.8L12 3z" />
               </svg>
-              <span>精选速览与标签速筛</span>
+              <span>精选速览与快捷导出</span>
             </div>
             <p className="m-0 text-[12.5px] leading-relaxed text-[var(--tpr-muted)]">
-              呈现编者荐语与角色 / 剧情双类标签，点击任意标签即可联动全文搜索。
+              呈现编者荐语、双类标签速筛与当前书库统计清册，随时导出备份。
             </p>
           </div>
         </div>
