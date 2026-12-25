@@ -681,14 +681,11 @@ export function SettingsPage() {
 
   return (
     <div className="mx-auto w-full max-w-[1040px]">
-      {/* Page Header */}
-      <header className="mb-4">
-        <h1 className="tpr-font-display m-0 text-[26px] font-bold leading-tight text-[var(--tpr-fg)]">
+      {/* Simplified Page Header */}
+      <header className="mb-3">
+        <h1 className="tpr-font-display m-0 text-[26px] font-bold leading-[1.3] text-[var(--tpr-fg)]">
           设置
         </h1>
-        <p className="mt-1.5 mb-0 text-[14px] text-[var(--tpr-muted)]">
-          只影响这台设备的外观与阅读偏好，不进数据库、不随导出带走。
-        </p>
       </header>
 
       {/* Sticky Section Anchor Navigation Bar */}
@@ -736,7 +733,7 @@ export function SettingsPage() {
         </div>
       ) : null}
 
-      <div className="flex flex-col gap-6">
+      <div className="flex flex-col gap-5">
         {/* ==================== 1. 外观 (#settings-appearance) ==================== */}
         <section
           id="settings-appearance"

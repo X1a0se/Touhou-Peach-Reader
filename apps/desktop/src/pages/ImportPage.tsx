@@ -152,27 +152,12 @@ export function ImportPage() {
     library.progress !== null ? Math.min(100, Math.round(library.progress.fraction * 100)) : null;
 
   return (
-    <div className="flex flex-col gap-6">
-      {/* Page Header */}
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0 max-w-[720px]">
-          <div className="mb-1.5 flex items-center gap-2.5">
-            <span className="tpr-font-mono-num text-[11.5px] font-semibold tracking-wider text-[var(--tpr-meta)] uppercase">
-              DATABASE IMPORT
-            </span>
-            <span className="text-[var(--tpr-border)]" aria-hidden="true">
-              ·
-            </span>
-            <span className="text-[12px] text-[var(--tpr-muted)]">离线安全建库</span>
-          </div>
-          <h1 className="tpr-font-display m-0 text-[28px] leading-tight font-bold text-[var(--tpr-fg)]">
-            导入数据库
-          </h1>
-          <p className="mt-2 mb-0 text-[14px] text-[var(--tpr-fg-2)]">
-            拖入 <code className="tpr-inline-code-pill">.tpr</code> 包、从本地选择，或填 GitHub 仓库
-            / release 地址在线下载；导入时会自动合并同类别同名标签。
-          </p>
-        </div>
+    <div className="flex flex-col gap-5">
+      {/* Simplified Page Header */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h1 className="tpr-font-display m-0 text-[26px] leading-[1.3] font-bold text-[var(--tpr-fg)]">
+          导入数据库
+        </h1>
       </div>
 
       {/* Unexported Local Edits Warning Banner */}
