@@ -2,8 +2,10 @@ import type { DBSnapshot, ReadingHistoryItem } from '@tpr/core';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useServices } from '../../context.js';
+import { useFavorites } from '../../favorites/FavoritesProvider.js';
 import { WordCount } from '../WordCount.js';
 import { BookCover } from '../work/BookCover.js';
+import { FavButton } from '../work/FavButton.js';
 import {
   firstAuthorName,
   formatCreators,
@@ -36,6 +38,7 @@ export function ContinueReadingBanner({
 }: ContinueReadingBannerProps) {
   const services = useServices();
   const navigate = useNavigate();
+  const favorites = useFavorites();
   const loadedDir = services.library.current()?.dir;
 
   const activeEntry = history.find((entry) => entry.to !== null) ?? null;
@@ -62,15 +65,13 @@ export function ContinueReadingBanner({
   const chapterLabel = current.series
     ? `《${current.series.title}》${current.series.index !== null ? ` · 第 ${current.series.index} 话` : ''}`
     : '正文阅读中';
+  const isFav = !showingStale && favorites.isFavorite('article', current.articleId);
 
   return (
     <section aria-labelledby="tprContinueHeading">
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-baseline gap-2.5">
-          <h1
-            id="tprContinueHeading"
-            className="tpr-font-display m-0 text-[22px] font-bold text-[var(--tpr-fg)]"
-          >
+      <div className="tpr-section-head">
+        <div className="tpr-section-title-group">
+          <h1 id="tprContinueHeading" className="tpr-section-title">
             继续阅读
           </h1>
           <span className="text-[12.5px] text-[var(--tpr-muted)]">
@@ -160,10 +161,10 @@ export function ContinueReadingBanner({
             </div>
           </div>
 
-          <div className="flex w-full shrink-0 items-center justify-between gap-2 border-t border-[var(--tpr-stale-border)] pt-2 sm:w-auto sm:flex-col sm:items-end sm:border-t-0 sm:pt-0">
+          <div className="tpr-continue-cta-rail">
             <button
               type="button"
-              className="tpr-btn-primary px-5"
+              className="tpr-btn-primary w-full"
               disabled
               title="当前书库中未找到此作品源文件"
             >
@@ -171,7 +172,7 @@ export function ContinueReadingBanner({
             </button>
             <button
               type="button"
-              className="tpr-btn-ghost min-h-[32px] border-[var(--tpr-stale-border)] px-3 text-[12.5px] text-[var(--tpr-danger)]"
+              className="tpr-btn-ghost tpr-btn-sm tpr-btn-ghost--danger w-full"
               onClick={() => {
                 void onRemoveHistory(current.articleId).then(() => {
                   if (activeEntry) setTab('active');
@@ -211,15 +212,25 @@ export function ContinueReadingBanner({
           </div>
 
           <div className="flex w-full min-w-0 flex-1 flex-col gap-2.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <WorkStatusBadge kind={kind} chapters={series?.articleIds.length} r18={current.r18} />
-              <span className="text-[13px] text-[var(--tpr-muted)]">{chapterLabel}</span>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <WorkStatusBadge
+                  kind={kind}
+                  chapters={series?.articleIds.length}
+                  r18={current.r18}
+                />
+                <span className="text-[13px] text-[var(--tpr-muted)]">{chapterLabel}</span>
+              </div>
+              <FavButton
+                active={isFav}
+                onToggle={() => void favorites.toggle('article', current.articleId)}
+              />
             </div>
 
             <div>
               <h2
                 id="tprContinueTitle"
-                className="tpr-font-display m-0 text-[20px] font-bold leading-snug text-[var(--tpr-fg)]"
+                className="tpr-font-display tpr-work-card-title m-0 text-[20px] font-bold leading-snug"
               >
                 {current.title}
               </h2>
@@ -261,10 +272,10 @@ export function ContinueReadingBanner({
             </div>
           </div>
 
-          <div className="flex w-full shrink-0 items-center justify-between gap-2.5 border-t border-[var(--tpr-border-soft)] pt-2 sm:w-auto sm:flex-col sm:items-end sm:border-t-0 sm:pt-0">
+          <div className="tpr-continue-cta-rail">
             <button
               type="button"
-              className="tpr-btn-primary px-5"
+              className="tpr-btn-primary w-full"
               onClick={(event) => {
                 event.stopPropagation();
                 if (current.to) navigate(current.to);
@@ -275,7 +286,7 @@ export function ContinueReadingBanner({
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
-                strokeWidth="1.9"
+                strokeWidth="1.75"
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 aria-hidden="true"
@@ -285,7 +296,7 @@ export function ContinueReadingBanner({
               </svg>
               <span>一键续读</span>
             </button>
-            <span className="text-[12px] text-[var(--tpr-muted)]">进入正文阅读器</span>
+            <span className="text-center text-[12px] text-[var(--tpr-muted)]">进入正文阅读器</span>
           </div>
         </article>
       )}

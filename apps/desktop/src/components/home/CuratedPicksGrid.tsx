@@ -82,19 +82,22 @@ export function CuratedPicksGrid({ snapshot }: CuratedPicksGridProps) {
 
   const hasCurated = featuredCards.length > 0;
   if (!hasCurated && recentArticles.length === 0) return null;
+  const shownCount = hasCurated ? featuredCards.length : recentArticles.length;
 
   return (
     <section aria-labelledby="tprCuratedHeading">
-      <div className="mb-3.5 flex items-baseline justify-between gap-4">
-        <h2
-          id="tprCuratedHeading"
-          className="tpr-font-display m-0 text-[22px] font-bold text-[var(--tpr-fg)]"
-        >
-          {hasCurated ? '精选速览' : '最近更新'}
-        </h2>
+      <div className="tpr-section-head">
+        <div className="tpr-section-title-group">
+          <h2 id="tprCuratedHeading" className="tpr-section-title">
+            {hasCurated ? '精选速览' : '最近更新'}
+          </h2>
+          <span className="text-[12.5px] text-[var(--tpr-muted)]">
+            {hasCurated ? `编委私藏荐书 · ${shownCount} 篇` : `最近收录 · ${shownCount} 篇`}
+          </span>
+        </div>
         <button
           type="button"
-          className="tpr-btn-ghost text-[13px]"
+          className="tpr-btn-ghost"
           onClick={() => navigate(hasCurated ? '/featured/short' : '/articles')}
         >
           <span>{hasCurated ? '查看全部精选' : '查看全部文章'}</span>
@@ -103,7 +106,7 @@ export function CuratedPicksGrid({ snapshot }: CuratedPicksGridProps) {
             viewBox="0 0 24 24"
             fill="none"
             stroke="currentColor"
-            strokeWidth="1.8"
+            strokeWidth="1.75"
             strokeLinecap="round"
             strokeLinejoin="round"
             aria-hidden="true"
@@ -187,7 +190,7 @@ export function CuratedPicksGrid({ snapshot }: CuratedPicksGridProps) {
                           onToggle={() => void favorites.toggle(favKind, card.targetId)}
                         />
                       </div>
-                      <h3 className="tpr-font-display tpr-clamp-2 m-0 text-[17.5px] font-bold leading-snug text-[var(--tpr-fg)]">
+                      <h3 className="tpr-font-display tpr-work-card-title tpr-clamp-2 m-0 text-[17.5px] font-bold leading-snug">
                         {card.title}
                       </h3>
                       {creators ? (
@@ -223,17 +226,29 @@ export function CuratedPicksGrid({ snapshot }: CuratedPicksGridProps) {
                     </div>
                   ) : null}
 
-                  <div className="flex items-center justify-between gap-2 pt-1">
+                  <div className="flex items-center justify-between gap-2 border-t border-[var(--tpr-border-soft)] pt-2.5">
                     <DualTagList tags={card.tags} maxVisible={5} />
                     <button
                       type="button"
-                      className="shrink-0 whitespace-nowrap border-0 bg-transparent p-0 text-[13px] font-medium text-[var(--tpr-accent-text)] hover:underline"
+                      className="tpr-btn-link"
                       onClick={(event) => {
                         event.stopPropagation();
                         navigate(targetTo);
                       }}
                     >
-                      进入阅读 →
+                      <span>进入阅读</span>
+                      <svg
+                        className="tpr-btn-link-arrow h-3.5 w-3.5 shrink-0"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.75"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <polyline points="9 18 15 12 9 6" />
+                      </svg>
                     </button>
                   </div>
                 </article>
@@ -308,7 +323,7 @@ export function CuratedPicksGrid({ snapshot }: CuratedPicksGridProps) {
                           onToggle={() => void favorites.toggle('article', article.id)}
                         />
                       </div>
-                      <h3 className="tpr-font-display tpr-clamp-2 m-0 text-[17.5px] font-bold leading-snug text-[var(--tpr-fg)]">
+                      <h3 className="tpr-font-display tpr-work-card-title tpr-clamp-2 m-0 text-[17.5px] font-bold leading-snug">
                         {article.title}
                       </h3>
                       {creators ? (
@@ -327,17 +342,29 @@ export function CuratedPicksGrid({ snapshot }: CuratedPicksGridProps) {
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-1">
+                  <div className="flex items-center justify-between gap-2 border-t border-[var(--tpr-border-soft)] pt-2.5">
                     <DualTagList tags={tags} maxVisible={5} />
                     <button
                       type="button"
-                      className="shrink-0 whitespace-nowrap border-0 bg-transparent p-0 text-[13px] font-medium text-[var(--tpr-accent-text)] hover:underline"
+                      className="tpr-btn-link"
                       onClick={(event) => {
                         event.stopPropagation();
                         navigate(targetTo);
                       }}
                     >
-                      进入阅读 →
+                      <span>进入阅读</span>
+                      <svg
+                        className="tpr-btn-link-arrow h-3.5 w-3.5 shrink-0"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.75"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <polyline points="9 18 15 12 9 6" />
+                      </svg>
                     </button>
                   </div>
                 </article>
