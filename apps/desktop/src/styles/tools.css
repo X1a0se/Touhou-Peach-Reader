@@ -1455,7 +1455,7 @@
   background-color: var(--tpr-bg);
   border-bottom: 1px solid var(--tpr-border-soft);
   padding: 10px 0;
-  margin-bottom: 24px;
+  margin-bottom: 20px;
 }
 
 @media (max-width: 1120px) {

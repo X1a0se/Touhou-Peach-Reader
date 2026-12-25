@@ -19,7 +19,7 @@ export interface GuideContentProps {
 /** 教程正文（纯 props，便于测试里不依赖 OnboardingProvider）。 */
 export function GuideContent({ onReplay }: GuideContentProps) {
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-5">
       {CHAPTERS.map((chapter) => (
         <section
           key={chapter.id}
@@ -138,11 +138,10 @@ export function GuidePage() {
   const { start } = useOnboarding();
   return (
     <div className="mx-auto w-full max-w-[1040px]">
-      <header className="mb-7">
-        <h1 className="tpr-font-display m-0 text-[26px] font-bold leading-tight text-[var(--tpr-fg)]">
+      <header className="mb-5">
+        <h1 className="tpr-font-display m-0 text-[26px] font-bold leading-[1.3] text-[var(--tpr-fg)]">
           新手教程
         </h1>
-        <p className="mt-1.5 mb-0 text-[14px] text-[var(--tpr-muted)]">两章九步，随时可以重看。</p>
       </header>
       <GuideContent onReplay={start} />
     </div>

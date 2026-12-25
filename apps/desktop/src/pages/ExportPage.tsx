@@ -512,27 +512,12 @@ export function ExportPage() {
   })();
 
   return (
-    <div className="flex flex-col gap-6 pb-20">
-      {/* ==================== 一、顶部标题 ==================== */}
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0 max-w-[740px]">
-          <div className="mb-1.5 flex items-center gap-2.5">
-            <span className="tpr-font-mono-num text-[11.5px] font-semibold tracking-wider text-[var(--tpr-meta)] uppercase">
-              DATABASE EXPORT
-            </span>
-            <span className="text-[var(--tpr-border)]" aria-hidden="true">
-              ·
-            </span>
-            <span className="text-[12px] text-[var(--tpr-muted)]">离线归档与精选分享</span>
-          </div>
-          <h1 className="tpr-font-display m-0 text-[28px] leading-tight font-bold text-[var(--tpr-fg)]">
-            导出数据库
-          </h1>
-          <p className="mt-2 mb-0 text-[14px] text-[var(--tpr-fg-2)]">
-            将当前书库打包为 <code className="tpr-inline-code-pill">.tpr</code>{' '}
-            文件用于备份或分享给他人；部分导出会自动附带所选作品的关联图片，以及完整的作者与标签表。
-          </p>
-        </div>
+    <div className="flex flex-col gap-5 pb-20">
+      {/* ==================== 一、精简页头 ==================== */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h1 className="tpr-font-display m-0 text-[26px] leading-[1.3] font-bold text-[var(--tpr-fg)]">
+          导出数据库
+        </h1>
       </div>
 
       {/* Export Failure Banner */}

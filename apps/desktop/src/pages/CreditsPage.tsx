@@ -8,7 +8,6 @@ export function CreditsPage() {
   const { snapshot, status } = useLibraryContext();
   const [error, setError] = useState<string | null>(null);
   const credits = snapshot?.credits ?? [];
-  const dbName = snapshot?.manifest.name ?? '当前数据库';
 
   const open = async (link: string): Promise<void> => {
     setError(null);
@@ -21,15 +20,11 @@ export function CreditsPage() {
 
   return (
     <div className="mx-auto w-full max-w-[880px]">
-      {/* 一、页头 */}
-      <header className="mb-6">
-        <h1 className="tpr-font-display m-0 text-[28px] font-bold leading-[1.35] text-[var(--tpr-fg)]">
+      {/* 一、精简页头 */}
+      <header className="mb-4">
+        <h1 className="tpr-font-display m-0 text-[26px] font-bold leading-[1.3] text-[var(--tpr-fg)]">
           特别鸣谢
         </h1>
-        <p className="mt-2 mb-0 text-[14px] leading-[1.65] text-[var(--tpr-muted)]">
-          来自当前数据库的 <span className="tpr-inline-code-pill">credits.json</span>
-          ，随库更新；数据库作者可以在这里署名。
-        </p>
       </header>
 
       {/* 条件态：外链错误提示条 */}
@@ -220,29 +215,7 @@ export function CreditsPage() {
         </section>
       ) : (
         /* 二、有数据态：纸感大面板 + 细分隔线致谢名单 */
-        <section className="tpr-paper-card overflow-hidden" aria-labelledby="creditsListHeading">
-          <div className="tpr-colophon-header">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <span
-                className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--tpr-accent)]"
-                aria-hidden="true"
-              />
-              <h2
-                id="creditsListHeading"
-                className="tpr-font-display tpr-truncate m-0 text-[15px] font-bold text-[var(--tpr-fg)]"
-              >
-                {dbName} · 署名录
-              </h2>
-            </div>
-            <div className="tpr-font-mono-num flex shrink-0 items-center gap-3 text-[12px] text-[var(--tpr-muted)]">
-              <span>credits.json</span>
-              <span className="text-[var(--tpr-border)]" aria-hidden="true">
-                ·
-              </span>
-              <span>共 {credits.length} 条署名</span>
-            </div>
-          </div>
-
+        <section className="tpr-paper-card overflow-hidden" aria-label="特别鸣谢名单">
           <ul className="m-0 list-none divide-y divide-[var(--tpr-border-soft)] p-0">
             {credits.map((credit, index) => (
               <li

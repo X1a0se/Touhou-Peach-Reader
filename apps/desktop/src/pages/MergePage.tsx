@@ -514,23 +514,12 @@ export function MergePage() {
     progress !== null ? Math.min(100, Math.round(progress.fraction * 100)) : null;
 
   return (
-    <div className="flex flex-col gap-6">
-      {/* Header + 3-Step Flow Indicator */}
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0">
-          <div className="mb-1.5 flex items-center gap-2.5">
-            <span className="tpr-font-mono-num text-[11.5px] font-semibold tracking-wider text-[var(--tpr-meta)] uppercase">
-              书库合并
-            </span>
-            <span className="text-[var(--tpr-border)]" aria-hidden="true">
-              ·
-            </span>
-            <span className="text-[12px] text-[var(--tpr-muted)]">预览确认后再写入</span>
-          </div>
-          <h1 className="tpr-font-display m-0 text-[28px] leading-tight font-bold text-[var(--tpr-fg)]">
-            合并数据库
-          </h1>
-        </div>
+    <div className="flex flex-col gap-5">
+      {/* Simplified Header + 3-Step Flow Indicator */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h1 className="tpr-font-display m-0 text-[26px] leading-[1.3] font-bold text-[var(--tpr-fg)]">
+          合并数据库
+        </h1>
 
         <nav
           aria-label="合并步骤"
