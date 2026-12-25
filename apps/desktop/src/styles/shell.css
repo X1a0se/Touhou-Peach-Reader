@@ -156,13 +156,13 @@
 .tpr-app-workspace {
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 28px 32px 56px;
+  padding: 24px 32px 56px;
   background-color: var(--tpr-bg);
 }
 
 @media (max-width: 1120px) {
   .tpr-app-workspace {
-    padding: 24px 20px 48px;
+    padding: 20px 20px 48px;
   }
 }
 
@@ -3920,7 +3920,7 @@ dialog.tpr-paper-dialog::backdrop {
   margin-inline: auto;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 16px;
 }
 
 .tpr-history-toolbar-actions {
