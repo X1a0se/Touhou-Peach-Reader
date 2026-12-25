@@ -129,19 +129,16 @@ export function ReadingPage() {
   return (
     <div className="tpr-history-shell">
       {/* 一、页头 */}
-      <header className="flex flex-col gap-1.5">
-        <h1 className="tpr-font-display m-0 text-[26px] font-bold leading-tight text-[var(--tpr-fg)]">
+      <header className="flex items-baseline justify-between gap-4">
+        <h1 className="tpr-font-display m-0 text-[26px] font-bold leading-[1.3] text-[var(--tpr-fg)]">
           阅读足迹
         </h1>
-        <p className="m-0 text-[13.5px] text-[var(--tpr-muted)]">
-          阅读位置与系列进度只保存在本机，不随数据库导出。
-        </p>
       </header>
 
       {/* 工具栏（仅在有记录时显示） */}
       {history.length > 0 ? (
         <section
-          className="flex flex-wrap items-center justify-between gap-3 pt-1"
+          className="flex flex-wrap items-center justify-between gap-3"
           aria-label="足迹操作栏"
         >
           <div className="flex flex-wrap items-center gap-2.5 text-[13px] text-[var(--tpr-muted)]">

@@ -464,24 +464,19 @@ export function FavoritesPage() {
   return (
     <div className="flex flex-col gap-5">
       {/* ==================== 一、页面标题、统计与失效提醒 ==================== */}
-      <section aria-labelledby="favoritesHeading" className="flex flex-col gap-4">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div className="min-w-0">
-            <p className="tpr-font-mono-num m-0 text-[11.5px] font-semibold tracking-[0.12em] uppercase text-[var(--tpr-meta)]">
-              本地持久化书签 · LOCAL FAVORITES
+      <section aria-labelledby="favoritesHeading" className="flex flex-col gap-3.5">
+        <div className="flex flex-wrap items-baseline justify-between gap-4">
+          <div className="flex min-w-0 flex-wrap items-baseline gap-3">
+            <h1
+              id="favoritesHeading"
+              className="tpr-font-display m-0 text-[26px] font-bold leading-[1.3] text-[var(--tpr-fg)]"
+            >
+              收藏夹
+            </h1>
+            <p className="tpr-font-mono-num m-0 text-[13.5px] text-[var(--tpr-fg-2)]">
+              共收藏 {totalCount} 项 · 文章 {allArticlesTotal} / 系列 {allSeriesTotal}
+              {staleCount > 0 ? ` · 失效 ${staleCount}` : ''}
             </p>
-            <div className="mt-1.5 flex flex-wrap items-baseline gap-3">
-              <h1
-                id="favoritesHeading"
-                className="tpr-font-display m-0 text-[28px] font-bold leading-tight text-[var(--tpr-fg)]"
-              >
-                收藏夹
-              </h1>
-              <p className="tpr-font-mono-num m-0 text-[13.5px] text-[var(--tpr-fg-2)]">
-                共收藏 {totalCount} 项 · 文章 {allArticlesTotal} / 系列 {allSeriesTotal}
-                {staleCount > 0 ? ` · 失效 ${staleCount}` : ''}
-              </p>
-            </div>
           </div>
 
           <div className="flex shrink-0 items-center gap-2 text-[12px] text-[var(--tpr-muted)]">

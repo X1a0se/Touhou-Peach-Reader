@@ -11,8 +11,8 @@ import {
   sortByWordCount,
   sumWordCounts,
   WORD_COUNT_RANGES,
-  type WorkBlockStatus,
   type WordCountRange,
+  type WorkBlockStatus,
 } from '@tpr/core';
 import type { ArticleMeta } from '@tpr/schema';
 import { useEffect, useMemo, useState } from 'react';
@@ -793,7 +793,7 @@ export function ArticlesPage() {
   };
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-5">
       {/* ==================== 区块一：页头与馆藏概览 ==================== */}
       <section
         aria-labelledby="libraryHeading"
@@ -803,12 +803,12 @@ export function ArticlesPage() {
           <div className="flex flex-wrap items-baseline gap-3">
             <h1
               id="libraryHeading"
-              className="tpr-font-display m-0 text-[26px] font-bold leading-tight text-[var(--tpr-fg)]"
+              className="tpr-font-display m-0 text-[26px] font-bold leading-[1.3] text-[var(--tpr-fg)]"
             >
               文章库
             </h1>
             <span className="tpr-font-mono-num rounded-md border border-[var(--tpr-border-soft)] bg-[var(--tpr-surface-warm)] px-2 py-0.5 text-[12.5px] text-[var(--tpr-fg-2)]">
-              命中 {matchedArticleCount} 篇
+              查询到 {matchedArticleCount} 篇
             </span>
             {wordCountsLoading ? (
               <span className="text-[12px] text-[var(--tpr-muted)]">正在统计字数…</span>
@@ -926,7 +926,7 @@ export function ArticlesPage() {
       {/* ==================== 区块二：多维实色筛选区 ==================== */}
       <section
         aria-label="文章库多维筛选"
-        className="tpr-paper-card flex flex-col gap-4 p-4 sm:p-5"
+        className="tpr-paper-card flex flex-col gap-3.5 p-4 sm:p-5"
       >
         {/* Local quick filter input */}
         <div className="relative flex items-center">

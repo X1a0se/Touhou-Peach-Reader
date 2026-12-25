@@ -596,25 +596,16 @@ export function FeaturedPage({ page }: { page: FeaturedPageKind }) {
   };
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-5">
       {/* 一、策展页头与 Tab 切换 */}
-      <section aria-labelledby="featuredHeading" className="flex flex-col gap-5">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div className="min-w-0 max-w-[720px]">
-            <p className="tpr-font-mono-num m-0 text-[11.5px] font-semibold tracking-[0.12em] uppercase text-[var(--tpr-meta)]">
-              编者策展书单 · EDITORIAL PICKS
-            </p>
-            <h1
-              id="featuredHeading"
-              className="tpr-font-display mt-1.5 mb-0 text-[28px] font-bold leading-tight text-[var(--tpr-fg)]"
-            >
-              精选荐书
-            </h1>
-            <p className="mt-1.5 mb-0 text-[13.5px] text-[var(--tpr-muted)]">
-              推荐语全部来自当前数据库的 <span className="tpr-inline-code-pill">featured.json</span>
-              。
-            </p>
-          </div>
+      <section aria-labelledby="featuredHeading" className="flex flex-col gap-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-4">
+          <h1
+            id="featuredHeading"
+            className="tpr-font-display m-0 text-[26px] font-bold leading-[1.3] text-[var(--tpr-fg)]"
+          >
+            精选荐书
+          </h1>
           <div className="tpr-font-mono-num flex shrink-0 items-center gap-2 text-[12.5px] text-[var(--tpr-muted)]">
             <span>本期收录</span>
             <span className="rounded border border-[var(--tpr-border-soft)] bg-[var(--tpr-surface-warm)] px-2 py-0.5 text-[var(--tpr-fg-2)]">
