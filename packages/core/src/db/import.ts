@@ -12,7 +12,7 @@ import { computeCounts, normalizeDatabase } from './normalize.js';
 import { readDatabaseDir } from './read.js';
 import { type DBSnapshot, toSnapshot } from './snapshot.js';
 import { databasePathOf, type MarkdownSource, writeSqliteDatabase } from './sql/store.js';
-import { mergeDuplicateTags } from './tag-merge.js';
+import { mergeDuplicateAuthors, mergeDuplicateTags } from './tag-merge.js';
 import { commitWorkspace, DB_LAYOUT, ioFor, removeTree } from './workspace.js';
 
 export interface ImportOutcome {
@@ -69,9 +69,10 @@ async function runImport(
     const { db: migrated, applied } = migrateDatabase(raw, raw.manifest.schemaVersion);
     // 注意：migrate 可能改形状，所以先迁移、再归一化正文、最后校验
     const { db: normalizedInput, markdown } = normalizeDatabase(migrated);
-    // 导入前合并同类别同名标签：别名并入目标、引用改写、标签去重。
+    // 导入前合并同类别同名/别名命中标签与作者：别名并入目标、引用改写、实体去重。
     const tagMerge = mergeDuplicateTags(normalizedInput);
-    const normalized = tagMerge.db;
+    const authorMerge = mergeDuplicateAuthors(tagMerge.db);
+    const normalized = authorMerge.db;
     // 内联正文归一化后变成虚拟的 articles/{id}.md，校验前补进文件集合。
     const filePaths = new Set(normalized.filePaths ?? []);
     for (const [id] of markdown) filePaths.add(articleMd(id));
@@ -119,7 +120,29 @@ async function runImport(
         code: 'W_IMPORT_TAG_MERGED',
         severity: 'warning',
         entity: 'tag',
-        message: `导入时已自动合并 ${tagMerge.groups.length} 组同类别同名标签（共 ${removed} 个）${names ? `：${names}${tagMerge.groups.length > 5 ? ' 等' : ''}` : ''}`,
+        message: `导入时已自动合并 ${tagMerge.groups.length} 组同类别重复标签（共 ${removed} 个）${names ? `：${names}${tagMerge.groups.length > 5 ? ' 等' : ''}` : ''}`,
+      });
+    }
+    if (authorMerge.groups.length > 0) {
+      const removed = authorMerge.groups.reduce((sum, group) => sum + group.removedIds.length, 0);
+      const names = authorMerge.groups
+        .slice(0, 5)
+        .map((group) => group.canonicalName)
+        .join('、');
+      report.warnings.unshift({
+        code: 'W_IMPORT_AUTHOR_MERGED',
+        severity: 'warning',
+        entity: 'author',
+        message: `导入时已自动合并 ${authorMerge.groups.length} 组重复作者（共 ${removed} 个）${names ? `：${names}${authorMerge.groups.length > 5 ? ' 等' : ''}` : ''}`,
+      });
+    }
+    for (const amb of [...tagMerge.ambiguous, ...authorMerge.ambiguous]) {
+      report.warnings.unshift({
+        code: amb.collection === 'tags' ? 'W_IMPORT_TAG_AMBIGUOUS' : 'W_IMPORT_AUTHOR_AMBIGUOUS',
+        severity: 'warning',
+        entity: amb.collection === 'tags' ? 'tag' : 'author',
+        entityId: amb.sourceId,
+        message: `${amb.collection === 'tags' ? '标签' : '作者'}「${amb.sourceName}」同时命中多个候选别名（${amb.candidateNames.join('、')}），已保留未自动合并`,
       });
     }
     if (!report.ok) {

@@ -91,6 +91,10 @@ export interface LibraryState {
   dismissReceipt(): void;
   /** 页面级后台任务（合并、在线下载）向全局右侧进度抽屉汇报进度；传 null 清空。 */
   reportProgress(progress: ProgressUpdate | null): void;
+  /** 页面级拖拽接管（如合并页）：挂载期间优先接收原生拖入的 .tpr 路径，返回卸载清理函数。 */
+  registerDropHandler(handler: (paths: string[]) => void): () => void;
+  /** 由 LibraryProvider 调用：若存在页面级拖拽处理器则转发并返回 true，否则返回 false。 */
+  dispatchDrop(paths: string[]): boolean;
 }
 
 const describe = (error: unknown): string =>
@@ -115,6 +119,22 @@ export function useLibrary(services: Services): LibraryState {
   const hasUnexportedLocalEdits = checkUnexportedLocalEdits(localEditState);
   const imported = useRef(false);
   const receiptSeq = useRef(0);
+  const dropHandlersRef = useRef<Array<(paths: string[]) => void>>([]);
+
+  const registerDropHandler = useCallback((handler: (paths: string[]) => void): (() => void) => {
+    dropHandlersRef.current.push(handler);
+    return () => {
+      const idx = dropHandlersRef.current.lastIndexOf(handler);
+      if (idx >= 0) dropHandlersRef.current.splice(idx, 1);
+    };
+  }, []);
+
+  const dispatchDrop = useCallback((paths: string[]): boolean => {
+    const active = dropHandlersRef.current[dropHandlersRef.current.length - 1];
+    if (!active) return false;
+    active(paths);
+    return true;
+  }, []);
 
   // 订阅 @tpr/core 中的本地编辑状态，确保编辑器/导出/导入/合并任何写入后都能即时同步
   useEffect(() => {
@@ -363,6 +383,8 @@ export function useLibrary(services: Services): LibraryState {
     publishReceipt,
     dismissReceipt: dismiss,
     reportProgress,
+    registerDropHandler,
+    dispatchDrop,
   };
 }
 

@@ -1,4 +1,5 @@
 import {
+  applyConflicts,
   buildConflictTextDiffs,
   type CollectionKey,
   type DBSnapshot,
@@ -6,7 +7,7 @@ import {
   type MergePreview,
   type ProgressUpdate,
 } from '@tpr/core';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { useServices } from '../context.js';
 import { imageSource } from '../lib/images.js';
@@ -38,6 +39,7 @@ function collectDefaultSkippedDuplicates(preview: MergePreview): {
   const articleIds = new Set<string>();
   const seriesIds = new Set<string>();
   for (const item of preview.result.report.possibleDuplicates ?? []) {
+    if (item.defaultSkip !== true) continue;
     if (item.collection === 'articles') {
       for (const id of item.incomingOnlyIds ?? []) articleIds.add(id);
     } else if (item.collection === 'series') {
@@ -261,6 +263,10 @@ export function MergePage() {
   const fileInput = useRef<HTMLInputElement | null>(null);
   const applyBtnRef = useRef<HTMLButtonElement | null>(null);
   const conflictRefs = useRef<Record<string, HTMLElement | null>>({});
+  const previewRef = useRef<MergePreview | null>(null);
+  previewRef.current = preview;
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
 
   const updateProgress = (next: ProgressUpdate | null) => {
     setProgress(next);
@@ -270,8 +276,13 @@ export function MergePage() {
   useEffect(() => {
     return () => {
       library.reportProgress(null);
+      const pending = previewRef.current;
+      if (pending) {
+        previewRef.current = null;
+        void services.merge.discard(pending).catch(() => undefined);
+      }
     };
-  }, [library.reportProgress]);
+  }, [library.reportProgress, services.merge]);
 
   const closeConfirm = () => {
     if (busy) return;
@@ -300,13 +311,18 @@ export function MergePage() {
   };
 
   const prepareFrom = async (path: string) => {
+    setError(null);
     setBusy(true);
     updateProgress(null);
     setSubmitWarn(false);
     setAppliedSummary(null);
     let staged: string | null = null;
     try {
-      if (preview) await services.merge.discard(preview);
+      const prev = previewRef.current;
+      if (prev) {
+        previewRef.current = null;
+        await services.merge.discard(prev);
+      }
       setPreview(null);
       setDecisions({});
       setSkippedArticleIds(new Set());
@@ -328,6 +344,18 @@ export function MergePage() {
       setBusy(false);
     }
   };
+
+  const prepareFromRef = useRef(prepareFrom);
+  prepareFromRef.current = prepareFrom;
+
+  // 合并页挂载期间接管 Tauri 原生拖拽，防止全局监听器误触发整库覆盖导入
+  useEffect(() => {
+    return library.registerDropHandler((paths) => {
+      const first = paths[0];
+      if (!first || busyRef.current) return;
+      void prepareFromRef.current(first);
+    });
+  }, [library.registerDropHandler]);
 
   const prepareFromBrowserFile = async (file: File) => {
     setError(null);
@@ -428,6 +456,7 @@ export function MergePage() {
       );
       library.publishReceipt('merge', receipt);
       setAppliedSummary(receipt.detail);
+      previewRef.current = null;
       setPreview(null);
       setDecisions({});
       setSkippedArticleIds(new Set());
@@ -441,20 +470,41 @@ export function MergePage() {
   };
 
   const report = preview?.result.report ?? null;
+  const liveApplied = useMemo(() => {
+    if (!preview) return null;
+    try {
+      return applyConflicts(preview.draft, decisions, {
+        skipIncoming: {
+          articleIds: skippedArticleIds,
+          seriesIds: skippedSeriesIds,
+        },
+      });
+    } catch {
+      return null;
+    }
+  }, [preview, decisions, skippedArticleIds, skippedSeriesIds]);
+  const liveReport = liveApplied?.report ?? report;
+  const liveWarnings = useMemo(() => {
+    const out: string[] = [];
+    for (const msg of [...(report?.warnings ?? []), ...(liveReport?.warnings ?? [])]) {
+      if (!out.includes(msg)) out.push(msg);
+    }
+    return out;
+  }, [report?.warnings, liveReport?.warnings]);
   const loadedDir = services.library.current()?.dir;
 
   const conflictsByCollection = new Map<CollectionKey, number>();
   for (const c of report?.conflicts ?? []) {
     conflictsByCollection.set(c.collection, (conflictsByCollection.get(c.collection) ?? 0) + 1);
   }
-  const totalAdded = report
-    ? COLLECTIONS.reduce((sum, { key }) => sum + (report.added[key] ?? 0), 0)
+  const totalAdded = liveReport
+    ? COLLECTIONS.reduce((sum, { key }) => sum + (liveReport.added[key] ?? 0), 0)
     : 0;
-  const totalUpdated = report
-    ? COLLECTIONS.reduce((sum, { key }) => sum + (report.updated[key] ?? 0), 0)
+  const totalUpdated = liveReport
+    ? COLLECTIONS.reduce((sum, { key }) => sum + (liveReport.updated[key] ?? 0), 0)
     : 0;
-  const totalKept = report
-    ? COLLECTIONS.reduce((sum, { key }) => sum + (report.kept[key] ?? 0), 0)
+  const totalKept = liveReport
+    ? COLLECTIONS.reduce((sum, { key }) => sum + (liveReport.kept[key] ?? 0), 0)
     : 0;
   const totalConflicts = report?.conflicts.length ?? 0;
   const explicitCount = report
@@ -494,7 +544,7 @@ export function MergePage() {
   );
   const totalSkippableDuplicates = skippableArticleIds.length + skippableSeriesIds.length;
   const totalSkippedDuplicates = skippedArticleIds.size + skippedSeriesIds.size;
-  const effectiveAdded = Math.max(0, totalAdded - totalSkippedDuplicates);
+  const effectiveAdded = totalAdded;
 
   const handleRequestApply = () => {
     const firstMissing = pendingImageConflicts[0];
@@ -950,9 +1000,9 @@ export function MergePage() {
                 </thead>
                 <tbody>
                   {COLLECTIONS.map(({ key, label }) => {
-                    const added = report?.added[key] ?? 0;
-                    const updated = report?.updated[key] ?? 0;
-                    const kept = report?.kept[key] ?? 0;
+                    const added = liveReport?.added[key] ?? 0;
+                    const updated = liveReport?.updated[key] ?? 0;
+                    const kept = liveReport?.kept[key] ?? 0;
                     const conflicts = conflictsByCollection.get(key) ?? 0;
                     return (
                       <tr key={key}>
@@ -1093,6 +1143,7 @@ export function MergePage() {
                     entity: baseEntity,
                     snapshot: library.snapshot,
                     markdown: baseContent,
+                    fileSizeBytes: isImage ? preview.baseImageSizes?.get(conflict.id) : undefined,
                   });
                   const incomingSummary = buildConflictSideSummary({
                     collection: conflict.collection,
@@ -1114,8 +1165,11 @@ export function MergePage() {
                           file: baseImg.file,
                         })
                       : null;
-                  const incomingImgFile = isImage
+                  const incomingImgRel = isImage
                     ? preview.imageFiles.get(conflict.id)?.file
+                    : undefined;
+                  const incomingImgFile = incomingImgRel
+                    ? services.platform.paths.join(preview.dir, incomingImgRel)
                     : undefined;
 
                   const diffLabels = humanFieldLabels(conflict.fields);
@@ -1455,9 +1509,9 @@ export function MergePage() {
                     ) : null}
                   </div>
                   <p className="m-0 text-[13px] text-[var(--tpr-fg-2)]">
-                    以下作品在本地书库里似乎已经存在，系统已
-                    <strong className="font-semibold text-[var(--tpr-fg)]">默认勾选跳过导入</strong>
-                    ，避免书库里出现两份一模一样的作品。取消勾选则会作为另一篇新文章一并导入。
+                    正文完全一致的文章与同名同源系列已
+                    <strong className="font-semibold text-[var(--tpr-fg)]">默认勾选跳过</strong>
+                    （跳过同名系列时，未跳过的新增章节会自动追更并入本地对应系列）；仅标题相同但正文不同的文章默认保留导入，可按需手动勾选跳过。
                   </p>
                 </div>
                 {totalSkippableDuplicates > 0 ? (
@@ -1542,6 +1596,22 @@ export function MergePage() {
                             const checked = isArticle
                               ? skippedArticleIds.has(id)
                               : skippedSeriesIds.has(id);
+                            const mergeTargetTitle =
+                              !isArticle && item.mergeIntoBaseId
+                                ? (preview.draft.baseSnapshot.maps.series.get(item.mergeIntoBaseId)
+                                    ?.title ??
+                                  item.labels?.[item.mergeIntoBaseId] ??
+                                  '本地系列')
+                                : null;
+                            const hintText = checked
+                              ? mergeTargetTitle
+                                ? `跳过重复系列壳子，未跳过的新增章节将自动并入本地《${mergeTargetTitle}》`
+                                : item.defaultSkip
+                                  ? '正文一致默认跳过，书库中保留本地已有这篇'
+                                  : '已勾选跳过导入，书库中只保留本地已有这篇'
+                              : item.defaultSkip
+                                ? '将作为另一份新作品一并导入书库'
+                                : '同名异文默认保留导入（如确认重复可手动勾选跳过）';
                             return (
                               <label
                                 key={id}
@@ -1562,9 +1632,7 @@ export function MergePage() {
                                       《{item.labels?.[id] ?? '未命名作品'}》
                                     </div>
                                     <div className="text-[12px] text-[var(--tpr-muted)]">
-                                      {checked
-                                        ? '将跳过导入，书库中只保留本地已有这篇'
-                                        : '将作为另一篇新作品一并导入书库'}
+                                      {hintText}
                                     </div>
                                   </div>
                                 </div>
@@ -1573,7 +1641,7 @@ export function MergePage() {
                                     checked ? 'tpr-coll-badge--success' : 'tpr-coll-badge--warn'
                                   }`}
                                 >
-                                  {checked ? '跳过重复导入' : '一并导入'}
+                                  {checked ? '跳过重复导入' : '保留导入'}
                                 </span>
                               </label>
                             );
@@ -1658,8 +1726,49 @@ export function MergePage() {
               </div>
             </details>
 
+            {liveWarnings.length > 0 ? (
+              <details open className="tpr-paper-card tpr-details overflow-hidden">
+                <summary className="flex select-none items-center justify-between gap-3 border-b border-[var(--tpr-border-soft)] bg-[var(--tpr-surface-warm)] px-5 py-3.5">
+                  <div className="flex items-center gap-2.5">
+                    <span className="text-[14px] font-semibold text-[var(--tpr-fg)]">
+                      包内异常与归并提醒
+                    </span>
+                    <span className="tpr-field-pill">{liveWarnings.length} 条提醒</span>
+                  </div>
+                  <svg
+                    className="tpr-disclosure-chevron h-4 w-4 text-[var(--tpr-muted)]"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <polyline points="6 9 12 15 18 9" />
+                  </svg>
+                </summary>
+                <div className="p-5 text-[13.5px] text-[var(--tpr-fg-2)]">
+                  <ul className="m-0 flex max-h-48 flex-col gap-2 overflow-auto pl-0">
+                    {liveWarnings.map((message, index) => (
+                      <li
+                        // biome-ignore lint/suspicious/noArrayIndexKey: 告警文本顺序固定
+                        key={`warn-${index}`}
+                        className="flex list-none items-start gap-2.5"
+                      >
+                        <span className="tpr-coll-badge tpr-coll-badge--warn mt-0.5 shrink-0">
+                          提醒
+                        </span>
+                        <span>{message}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </details>
+            ) : null}
+
             <details
-              open={(report?.dangling.length ?? 0) > 0}
+              open={(liveReport?.dangling.length ?? 0) > 0}
               className="tpr-paper-card tpr-details overflow-hidden"
             >
               <summary className="flex select-none items-center justify-between gap-3 border-b border-[var(--tpr-border-soft)] bg-[var(--tpr-surface-warm)] px-5 py-3.5">
@@ -1667,7 +1776,7 @@ export function MergePage() {
                   <span className="text-[14px] font-semibold text-[var(--tpr-fg)]">
                     关联完整性检查
                   </span>
-                  <span className="tpr-field-pill">{report?.dangling.length ?? 0} 处提醒</span>
+                  <span className="tpr-field-pill">{liveReport?.dangling.length ?? 0} 处提醒</span>
                 </div>
                 <svg
                   className="tpr-disclosure-chevron h-4 w-4 text-[var(--tpr-muted)]"
@@ -1683,9 +1792,9 @@ export function MergePage() {
                 </svg>
               </summary>
               <div className="p-5 text-[13.5px] text-[var(--tpr-fg-2)]">
-                {report && report.dangling.length > 0 ? (
+                {liveReport && liveReport.dangling.length > 0 ? (
                   <ul className="m-0 flex max-h-48 flex-col gap-2 overflow-auto pl-0">
-                    {report.dangling.map((issue, index) => (
+                    {liveReport.dangling.map((issue, index) => (
                       <li
                         // biome-ignore lint/suspicious/noArrayIndexKey: 关联提醒可能重复
                         key={`${issue.code}-${issue.entityId ?? ''}-${index}`}

@@ -94,6 +94,8 @@ export function duplicateReasonLabel(reason: DuplicateReason): string {
       return '出处链接相同';
     case 'contentHash':
       return '正文内容一致';
+    case 'author':
+      return '作者相同';
     default:
       return '名称相同';
   }

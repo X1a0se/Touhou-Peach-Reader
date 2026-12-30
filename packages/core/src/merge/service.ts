@@ -14,7 +14,7 @@ import { normalizeDatabase } from '../db/normalize.js';
 import { readDatabaseDir } from '../db/read.js';
 import { type DBSnapshot, toSnapshot } from '../db/snapshot.js';
 import { mimeOf } from '../db/sql/codec.js';
-import { readImageBlob } from '../db/sql/store.js';
+import { readImageBlob, readImageByteSizes } from '../db/sql/store.js';
 import { ioFor } from '../db/workspace.js';
 import { type ProgressOptions, type ProgressPhase, ProgressRun } from '../progress.js';
 import {
@@ -35,6 +35,8 @@ export interface MergePreview {
   contents: Map<string, string>;
   /** 仅包含存在冲突的本地文章正文，供冲突 Diff 面板即时对比。 */
   baseContents?: Map<string, string>;
+  /** 本地书库各图片的字节数（供图片冲突卡片展示本地体积）。 */
+  baseImageSizes?: Map<string, number>;
   imageFiles: Map<string, { file: string }>;
   /** 预览时的库身份与版本：提交前核对，库变了就拒绝这次预览。 */
   target: { databaseId: string; workspaceDir: string; revision: number };
@@ -92,6 +94,11 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
     .join('');
 }
 
+/** 仅用于哈希比对的换行符归一化（落盘仍保留原始正文）。 */
+function normalizeLineEndings(text: string): string {
+  return text.replace(/\r\n?/gu, '\n');
+}
+
 /** 与 store.ts 的 INSERT_IMAGE_BLOB 同构：字节与元数据一次写入，保证不会出现 data 为 NULL 的新图行。 */
 const INSERT_IMAGE_BLOB =
   'INSERT INTO images(position,id,file,kind,caption,mime,byte_size,updated_at,data) ' +
@@ -140,7 +147,7 @@ export function createMergeService(platform: Platform, library: Library): MergeS
         revision: library.revision,
       };
 
-      const id = `merge-${Date.now().toString(36)}`;
+      const id = `merge-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
       const dir = platform.paths.join(platform.paths.dataDir, 'imports', id);
       await platform.fs.mkdir(dir);
       await platform.zip.extractAll(zipPath, dir, {
@@ -173,15 +180,16 @@ export function createMergeService(platform: Platform, library: Library): MergeS
         incomingHashes.set(image.id, await sha256Hex(bytes));
         run.progress(index + 1, db.images.length);
       }
-      const snapshot = toSnapshot(
-        keptImages.length === db.images.length ? db : { ...db, images: keptImages },
-      );
 
-      // 正文：先取归一化出来的内联正文，再读外置文件；读不到就视为"没有正文"，
-      // 不写空串——否则裁决"采用对方"会把本地正文替换成空白。
+      // 正文：先取归一化出来的内联正文，再读外置文件；
+      // 缺 .md 文件容错：纯新增坏条目从待合并包剔除并记告警；本地已有条目记告警并在合并时保留本地正文。
+      const baseArticleIds = new Set(baseSnapshot.articles.map((item) => item.id));
       const contents = new Map<string, string>(markdown);
       const incomingContents = new Map<string, string>();
       const incomingContentHashes = new Map<string, string | null>();
+      const incomingBlankArticleIds = new Set<string>();
+      const missingNewArticleIds = new Set<string>();
+
       for (const article of db.articles) {
         let text = markdown.get(article.id);
         if (text === undefined) {
@@ -199,26 +207,69 @@ export function createMergeService(platform: Platform, library: Library): MergeS
           }
         }
         if (text === undefined) {
-          incomingContentHashes.set(article.id, null);
+          if (!baseArticleIds.has(article.id)) {
+            missingNewArticleIds.add(article.id);
+            warnings.push(
+              `文章「${article.title}」（${article.id}）的正文文件在包内不存在，已跳过该文章`,
+            );
+          } else {
+            warnings.push(
+              `导入包中文章「${article.title}」（${article.id}）缺少正文文件，合并时将保留本地正文`,
+            );
+            incomingContentHashes.set(article.id, null);
+          }
           continue;
         }
         incomingContents.set(article.id, text);
-        const bytes = new TextEncoder().encode(text);
-        incomingContentHashes.set(article.id, await sha256Hex(bytes));
+        if (text.trim() === '') incomingBlankArticleIds.add(article.id);
+        const normalized = normalizeLineEndings(text);
+        incomingContentHashes.set(
+          article.id,
+          await sha256Hex(new TextEncoder().encode(normalized)),
+        );
       }
+
+      const cleanedDb =
+        missingNewArticleIds.size === 0
+          ? { ...db, images: keptImages }
+          : {
+              ...db,
+              images: keptImages,
+              articles: db.articles.filter((article) => !missingNewArticleIds.has(article.id)),
+              series: db.series.map((series) =>
+                series.articleIds.some((articleId) => missingNewArticleIds.has(articleId))
+                  ? {
+                      ...series,
+                      articleIds: series.articleIds.filter(
+                        (articleId) => !missingNewArticleIds.has(articleId),
+                      ),
+                    }
+                  : series,
+              ),
+              featured: db.featured.filter(
+                (entry) =>
+                  !(entry.targetType === 'article' && missingNewArticleIds.has(entry.targetId)),
+              ),
+            };
+      const snapshot = toSnapshot(cleanedDb);
       const imageFiles = new Map(keptImages.map((image) => [image.id, { file: image.file }]));
 
-      // 本地正文与图片哈希：图片走 SQL 读回字节，正文走 content store（含缓存）
+      // 本地正文与图片哈希：图片走 SQL 读回字节，正文走 content store（含缓存），计算哈希前统一换行符
       const baseHashes = new Map<string, string | null>();
       for (const image of baseSnapshot.images) {
         const bytes = await readImageBlob(platform, current.dir, image.id);
         baseHashes.set(image.id, bytes ? await sha256Hex(bytes) : null);
       }
+      const baseImageSizes = await readImageByteSizes(platform, current.dir);
+
       const baseContentHashes = new Map<string, string | null>();
+      const baseBlankArticleIds = new Set<string>();
       for (const article of baseSnapshot.articles) {
         try {
           const text = await current.contents.read(article.id);
-          baseContentHashes.set(article.id, await sha256Hex(new TextEncoder().encode(text)));
+          if (text.trim() === '') baseBlankArticleIds.add(article.id);
+          const normalized = normalizeLineEndings(text);
+          baseContentHashes.set(article.id, await sha256Hex(new TextEncoder().encode(normalized)));
         } catch {
           baseContentHashes.set(article.id, null);
         }
@@ -228,6 +279,7 @@ export function createMergeService(platform: Platform, library: Library): MergeS
         hashImage: (imageId) => Promise.resolve(baseHashes.get(imageId) ?? null),
         hashArticleContent: (articleId) =>
           Promise.resolve(baseContentHashes.get(articleId) ?? null),
+        blankArticleIds: baseBlankArticleIds,
         warnings: [],
       };
       const incomingSide: MergeSide = {
@@ -236,6 +288,7 @@ export function createMergeService(platform: Platform, library: Library): MergeS
         hashArticleContent: (articleId) =>
           Promise.resolve(incomingContentHashes.get(articleId) ?? null),
         content: incomingContents,
+        blankArticleIds: incomingBlankArticleIds,
         warnings,
       };
 
@@ -260,6 +313,7 @@ export function createMergeService(platform: Platform, library: Library): MergeS
         snapshot,
         contents,
         baseContents,
+        baseImageSizes,
         imageFiles,
         target,
         draft: result.draft,
@@ -291,15 +345,18 @@ export function createMergeService(platform: Platform, library: Library): MergeS
       );
       const merged = applied.merged;
 
-      // 1. 正文：新增/更新/裁决为采用对方的文章。缺正文时宁可报错，也不写空串。
+      // 1. 正文：新增/更新/裁决为采用对方的文章。
+      // 本地已有该文章而对方包缺正文时，保留本地正文不覆盖；仅纯新增文章缺正文才报错。
       const contentIds = [...applied.sources.articleContent];
       const contents = new Map<string, string>();
       const missing: string[] = [];
       for (const [index, articleId] of contentIds.entries()) {
         const text = preview.contents.get(articleId);
         if (text === undefined) {
-          const article = merged.maps.articles.get(articleId);
-          missing.push(article ? `「${article.title}」（${articleId}）` : articleId);
+          if (!preview.draft.baseSnapshot.maps.articles.has(articleId)) {
+            const article = merged.maps.articles.get(articleId);
+            missing.push(article ? `「${article.title}」（${articleId}）` : articleId);
+          }
         } else {
           contents.set(articleId, text);
         }
@@ -325,7 +382,7 @@ export function createMergeService(platform: Platform, library: Library): MergeS
         );
       }
 
-      // 3. 一次事务：实体差异 + 正文 UPSERT + 图片 BLOB
+      // 3. 一次事务：实体差异 + 正文 UPSERT + 图片 BLOB（用 stat 读字节数，避免整图读进 JS 内存）
       run.begin('save');
       const statements: SqlBulkStatement[] = [];
       for (const [articleId, text] of contents) {
@@ -335,9 +392,13 @@ export function createMergeService(platform: Platform, library: Library): MergeS
         const source = preview.imageFiles.get(imageId);
         if (!source) continue;
         const file = io.join(preview.dir, source.file);
-        const bytes = await readIfExists(file);
-        if (!bytes) continue;
-        // 元数据与字节一起写：新图在同一个事务里 INSERT，旧图 UPSERT 覆盖（含 data/byte_size）
+        let byteSize: number;
+        try {
+          const st = await platform.fs.stat(file);
+          byteSize = st.size;
+        } catch {
+          continue;
+        }
         const image = merged.maps.images.get(imageId);
         statements.push({
           sql: INSERT_IMAGE_BLOB,
@@ -347,7 +408,7 @@ export function createMergeService(platform: Platform, library: Library): MergeS
             image?.kind ?? 'other',
             image?.caption ?? null,
             mimeOf(source.file),
-            bytes.byteLength,
+            byteSize,
             image?.updatedAt ?? null,
           ],
           source: { file, kind: 'blob' },
@@ -377,7 +438,7 @@ export function createMergeService(platform: Platform, library: Library): MergeS
         next.series = merged.series as typeof next.series;
         next.featured = merged.featured as typeof next.featured;
         next.credits = merged.credits as typeof next.credits;
-        return { next, statements, result: undefined as void };
+        return { next, statements, result: undefined };
       });
 
       // 4. 缓存失效：事务已经把正文写进 SQLite，LRU 里的旧正文必须丢掉

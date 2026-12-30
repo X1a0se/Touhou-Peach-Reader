@@ -80,9 +80,10 @@ describe('library: 导入 / 持久化 / 导出 round-trip', () => {
     expect(outcome.report.ok).toBe(true);
     expect(outcome.mergedTags).toBe(1);
     expect(outcome.snapshot.tags).toHaveLength(1);
-    expect(outcome.snapshot.tags[0]?.id).toBe(target.id);
+    // 整库导入时优先保留带非空 aliases 的条目作为目标
+    expect(outcome.snapshot.tags[0]?.id).toBe(duplicate.id);
     expect(outcome.snapshot.tags[0]?.aliases).toContain('成人');
-    expect(outcome.snapshot.articles[0]?.plotTagIds).toEqual([target.id]);
+    expect(outcome.snapshot.articles[0]?.plotTagIds).toEqual([duplicate.id]);
     expect(outcome.report.warnings.some((issue) => issue.code === 'W_IMPORT_TAG_MERGED')).toBe(
       true,
     );

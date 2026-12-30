@@ -3,6 +3,7 @@ import { makeArticle, makeAuthor, makeDatabase, makeSeries, makeTag } from '@tpr
 import { describe, expect, it } from 'vitest';
 import {
   buildConflictSideSummary,
+  duplicateReasonLabel,
   groupDiffIntoReadableBlocks,
   humanFieldLabels,
   wordDeltaLabel,
@@ -74,5 +75,18 @@ describe('合并页面向人类的冲突展示辅助函数', () => {
 
     expect(wordDeltaLabel(baseText, incomingText)).toMatch(/^导入包少 \d+ 字$/);
     expect(wordDeltaLabel(incomingText, baseText)).toMatch(/^导入包多 \d+ 字$/);
+  });
+
+  it('支持 author 疑似重复原因标签与图片冲突本地体积展示', () => {
+    expect(duplicateReasonLabel('author')).toBe('作者相同');
+    const summary = buildConflictSideSummary({
+      collection: 'images',
+      fallbackLabel: 'cover.png',
+      updatedAt: '2026-12-20T08:00:00.000Z',
+      entity: { id: 'i_001', file: 'images/cover.png', kind: 'cover', caption: '封面' },
+      snapshot: null,
+      fileSizeBytes: 2048,
+    });
+    expect(summary.fileSizeLabel).toBe('2.0 KB');
   });
 });
