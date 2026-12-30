@@ -1,4 +1,5 @@
 import {
+  DB_LAYOUT,
   formatLocalEditTime,
   parseGitHubInput,
   resolveAutoUpdateAction,
@@ -16,9 +17,11 @@ import {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { useNavigate } from 'react-router';
 import { useServices } from '../context.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
 import { useSettingsContext } from '../settings/SettingsProvider.js';
+import { useAppUpdate } from './AppUpdateModal.js';
 
 const describe = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
@@ -54,6 +57,12 @@ export interface DatabaseUpdateModalViewProps {
   readonly hasUnexportedLocalEdits?: boolean;
   readonly lastEditedAt?: string | null;
   readonly autoImportPaused?: boolean;
+  readonly databaseIdMismatch?: boolean;
+  readonly migrateUserData?: boolean;
+  readonly onToggleMigrateUserData?: (checked: boolean) => void;
+  readonly canCancelDownload?: boolean;
+  readonly onCancelDownload?: () => void;
+  readonly onDownloadAndMerge?: () => void;
   readonly onPrimary: () => void;
   readonly onDismiss: () => void;
 }
@@ -118,6 +127,12 @@ export function DatabaseUpdateModalView({
   hasUnexportedLocalEdits = false,
   lastEditedAt = null,
   autoImportPaused = false,
+  databaseIdMismatch = false,
+  migrateUserData = true,
+  onToggleMigrateUserData,
+  canCancelDownload = false,
+  onCancelDownload,
+  onDownloadAndMerge,
   onPrimary,
   onDismiss,
 }: DatabaseUpdateModalViewProps) {
@@ -161,17 +176,23 @@ export function DatabaseUpdateModalView({
       ? '正在重新检查，请稍候'
       : '关闭';
 
+  const requiresAppUpdate = Boolean(update?.requiresAppUpdate);
+
   const primaryLabel = isUpdating
     ? '更新中…'
     : isCheckError
       ? isRechecking
         ? '检查中…'
         : '重新检查'
-      : isError
-        ? '重试更新'
-        : isSuccess
-          ? '开始阅读'
-          : '立即更新';
+      : requiresAppUpdate && !isSuccess
+        ? '先更新程序'
+        : isError
+          ? '重试更新'
+          : isSuccess
+            ? '开始阅读'
+            : isUninstalled
+              ? '一键下载书库'
+              : '立即更新';
 
   const iconBoxClass = isSuccess
     ? 'tpr-update-modal-icon-box is-success'
@@ -497,6 +518,38 @@ export function DatabaseUpdateModalView({
             </div>
           ) : null}
 
+          {/* 程序版本过低拦截（minAppVersion） */}
+          {requiresAppUpdate && !isSuccess && !isCheckError ? (
+            <div className="tpr-guard-warn-box text-[12.5px] leading-relaxed" role="alert">
+              <div className="font-semibold">
+                当前程序版本过低（需要程序 v{update?.minAppVersion} 及以上）
+              </div>
+              <div className="mt-0.5">新版数据库包含新结构，请先更新程序本体后再导入此数据库。</div>
+            </div>
+          ) : null}
+
+          {/* databaseId 变化保护提醒 */}
+          {databaseIdMismatch && !isSuccess && !isCheckError ? (
+            <div className="tpr-guard-warn-box text-[12.5px] leading-relaxed" role="alert">
+              <div className="font-semibold">检测到远端数据库 ID 与本地不同</div>
+              <div className="mt-0.5">
+                直接切换会导致原有收藏夹与阅读足迹留在旧库 ID 下；建议勾选自动迁移。
+              </div>
+              {onToggleMigrateUserData ? (
+                <label className="mt-2 flex cursor-pointer select-none items-center gap-2 font-medium text-[var(--tpr-fg)]">
+                  <input
+                    type="checkbox"
+                    className="tpr-checkbox"
+                    checked={migrateUserData}
+                    disabled={isBusy}
+                    onChange={(event) => onToggleMigrateUserData(event.target.checked)}
+                  />
+                  <span>同时将本地收藏夹、阅读足迹与屏蔽标签迁移到新库</span>
+                </label>
+              ) : null}
+            </div>
+          ) : null}
+
           {/* 本地未导出编辑提醒（状态 A / C 显示） */}
           {hasUnexportedLocalEdits && (status === 'available' || status === 'error') ? (
             <div className="tpr-guard-warn-box text-[12.5px] leading-relaxed" role="alert">
@@ -541,7 +594,11 @@ export function DatabaseUpdateModalView({
 
         {/* 4. 底部操作栏 */}
         <footer className="tpr-update-modal-foot">
-          {!isSuccess ? (
+          {isUpdating && canCancelDownload && onCancelDownload ? (
+            <button type="button" className="tpr-update-btn-ghost" onClick={onCancelDownload}>
+              取消下载
+            </button>
+          ) : !isSuccess ? (
             <button
               type="button"
               className="tpr-update-btn-ghost"
@@ -549,6 +606,21 @@ export function DatabaseUpdateModalView({
               onClick={onDismiss}
             >
               {isCheckError ? '关闭' : '稍后'}
+            </button>
+          ) : null}
+          {!isUpdating &&
+          !isSuccess &&
+          !isCheckError &&
+          !requiresAppUpdate &&
+          hasUnexportedLocalEdits &&
+          onDownloadAndMerge ? (
+            <button
+              type="button"
+              className="tpr-update-btn-ghost"
+              disabled={primaryDisabled}
+              onClick={onDownloadAndMerge}
+            >
+              下载并进入合并
             </button>
           ) : null}
           <button
@@ -594,6 +666,8 @@ interface SessionToastState {
 export function DatabaseUpdateProvider({ children }: { readonly children: ReactNode }) {
   const services = useServices();
   const library = useLibraryContext();
+  const appUpdate = useAppUpdate();
+  const navigate = useNavigate();
   const { settings, ready } = useSettingsContext();
 
   const [open, setOpen] = useState(false);
@@ -604,14 +678,21 @@ export function DatabaseUpdateProvider({ children }: { readonly children: ReactN
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isRechecking, setIsRechecking] = useState(false);
   const [autoImportPaused, setAutoImportPaused] = useState(false);
+  const [migrateUserData, setMigrateUserData] = useState(true);
+  const [canCancelDownload, setCanCancelDownload] = useState(false);
   const [toast, setToast] = useState<SessionToastState | null>(null);
 
   const toastTimerRef = useRef<number | null>(null);
+  const downloadIdRef = useRef<string | null>(null);
 
   const defaultSource = settings.defaultSource.trim();
   const current = library.snapshot;
   const currentVersion = current?.manifest.version ?? null;
+  const currentDatabaseId = current?.manifest.databaseId ?? null;
   const effectiveSource = activeSource || defaultSource;
+  const databaseIdMismatch = Boolean(
+    currentDatabaseId && update?.databaseId && update.databaseId !== currentDatabaseId,
+  );
 
   const clearToast = useCallback((): void => {
     if (toastTimerRef.current !== null) {
@@ -635,17 +716,27 @@ export function DatabaseUpdateProvider({ children }: { readonly children: ReactN
 
   useEffect(() => clearToast, [clearToast]);
 
-  const applyUpdate = useCallback(
-    async (candidate: UpdateCheck): Promise<void> => {
-      if (status === 'updating') return;
-      clearToast();
-      setOpen(true);
-      setUpdate(candidate);
-      setStatus('updating');
-      setErrorMessage(null);
-      setProgress({ text: '正在下载…', percent: null, phaseLabel: null });
+  const cancelActiveDownload = useCallback((): void => {
+    const id = downloadIdRef.current;
+    if (!id) return;
+    void services.github.cancelDownload(id).catch(() => undefined);
+  }, [services]);
+
+  const downloadCandidateToTemp = useCallback(
+    async (candidate: UpdateCheck) => {
+      const downloadId = `db-${Date.now()}`;
+      downloadIdRef.current = downloadId;
+      setCanCancelDownload(true);
+      const destPath = services.platform.paths.join(
+        services.platform.paths.dataDir,
+        DB_LAYOUT.importsDir,
+        `online-${Date.now()}.tpr`,
+      );
       try {
-        const result = await services.github.download(downloadSource(candidate), {
+        return await services.github.downloadToFile(downloadSource(candidate), destPath, {
+          downloadId,
+          expectedSha256: candidate.sha256 ?? null,
+          mirrorUrl: settings.mirrorUrl,
           onProgress: (received, total) => {
             const mb = (received / 1024 / 1024).toFixed(1);
             if (total && total > 0) {
@@ -664,8 +755,36 @@ export function DatabaseUpdateProvider({ children }: { readonly children: ReactN
             }
           },
         });
+      } finally {
+        downloadIdRef.current = null;
+        setCanCancelDownload(false);
+      }
+    },
+    [services, settings.mirrorUrl],
+  );
+
+  const applyUpdate = useCallback(
+    async (candidate: UpdateCheck): Promise<void> => {
+      if (status === 'updating') return;
+      clearToast();
+      setOpen(true);
+      setUpdate(candidate);
+      setStatus('updating');
+      setErrorMessage(null);
+      setProgress({ text: '正在下载…', percent: null, phaseLabel: null });
+      try {
+        const downloaded = await downloadCandidateToTemp(candidate);
         setProgress({ text: '正在导入…', percent: null, phaseLabel: '写入索引' });
-        const outcome = await library.importBytes(result.bytes);
+        const shouldMigrate =
+          migrateUserData &&
+          currentDatabaseId !== null &&
+          candidate.databaseId !== null &&
+          candidate.databaseId !== undefined &&
+          candidate.databaseId !== currentDatabaseId;
+        const outcome = await library.importDownloadedFile(downloaded.path, {
+          sha256: downloaded.sha256,
+          migrateUserDataFrom: shouldMigrate ? currentDatabaseId : null,
+        });
         if (!outcome.ok) {
           setErrorMessage(outcome.error);
           setStatus('error');
@@ -673,13 +792,52 @@ export function DatabaseUpdateProvider({ children }: { readonly children: ReactN
         }
         setStatus('success');
       } catch (cause) {
-        setErrorMessage(describe(cause));
+        const message = describe(cause);
+        if (message.includes('已取消')) {
+          setStatus('available');
+          setErrorMessage(null);
+          return;
+        }
+        setErrorMessage(message);
         setStatus('error');
       } finally {
         setProgress(null);
       }
     },
-    [clearToast, library, services, status],
+    [clearToast, currentDatabaseId, downloadCandidateToTemp, library, migrateUserData, status],
+  );
+
+  const downloadAndMerge = useCallback(
+    async (candidate: UpdateCheck): Promise<void> => {
+      if (status === 'updating') return;
+      clearToast();
+      setOpen(true);
+      setUpdate(candidate);
+      setStatus('updating');
+      setErrorMessage(null);
+      setProgress({ text: '正在下载待合并数据包…', percent: null, phaseLabel: null });
+      try {
+        const downloaded = await downloadCandidateToTemp(candidate);
+        setOpen(false);
+        setStatus('available');
+        setProgress(null);
+        void navigate('/merge', {
+          state: { incomingZipPath: downloaded.path, cleanupIncomingZip: true },
+        });
+      } catch (cause) {
+        const message = describe(cause);
+        if (message.includes('已取消')) {
+          setStatus('available');
+          setErrorMessage(null);
+          return;
+        }
+        setErrorMessage(message);
+        setStatus('error');
+      } finally {
+        setProgress(null);
+      }
+    },
+    [clearToast, downloadCandidateToTemp, navigate, status],
   );
 
   const recheckSource = useCallback(async (): Promise<void> => {
@@ -689,6 +847,9 @@ export function DatabaseUpdateProvider({ children }: { readonly children: ReactN
     try {
       const result = await services.github.checkUpdate(target, currentVersion, {
         localUpdatedAt: current?.manifest.updatedAt ?? null,
+        localSha256: library.localEditState.lastImportedSha256 ?? null,
+        currentAppVersion: services.app.getVersion(),
+        mirrorUrl: settings.mirrorUrl,
       });
       if (result.upToDate || result.assetName === null) {
         setOpen(false);
@@ -716,16 +877,18 @@ export function DatabaseUpdateProvider({ children }: { readonly children: ReactN
     currentVersion,
     effectiveSource,
     isRechecking,
+    library.localEditState.lastImportedSha256,
     services,
+    settings.mirrorUrl,
     showToast,
   ]);
 
-  // 启动后延迟 1.5s 自动检查一次数据库更新
+  // 启动后延迟 1.5s 自动检查一次数据库更新（支持空库首次引导一键下载）
   useEffect(() => {
     if (sessionAutoChecked) return;
     if (!ready || !settings.autoCheckDatabaseUpdate) return;
     if (defaultSource.length === 0) return;
-    if (library.status !== 'ready' || current === null || library.busy) return;
+    if ((library.status !== 'ready' && library.status !== 'empty') || library.busy) return;
 
     let cancelled = false;
     const timer = window.setTimeout(() => {
@@ -735,16 +898,25 @@ export function DatabaseUpdateProvider({ children }: { readonly children: ReactN
         try {
           const result = await services.github.checkUpdate(
             defaultSource,
-            current.manifest.version,
+            current?.manifest.version ?? null,
             {
-              localUpdatedAt: current.manifest.updatedAt,
+              localUpdatedAt: current?.manifest.updatedAt ?? null,
+              localSha256: library.localEditState.lastImportedSha256 ?? null,
+              currentAppVersion: services.app.getVersion(),
+              mirrorUrl: settings.mirrorUrl,
             },
           );
           if (cancelled) return;
           const hasUpdate = !result.upToDate && result.assetName !== null;
+          // 空库首次启动、程序版本过低、或 databaseId 变化时一律只弹窗不静默自动覆盖
+          const allowAutoImport =
+            settings.autoImportDatabaseUpdate &&
+            current !== null &&
+            !result.requiresAppUpdate &&
+            (!result.databaseId || result.databaseId === current.manifest.databaseId);
           const action = resolveAutoUpdateAction({
             hasUpdate,
-            autoImportEnabled: settings.autoImportDatabaseUpdate,
+            autoImportEnabled: allowAutoImport,
             hasUnexportedLocalEdits: services.library.hasUnexportedLocalEdits(),
           });
           if (action === 'none') return;
@@ -761,7 +933,9 @@ export function DatabaseUpdateProvider({ children }: { readonly children: ReactN
             library.guardOverwrite({
               sourceLabel: `在线自动更新数据库（${result.latest}）`,
               onProceed: () => applyUpdate(result),
-              onGoMerge: () => setOpen(false),
+              onGoMerge: () => {
+                void downloadAndMerge(result);
+              },
             });
           } else {
             setAutoImportPaused(false);
@@ -781,11 +955,13 @@ export function DatabaseUpdateProvider({ children }: { readonly children: ReactN
     ready,
     settings.autoCheckDatabaseUpdate,
     settings.autoImportDatabaseUpdate,
+    settings.mirrorUrl,
     defaultSource,
     current,
     library,
     services,
     applyUpdate,
+    downloadAndMerge,
   ]);
 
   const dismiss = useCallback((): void => {
@@ -811,15 +987,20 @@ export function DatabaseUpdateProvider({ children }: { readonly children: ReactN
       dismiss();
     } else if (status === 'check-error') {
       void recheckSource();
+    } else if (update?.requiresAppUpdate) {
+      setOpen(false);
+      void appUpdate?.checkAndOpen();
     } else if (update !== null) {
       library.guardOverwrite({
         sourceLabel: `在线更新数据库至 ${update.latest}`,
         requireConfirmWhenLoaded: false,
         onProceed: () => applyUpdate(update),
-        onGoMerge: () => setOpen(false),
+        onGoMerge: () => {
+          void downloadAndMerge(update);
+        },
       });
     }
-  }, [applyUpdate, dismiss, library, recheckSource, status, update]);
+  }, [appUpdate, applyUpdate, dismiss, downloadAndMerge, library, recheckSource, status, update]);
 
   const reopenModal = useCallback((): void => {
     clearToast();
@@ -885,6 +1066,12 @@ export function DatabaseUpdateProvider({ children }: { readonly children: ReactN
         hasUnexportedLocalEdits={library.hasUnexportedLocalEdits}
         lastEditedAt={library.localEditState.lastEditedAt}
         autoImportPaused={autoImportPaused}
+        databaseIdMismatch={databaseIdMismatch}
+        migrateUserData={migrateUserData}
+        onToggleMigrateUserData={setMigrateUserData}
+        canCancelDownload={canCancelDownload}
+        onCancelDownload={cancelActiveDownload}
+        {...(update !== null ? { onDownloadAndMerge: () => void downloadAndMerge(update) } : {})}
         onPrimary={handlePrimary}
         onDismiss={dismiss}
       />

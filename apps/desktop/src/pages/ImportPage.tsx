@@ -1,4 +1,4 @@
-import { formatLocalEditTime, type GitHubError } from '@tpr/core';
+import { DB_LAYOUT, formatLocalEditTime, type GitHubError } from '@tpr/core';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { useServices } from '../context.js';
@@ -50,6 +50,7 @@ export function ImportPage() {
   const [dragging, setDragging] = useState(false);
   // 浏览器预览没有原生文件对话框：隐藏的 <input type="file"> 让 pnpm dev:web 也能选包导入。
   const fileInput = useRef<HTMLInputElement | null>(null);
+  const downloadIdRef = useRef<string | null>(null);
   const [githubError, setGithubError] = useState<string | null>(null);
 
   // 设置在 Provider 里异步载入：读到默认源且用户还没输入时预填
@@ -85,18 +86,33 @@ export function ImportPage() {
     });
   };
 
+  const cancelDownload = async (): Promise<void> => {
+    const id = downloadIdRef.current;
+    if (!id) return;
+    await services.github.cancelDownload(id).catch(() => undefined);
+  };
+
   const executeDownload = async (): Promise<void> => {
     const startedAt = Date.now();
+    const downloadId = `import-${startedAt}`;
+    downloadIdRef.current = downloadId;
     setDownloadState({ received: 0, startedAt });
     library.reportProgress({
       kind: 'download',
-      label: '正在连接 GitHub Release 资源…',
+      label: '正在连接更新源…',
       fraction: 0.05,
       elapsedMs: 0,
       etaMs: null,
     });
+    const destPath = services.platform.paths.join(
+      services.platform.paths.dataDir,
+      DB_LAYOUT.importsDir,
+      `import-${startedAt}.tpr`,
+    );
     try {
-      const result = await services.github.download(source.trim(), {
+      const result = await services.github.downloadToFile(source.trim(), destPath, {
+        downloadId,
+        mirrorUrl: settings.mirrorUrl,
         onProgress: (received, total) => {
           const nextState: DownloadState = {
             received,
@@ -112,7 +128,7 @@ export function ImportPage() {
             : `已接收 ${(received / 1024 / 1024).toFixed(1)} MB`;
           library.reportProgress({
             kind: 'download',
-            label: '正在从 GitHub 下载数据库包…',
+            label: '正在从远端下载数据库包…',
             detail,
             fraction,
             elapsedMs: Date.now() - startedAt,
@@ -120,12 +136,19 @@ export function ImportPage() {
           });
         },
       });
+      downloadIdRef.current = null;
       setDownloadState(null);
       library.reportProgress(null);
-      const outcome = await library.importBytes(result.bytes);
+      const outcome = await library.importDownloadedFile(result.path, {
+        sha256: result.sha256,
+      });
       if (!outcome.ok) setGithubError(outcome.error);
     } catch (cause) {
-      setGithubError(isGitHubError(cause) ? `${cause.code}：${cause.message}` : describe(cause));
+      downloadIdRef.current = null;
+      const message = isGitHubError(cause) ? `${cause.code}：${cause.message}` : describe(cause);
+      if (!message.includes('已取消')) {
+        setGithubError(message);
+      }
       setDownloadState(null);
       library.reportProgress(null);
     }
@@ -615,6 +638,11 @@ export function ImportPage() {
           </div>
 
           <div className="flex items-center justify-end gap-3 border-t border-[var(--tpr-border-soft)] pt-3">
+            {downloadState !== null ? (
+              <button type="button" onClick={() => void cancelDownload()} className="tpr-btn-ghost">
+                取消下载
+              </button>
+            ) : null}
             <button
               type="button"
               disabled={library.busy || downloadState !== null}

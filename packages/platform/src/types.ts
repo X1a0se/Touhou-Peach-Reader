@@ -188,12 +188,48 @@ export interface IOpener {
   openExternal(url: string): Promise<void>;
 }
 
+export interface DownloadFileOptions {
+  /** 用于取消下载的唯一标识；省略时由平台自动生成 */
+  readonly downloadId?: string;
+  /** 期望的小写/大写十六进制 SHA-256；提供时由平台在落盘前强校验 */
+  readonly expectedSha256?: string;
+  /** 单文件最大字节上限 */
+  readonly maxBytes?: number;
+  /** 是否允许除 GitHub 官方域名外的公开 HTTPS 镜像/静态源 */
+  readonly allowCustomHttps?: boolean;
+  readonly onProgress?: (received: number, total: number | undefined) => void;
+}
+
+export interface DownloadFileResult {
+  readonly path: string;
+  readonly size: number;
+  readonly sha256: string;
+}
+
 export interface INetwork {
-  fetchJson<T>(url: string, opts?: { headers?: Record<string, string> }): Promise<T>;
+  fetchJson<T>(
+    url: string,
+    opts?: { headers?: Record<string, string>; allowCustomHttps?: boolean },
+  ): Promise<T>;
   download(
     url: string,
     onProgress?: (received: number, total: number | undefined) => void,
   ): Promise<Uint8Array>;
+  /** 桌面端流式直接落盘，边下边算 SHA-256，避免大文件经 JS 内存与 Base64 往返 */
+  downloadToFile?(
+    url: string,
+    destPath: string,
+    opts?: DownloadFileOptions,
+  ): Promise<DownloadFileResult>;
+  /** 取消正在进行的流式下载 */
+  cancelDownload?(downloadId: string): Promise<boolean>;
+}
+
+export type AppUpdateApplyMode = 'installed' | 'portable';
+
+/** 应用内程序更新执行器（仅桌面端提供；浏览器/测试平台可缺省）。 */
+export interface IAppUpdater {
+  applyUpdate(downloadedPath: string, mode: AppUpdateApplyMode): Promise<void>;
 }
 
 /**
@@ -221,4 +257,5 @@ export interface Platform {
   readonly opener: IOpener;
   readonly network: INetwork;
   readonly wallpapers: IWallpaperStore;
+  readonly updater?: IAppUpdater;
 }

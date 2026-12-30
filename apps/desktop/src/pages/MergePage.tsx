@@ -8,7 +8,7 @@ import {
   type ProgressUpdate,
 } from '@tpr/core';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useLocation, useNavigate } from 'react-router';
 import { useServices } from '../context.js';
 import { imageSource } from '../lib/images.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
@@ -249,6 +249,8 @@ function IncomingMergeImageThumb({
 export function MergePage() {
   const services = useServices();
   const library = useLibraryContext();
+  const location = useLocation();
+  const navigate = useNavigate();
   const [preview, setPreview] = useState<MergePreview | null>(null);
   const [decisions, setDecisions] = useState<Record<string, Decision>>({});
   const [skippedArticleIds, setSkippedArticleIds] = useState<Set<string>>(() => new Set());
@@ -344,6 +346,54 @@ export function MergePage() {
       setBusy(false);
     }
   };
+
+  const prepareStaged = async (stagedPath: string, cleanupAfter: boolean) => {
+    setError(null);
+    setBusy(true);
+    updateProgress(null);
+    setSubmitWarn(false);
+    setAppliedSummary(null);
+    try {
+      const prev = previewRef.current;
+      if (prev) {
+        previewRef.current = null;
+        await services.merge.discard(prev);
+      }
+      setPreview(null);
+      setDecisions({});
+      setSkippedArticleIds(new Set());
+      setSkippedSeriesIds(new Set());
+      const next = await services.merge.prepare(stagedPath, { onProgress: updateProgress });
+      applyPreparedPreview(next);
+    } catch (cause) {
+      setPreview(null);
+      setDecisions({});
+      setSkippedArticleIds(new Set());
+      setSkippedSeriesIds(new Set());
+      setError(describe(cause));
+    } finally {
+      if (cleanupAfter) {
+        await services.platform.fs.remove(stagedPath).catch(() => undefined);
+      }
+      updateProgress(null);
+      setBusy(false);
+    }
+  };
+
+  const prepareStagedRef = useRef(prepareStaged);
+  prepareStagedRef.current = prepareStaged;
+
+  // 支持从数据库更新弹窗「下载并进入合并」直接带入已下载好的 .tpr 暂存路径
+  useEffect(() => {
+    const state = location.state as {
+      incomingZipPath?: string;
+      cleanupIncomingZip?: boolean;
+    } | null;
+    const incomingPath = state?.incomingZipPath;
+    if (!incomingPath) return;
+    void navigate(location.pathname, { replace: true, state: null });
+    void prepareStagedRef.current(incomingPath, state.cleanupIncomingZip !== false);
+  }, [location.pathname, location.state, navigate]);
 
   const prepareFromRef = useRef(prepareFrom);
   prepareFromRef.current = prepareFrom;

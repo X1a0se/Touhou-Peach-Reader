@@ -31,7 +31,7 @@ import {
   readSqliteFromFile,
   saveDatabase,
 } from './sql/store.js';
-import { readActive, workspacePath } from './workspace.js';
+import { cleanupStaleArtifacts, migrateUserData, readActive, workspacePath } from './workspace.js';
 
 /** 语句按操作的表分组：主表 DELETE 一定要排在针对该表的附加写（UPSERT/回执）之前。 */
 const DELETED_TABLE = /^DELETE\s+FROM\s+([A-Za-z_][A-Za-z0-9_]*)/i;
@@ -90,14 +90,21 @@ export interface TransactionWrite<T> {
   result: T;
 }
 
+export interface ImportLibraryOptions extends ProgressOptions {
+  /** 已校验的 .tpr 文件 SHA-256（记录在本地编辑状态里，供后续精确判断是否需要更新） */
+  readonly sha256?: string | null;
+  /** 若用户确认跨 databaseId 迁移个人数据，传入旧 databaseId */
+  readonly migrateUserDataFrom?: string | null;
+}
+
 export interface Library {
   /** 当前内存中的库；未加载时为 null。 */
   current(): LoadedDatabase | null;
   snapshot(): DBSnapshot | null;
   /** 从 `active.json` 指向的 workspace 目录重新载入（启动时调用）。 */
   restore(): Promise<DBSnapshot | null>;
-  importBytes(bytes: Uint8Array, opts?: ProgressOptions): Promise<ImportOutcome>;
-  importZip(zipPath: string, opts?: ProgressOptions): Promise<ImportOutcome>;
+  importBytes(bytes: Uint8Array, opts?: ImportLibraryOptions): Promise<ImportOutcome>;
+  importZip(zipPath: string, opts?: ImportLibraryOptions): Promise<ImportOutcome>;
   export(selection: ExportSelection, opts?: ProgressOptions): Promise<ExportResult>;
   /** 桌面端：直接写到用户选定的路径，ZIP 字节不回传 JS。 */
   exportToPath(
@@ -371,6 +378,7 @@ export function createLibrary(platform: Platform, options?: LibraryOptions): Lib
     snapshot: () => (loaded ? toSnapshot(loaded.db) : null),
 
     async restore(): Promise<DBSnapshot | null> {
+      void cleanupStaleArtifacts(platform).catch(() => undefined);
       const active = await readActive(platform);
       if (!active) return null;
       const dir = workspacePath(platform, active.databaseId);
@@ -379,19 +387,25 @@ export function createLibrary(platform: Platform, options?: LibraryOptions): Lib
       return toSnapshot(db.db);
     },
 
-    async importBytes(bytes: Uint8Array, opts?: ProgressOptions): Promise<ImportOutcome> {
+    async importBytes(bytes: Uint8Array, opts?: ImportLibraryOptions): Promise<ImportOutcome> {
       const outcome = await importDatabaseFromBytes(platform, bytes, opts);
       const databaseId = outcome.snapshot.manifest.databaseId;
+      if (opts?.migrateUserDataFrom && opts.migrateUserDataFrom !== databaseId) {
+        await migrateUserData(platform, opts.migrateUserDataFrom, databaseId);
+      }
       await loadFrom(workspacePath(platform, databaseId), databaseId, outcome.db);
-      await updateEditState(databaseId, recordFullImport(editState, now()));
+      await updateEditState(databaseId, recordFullImport(editState, now(), opts?.sha256));
       return outcome;
     },
 
-    async importZip(zipPath: string, opts?: ProgressOptions): Promise<ImportOutcome> {
+    async importZip(zipPath: string, opts?: ImportLibraryOptions): Promise<ImportOutcome> {
       const outcome = await importDatabaseFromPath(platform, zipPath, opts);
       const databaseId = outcome.snapshot.manifest.databaseId;
+      if (opts?.migrateUserDataFrom && opts.migrateUserDataFrom !== databaseId) {
+        await migrateUserData(platform, opts.migrateUserDataFrom, databaseId);
+      }
       await loadFrom(workspacePath(platform, databaseId), databaseId, outcome.db);
-      await updateEditState(databaseId, recordFullImport(editState, now()));
+      await updateEditState(databaseId, recordFullImport(editState, now(), opts?.sha256));
       return outcome;
     },
 

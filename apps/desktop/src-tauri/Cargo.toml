@@ -23,6 +23,7 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 walkdir = "2"
 ureq = { version = "3.5", default-features = false, features = ["native-tls"] }
 base64 = "0.22"
+sha2 = "0.10"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"

@@ -14,13 +14,19 @@
  * 用法：node scripts/publish-db.mjs --help
  */
 
-import { execFileSync, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
+import {
+  readUpdatesJson,
+  sha256Hex,
+  storedCredential,
+  UPDATES_BRANCH,
+  writeUpdatesJson,
+} from './updates-branch.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const RELEASE_DIR = join(ROOT, 'dist', 'release');
@@ -34,7 +40,7 @@ const DB_ASSET_RE = /\.tpr$/i;
 const MAX_VERSION_LENGTH = 64;
 /** 版本名的时间戳后缀固定 18 个字符，前缀最多 46 个字符 */
 const MAX_VERSION_PREFIX = 46;
-const VALUE_FLAGS = new Set(['tag', 'from-tag', 'notes', 'repo']);
+const VALUE_FLAGS = new Set(['tag', 'notes', 'repo', 'min-app-version']);
 
 let REPO = process.env.TPR_REPO ?? 'X1a0se/Touhou-Peach-Reader';
 let AUTH = null;
@@ -100,19 +106,19 @@ function isValidTag(tag) {
   return result.status === 0;
 }
 
-function formatLocalTimestamp(date = new Date()) {
+function formatUtcParts(date = new Date()) {
   const pad = (value) => String(value).padStart(2, '0');
-  return (
-    date.getFullYear() +
-    '-' +
-    pad(date.getMonth() + 1) +
-    '-' +
-    pad(date.getDate()) +
-    '-' +
-    pad(date.getHours()) +
-    pad(date.getMinutes()) +
-    pad(date.getSeconds())
-  );
+  const y = date.getUTCFullYear();
+  const m = pad(date.getUTCMonth() + 1);
+  const d = pad(date.getUTCDate());
+  const hh = pad(date.getUTCHours());
+  const mm = pad(date.getUTCMinutes());
+  const ss = pad(date.getUTCSeconds());
+  return {
+    version: `${y}-${m}-${d}T${hh}${mm}${ss}Z`,
+    tag: `db-${y}${m}${d}-${hh}${mm}${ss}`,
+    compact: `${y}${m}${d}-${hh}${mm}${ss}`,
+  };
 }
 
 /** 把数据库名清洗成可放进 git 标签的前缀；时间戳单独拼接，保证总长不超过 64。 */
@@ -145,7 +151,17 @@ function assetNameFor(version, timestamp) {
 }
 
 function parseArgs(argv) {
-  const opts = { tag: null, fromTag: null, notes: null, repo: null, force: false, yes: false, dryRun: false, help: false };
+  const opts = {
+    tag: null,
+    notes: null,
+    repo: null,
+    minAppVersion: null,
+    allowNewDatabaseId: false,
+    force: false,
+    yes: false,
+    dryRun: false,
+    help: false,
+  };
   const positional = [];
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -153,6 +169,7 @@ function parseArgs(argv) {
     if (arg === '--force') { opts.force = true; continue; }
     if (arg === '--yes' || arg === '-y') { opts.yes = true; continue; }
     if (arg === '--dry-run') { opts.dryRun = true; continue; }
+    if (arg === '--allow-new-database-id') { opts.allowNewDatabaseId = true; continue; }
     if (arg.startsWith('--')) {
       const name = arg.slice(2);
       if (!VALUE_FLAGS.has(name)) usageError('未知参数：' + arg);
@@ -160,43 +177,22 @@ function parseArgs(argv) {
       if (value === undefined || value.startsWith('--')) usageError('--' + name + ' 需要一个值');
       i += 1;
       if (name === 'tag') opts.tag = value;
-      else if (name === 'from-tag') opts.fromTag = value;
       else if (name === 'notes') opts.notes = value;
+      else if (name === 'min-app-version') opts.minAppVersion = value;
       else opts.repo = value;
       continue;
     }
     if (arg.startsWith('-')) usageError('未知参数：' + arg);
     positional.push(arg);
   }
-  if (opts.tag !== null && !isValidTag(opts.tag)) usageError('--tag 不是合法的标签名：' + opts.tag);
+  if (opts.tag !== null) {
+    if (!isValidTag(opts.tag)) usageError('--tag 不是合法的标签名：' + opts.tag);
+    if (/^v\d/i.test(opts.tag)) {
+      usageError('数据库轨道禁止使用 vX.Y.Z 程序标签（收到 ' + opts.tag + '），请使用 db- 前缀。');
+    }
+  }
   if (opts.repo !== null && !/^[^/\s]+\/[^/\s]+$/.test(opts.repo)) usageError('--repo 需要 owner/repo 形式：' + opts.repo);
   return { opts, positional };
-}
-
-/** 没有 GH_TOKEN 时，借 git 自己的凭据（GCM / manager / store 都行）。 */
-function storedCredential() {
-  try {
-    const out = execFileSync('git', ['credential', 'fill'], {
-      input: 'protocol=https\nhost=github.com\n\n',
-      encoding: 'utf8',
-      stdio: ['pipe', 'pipe', 'ignore'],
-      timeout: 8000,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'Never' },
-    });
-    const fields = Object.fromEntries(
-      out
-        .trim()
-        .split(/\r?\n/)
-        .map((line) => {
-          const i = line.indexOf('=');
-          return [line.slice(0, i), line.slice(i + 1)];
-        }),
-    );
-    if (!fields.password) return null;
-    return { username: fields.username || 'x-access-token', password: fields.password, source: 'git credential' };
-  } catch {
-    return null;
-  }
 }
 
 function headers(extra) {
@@ -739,41 +735,37 @@ async function main() {
   const manifest = manifestFromArchive(archive, file);
   const originalVersion = typeof manifest.version === 'string' ? manifest.version : '';
   const dbName = typeof manifest.name === 'string' && manifest.name.length > 0 ? manifest.name : '未命名数据库';
-  const timestamp = formatLocalTimestamp();
-  const dbVersion = opts.tag !== null ? opts.tag.replace(/^v/i, '') : timestampedVersion(dbName, timestamp);
+  const databaseId = typeof manifest.databaseId === 'string' ? manifest.databaseId.trim() : '';
+  if (databaseId.length === 0) {
+    fail('manifest.json 缺少 databaseId，拒绝发布。');
+  }
+
+  const utc = formatUtcParts();
+  const dbVersion = opts.tag !== null ? opts.tag.replace(/^db-/i, '') : utc.version;
   if (dbVersion.length === 0 || dbVersion.length > MAX_VERSION_LENGTH) {
     fail('数据库版本名长度不合法（需要 1..' + MAX_VERSION_LENGTH + ' 个字符）：' + JSON.stringify(dbVersion));
   }
-  const tag = opts.tag ?? 'v' + dbVersion;
+  const tag = opts.tag ?? utc.tag;
   if (!isValidTag(tag)) fail('标签不合法：' + tag);
-  const assetName = assetNameFor(dbVersion, timestamp);
-  const newManifest = { ...manifest, version: dbVersion, updatedAt: new Date().toISOString() };
+  const assetName = `${APP}-DB-${utc.compact}.tpr`;
+  const updatedAt = new Date().toISOString();
+  const newManifest = { ...manifest, version: dbVersion, updatedAt };
   const data = rewriteArchive(originalData, archive, newManifest, file);
   if (data.byteLength > GITHUB_MAX_BYTES) {
     fail('重写后的数据库包 ' + sizeText(data.byteLength) + '，超过 GitHub 单文件上限 2 GiB');
   }
-  const digest = createHash('sha256').update(data).digest('hex');
-  const title = '东方桃图吧大书库 ' + appVersion + ' · 数据库 ' + dbVersion;
+  const digest = sha256Hex(data);
+  const title = `数据库 ${dbName} · ${dbVersion}`;
 
-  console.log('数据库包：' + file);
+  console.log('[数据库轨道] 数据库包：' + file);
   console.log(
-    '  ' +
-      dbName +
-      ' · 原版本 ' +
-      (originalVersion.length > 0 ? originalVersion : '未知') +
-      ' → 新版本 ' +
-      dbVersion +
-      ' · ' +
-      sizeText(data.byteLength) +
-      ' · ' +
-      countsText(newManifest.counts),
+    `  ${dbName}（id: ${databaseId}）· 原版本 ${originalVersion || '未知'} → 新版本 ${dbVersion} · ${sizeText(data.byteLength)} · ${countsText(newManifest.counts)}`,
   );
-  console.log('  更新时间：' + newManifest.updatedAt);
+  console.log('  更新时间（UTC）：' + updatedAt);
   console.log('  sha256：' + digest);
   if (data.byteLength > APP_MAX_BYTES) {
     console.log('  ⚠ 超过应用内置下载上限 256 MB：桌面端「下载并导入」会报 E_TOO_LARGE，只能手动下载后再导入。');
   }
-  console.log('  说明：新包的 manifest.version 已写为 ' + dbVersion + '，原标题不变；原文件不会被修改。');
 
   const envToken = process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN;
   const credential = envToken
@@ -787,93 +779,63 @@ async function main() {
     console.log('  凭据：' + credential.source);
   }
 
-  const listed = await api('GET', '/repos/' + REPO + '/releases?per_page=100');
-  if (!listed.ok) fail('读取 Release 列表失败：HTTP ' + listed.status + ' ' + apiMessage(listed));
-  const releases = Array.isArray(listed.json) ? listed.json : [];
-  const target = releases.find((release) => release.tag_name === tag) ?? null;
-
-  const existingTpr = target === null ? [] : target.assets.filter((asset) => DB_ASSET_RE.test(asset.name));
-  const existingSame = existingTpr.find((asset) => asset.name === assetName) ?? null;
-  const sameSize = existingSame !== null && existingSame.size === data.byteLength;
-
-  let mode;
-  let needUpload;
-  let toDelete = [];
-  let source = null;
-  let program = [];
-  let body = null;
-
-  if (target !== null) {
-    mode = '更新';
-    needUpload = opts.force || !sameSize || existingTpr.length !== 1;
-    if (needUpload) toDelete = existingTpr;
-    if (opts.notes !== null) body = readNotes(opts.notes);
-  } else {
-    mode = '新建';
-    needUpload = true;
-    source = findSourceRelease(releases, opts.fromTag);
-    if (source !== null) {
-      // 只继承"当前程序版本"的那两个资产（portable + setup）。
-      // 以前这里是全量继承：源 Release 挂几个旧 exe，新的就再带几个，一代代堆下去。
-      const available = source.assets.filter((asset) => isProgramAsset(asset.name));
-      const currentVersion = available.filter((asset) => programVersionOf(asset.name) === appVersion);
-      const newestVersion = available
-        .map((asset) => programVersionOf(asset.name))
-        .filter((version) => version !== null)
-        .sort(compareVersion)
-        .pop();
-      const inherited =
-        currentVersion.length > 0
-          ? currentVersion
-          : available.filter((asset) => newestVersion !== undefined && programVersionOf(asset.name) === newestVersion);
-      if (inherited.length === 0) {
-        console.log('  ⚠ 源 Release 里没有可继承的程序资产（' + source.tag_name + '），本次只发数据库');
-      }
-      program = inherited.sort((a, b) => a.name.localeCompare(b.name));
-    }
-    const summary = buildSummary(newManifest, dbName, tag, appVersion);
-    if (opts.notes !== null) body = readNotes(opts.notes);
-    else if (source !== null && typeof source.body === 'string' && source.body.trim().length > 0) {
-      body = source.body.trimEnd() + '\n\n---\n\n' + summary;
-    } else {
-      body = summary;
-    }
+  const prevManifest = await readUpdatesJson(api, REPO, 'db.json', UPDATES_BRANCH).catch(() => ({
+    json: null,
+    sha: null,
+  }));
+  const prevDbId =
+    prevManifest.json && typeof prevManifest.json.databaseId === 'string'
+      ? prevManifest.json.databaseId.trim()
+      : null;
+  if (prevDbId && prevDbId !== databaseId && !opts.allowNewDatabaseId) {
+    fail(
+      `databaseId 校验未通过：线上 ${UPDATES_BRANCH}/db.json 为 "${prevDbId}"，本次包为 "${databaseId}"。\n` +
+        '  为防止用户收藏夹与阅读足迹失效，默认禁止更换 databaseId；确需换库请显式加 --allow-new-database-id。',
+    );
+  }
+  const prevSha256 =
+    prevManifest.json?.asset && typeof prevManifest.json.asset.sha256 === 'string'
+      ? prevManifest.json.asset.sha256.toLowerCase()
+      : null;
+  if (prevSha256 && prevSha256 === digest && !opts.force) {
+    console.log(`\n= 当前包内容与线上 ${UPDATES_BRANCH}/db.json 的 SHA-256 完全一致，无需重复发布（强制重发加 --force）。`);
+    return;
   }
 
-  const programPlan = program.map((asset) => {
-    const local = join(RELEASE_DIR, asset.name);
-    const hasLocal = existsSync(local) && statSync(local).isFile();
-    const localSize = hasLocal ? statSync(local).size : 0;
-    if (hasLocal && localSize !== asset.size) {
-      console.log('  ⚠ 本地 dist/release/' + asset.name + ' 与 Release 上的大小不同（' + localSize + ' / ' + asset.size + '），仍用本地文件');
-    }
-    return { asset, local, hasLocal, localSize };
-  });
+  const minAppVersion =
+    opts.minAppVersion ??
+    (typeof prevManifest.json?.minAppVersion === 'string' && prevManifest.json.minAppVersion.trim().length > 0
+      ? prevManifest.json.minAppVersion.trim()
+      : '0.3.7');
+
+  const existingRes = await api('GET', '/repos/' + REPO + '/releases/tags/' + encodeURIComponent(tag));
+  const target = existingRes.ok ? existingRes.json : null;
+  const existingTpr = target === null ? [] : target.assets.filter((asset) => DB_ASSET_RE.test(asset.name));
+
+  const mode = target !== null ? '更新' : '新建';
+  const body =
+    opts.notes !== null
+      ? readNotes(opts.notes)
+      : [
+          `## 数据库 ${dbName}`,
+          '',
+          `- 版本：\`${dbVersion}\`（Release 标签 \`${tag}\`）`,
+          `- 数据库 ID：\`${databaseId}\``,
+          `- 最低程序版本：\`v${minAppVersion}\``,
+          `- 更新时间（UTC）：\`${updatedAt}\``,
+          `- 统计：${countsText(newManifest.counts)}`,
+          `- SHA-256：\`${digest}\``,
+          '',
+          '> 本 Release 为纯数据库轨道，不包含程序安装包；客户端将通过 `updates/db.json` 自动感知更新。',
+        ].join('\n');
 
   console.log('\n发布计划');
-  console.log('  目标：' + REPO + ' ' + tag + '（' + mode + ' Release）');
-  console.log('  标题：' + title);
-  if (mode === '更新') {
-    console.log('  现有 .tpr：' + (existingTpr.length === 0 ? '无' : existingTpr.map(describeAsset).join('、')));
-    if (!needUpload) {
-      console.log('  资产：' + assetName + ' 同名同大小，跳过上传（要重传加 --force）');
-    } else {
-      if (toDelete.length > 0) console.log('  将删除：' + toDelete.map((asset) => asset.name).join('、'));
-      console.log('  将上传：' + assetName + '（' + sizeText(data.byteLength) + '）');
-    }
-    if (opts.notes !== null) console.log('  说明：覆盖为 ' + opts.notes);
-  } else {
-    console.log('  将上传：' + assetName + '（' + sizeText(data.byteLength) + '）');
-    if (programPlan.length === 0) console.log('  ⚠ 没有找到可复制的安装包/免安装 exe，本次只发布数据库');
-    for (const item of programPlan) {
-      const origin = item.hasLocal ? '本地 dist/release' : '从 ' + source.tag_name + ' 下载';
-      const bytes = item.hasLocal ? item.localSize : item.asset.size;
-      console.log('  程序资产：' + item.asset.name + '（' + origin + '，' + sizeText(bytes) + '）');
-    }
-    if (opts.notes !== null) console.log('  说明：来自 ' + opts.notes);
-    else console.log('  说明：' + (source === null ? '自动生成数据库摘要' : '沿用 ' + source.tag_name + ' 的说明并追加数据库摘要'));
-  }
-  console.log('  发布页：https://github.com/' + REPO + '/releases/tag/' + tag);
+  console.log(`  目标 Release：${REPO} ${tag}（${mode}，纯数据库轨道，不搬运 exe）`);
+  console.log(`  标题：${title}`);
+  console.log(`  将上传：${assetName}（${sizeText(data.byteLength)}）`);
+  console.log(`  最低程序版本：v${minAppVersion}`);
+  console.log(`  远程清单：${UPDATES_BRANCH}/db.json（不触碰本地分支，不修改 app.json）`);
+  console.log(`  发布页：https://github.com/${REPO}/releases/tag/${tag}`);
 
   if (opts.dryRun) {
     console.log('\n（dry-run）没有发送任何写请求。');
@@ -889,22 +851,19 @@ async function main() {
   }
 
   let releaseId;
+  let publishedAt = updatedAt;
   if (target !== null) {
     releaseId = target.id;
-    const patch = { name: title };
-    if (opts.notes !== null) patch.body = body;
-    const patched = await api('PATCH', '/repos/' + REPO + '/releases/' + releaseId, patch);
-    if (!patched.ok) fail('更新 Release 标题失败：HTTP ' + patched.status + ' ' + apiMessage(patched));
-    console.log('  ✓ 已更新 Release ' + (opts.notes !== null ? '标题与说明' : '标题'));
-    if (needUpload) {
-      for (const asset of toDelete) {
-        const removed = await api('DELETE', '/repos/' + REPO + '/releases/assets/' + asset.id);
-        if (!removed.ok) fail('删除旧资产 ' + asset.name + ' 失败：HTTP ' + removed.status + ' ' + apiMessage(removed));
-        console.log('  − 已删除旧资产 ' + asset.name);
-      }
-      await upload(releaseId, { name: assetName, data });
-    } else {
-      console.log('  = ' + assetName + ' 同名同大小，已是最新');
+    publishedAt = target.published_at ?? updatedAt;
+    const patched = await api('PATCH', '/repos/' + REPO + '/releases/' + releaseId, {
+      name: title,
+      body,
+    });
+    if (!patched.ok) fail('更新 Release 失败：HTTP ' + patched.status + ' ' + apiMessage(patched));
+    for (const asset of existingTpr) {
+      const removed = await api('DELETE', '/repos/' + REPO + '/releases/assets/' + asset.id);
+      if (!removed.ok) fail('删除旧资产 ' + asset.name + ' 失败：HTTP ' + removed.status + ' ' + apiMessage(removed));
+      console.log('  − 已删除旧资产 ' + asset.name);
     }
   } else {
     const created = await api('POST', '/repos/' + REPO + '/releases', {
@@ -913,38 +872,49 @@ async function main() {
       body,
       draft: false,
       prerelease: false,
-      make_latest: 'true',
+      make_latest: 'false',
     });
     if (!created.ok) {
       const conflict = created.status === 422 ? '\n  标签可能已被占用：改用 --tag 指向现有标签，或先在 GitHub 上删除冲突的 Release。' : '';
       fail('创建 Release 失败：HTTP ' + created.status + ' ' + apiMessage(created) + conflict);
     }
     releaseId = created.json.id;
-    console.log('  ✓ 已创建 Release ' + tag);
-    console.log('  （若下面上传失败：Release 已创建，重跑本脚本会补数据库；安装包可用 corepack pnpm release:publish --tag ' + tag + ' 补齐）');
-    await upload(releaseId, { name: assetName, data });
-    for (const item of programPlan) {
-      const assetData = item.hasLocal ? readFileSync(item.local) : await downloadAsset(item.asset);
-      await upload(releaseId, { name: item.asset.name, data: assetData });
-    }
+    publishedAt = created.json.published_at ?? updatedAt;
+    console.log('  ✓ 已创建纯数据库 Release ' + tag);
   }
 
-  const fresh = await api('GET', '/repos/' + REPO + '/releases/' + releaseId + '/assets');
-  if (!fresh.ok) fail('上传后校验失败：读取资产列表 HTTP ' + fresh.status + ' ' + apiMessage(fresh));
-  const assets = Array.isArray(fresh.json) ? fresh.json : [];
-  const tprNow = assets.filter((asset) => DB_ASSET_RE.test(asset.name));
-  const uploaded = tprNow.find((asset) => asset.name === assetName) ?? null;
-  if (tprNow.length !== 1 || uploaded === null || uploaded.size !== data.byteLength) {
-    const actual = tprNow.length === 0 ? '无' : tprNow.map(describeAsset).join('、');
-    fail('上传后校验失败：Release 里的 .tpr 现在是 ' + actual + '，期望只有 ' + assetName + '（' + data.byteLength + ' 字节）');
-  }
-  console.log('  ✓ 校验通过：' + assetName + '  ' + data.byteLength + ' 字节');
+  const uploaded = await upload(releaseId, { name: assetName, data });
+
+  const dbManifestPayload = {
+    schemaVersion: 1,
+    databaseId,
+    name: dbName,
+    version: dbVersion,
+    tag,
+    publishedAt,
+    minAppVersion,
+    counts: newManifest.counts ?? {},
+    asset: {
+      name: assetName,
+      url: uploaded.browser_download_url,
+      size: data.byteLength,
+      sha256: digest,
+    },
+  };
+  await writeUpdatesJson(
+    api,
+    REPO,
+    'db.json',
+    dbManifestPayload,
+    `chore(updates): publish database ${dbVersion}`,
+    prevManifest.sha,
+    UPDATES_BRANCH,
+  );
+  console.log(`  ✓ 已原子更新 ${UPDATES_BRANCH}/db.json`);
 
   mkdirSync(RELEASE_DIR, { recursive: true });
   const localTarget = join(RELEASE_DIR, assetName);
-  if (resolve(localTarget) === resolve(file)) {
-    console.log('  ⚠ 输入文件就是 dist/release 里的同名包，没有覆盖原文件；本地保留的是原始包。');
-  } else {
+  if (resolve(localTarget) !== resolve(file)) {
     writeFileSync(localTarget, data);
     console.log('  ✓ 已同步重写后的包到 ' + localTarget);
   }
@@ -952,26 +922,14 @@ async function main() {
     const old = join(RELEASE_DIR, name);
     if (/^TouhouPeachReader-DB-.*\.tpr$/i.test(name) && name !== assetName && resolve(old) !== resolve(file)) {
       unlinkSync(old);
-      console.log('  − 已清理 dist/release 里的旧数据库包 ' + name);
     }
   }
 
-  console.log('\n✓ 发布完成');
+  console.log('\n✓ 数据库轨道发布完成');
   console.log('  标签：' + tag);
   console.log('  下载：' + uploaded.browser_download_url);
-  console.log('  说明页：https://github.com/' + REPO + '/releases/tag/' + tag);
-  console.log('  本地：' + localTarget);
+  console.log('  清单：https://raw.githubusercontent.com/' + REPO + '/' + UPDATES_BRANCH + '/db.json');
   console.log('  sha256：' + digest);
-
-  const previousDbVersion = target !== null ? dbVersionOf(target) : source !== null ? dbVersionOf(source) : null;
-  if (previousDbVersion !== null && previousDbVersion === dbVersion) {
-    console.log('\n⚠ 数据库版本没变（' + dbVersion + '）：已经导入旧库的用户点「检查更新」不会看到提示，只能手动重新下载再导入。');
-  }
-
-  const latest = await api('GET', '/repos/' + REPO + '/releases/latest');
-  if (latest.ok && latest.json !== null && typeof latest.json.tag_name === 'string' && latest.json.tag_name !== tag) {
-    console.log('\n⚠ 应用内置源指向 /releases/latest，当前是 ' + latest.json.tag_name + '，不是刚发布的 ' + tag + '；需要在 GitHub 上把 ' + tag + ' 设为 latest，内置下载才会指向它。');
-  }
 
 }
 

@@ -38,3 +38,12 @@
 1. 运行边界校验脚本（`node scripts/check-boundaries.mjs` 或对应 pnpm 脚本），确保无跨层/非法依赖。
 2. 运行 Biome 检查与格式化，确保无 Lint 或类型错误（`tsc --noEmit`）。
 3. 运行受影响的单元测试，并对照 `TohoPR_goal.md` 列出本次改动已覆盖的验收项与需人工在 Tauri 桌面端确认的项。
+
+## 7. 程序与数据库双轨发布防冲突守则
+- **严格双轨隔离**：
+  - **程序轨道**：仅使用 `corepack pnpm release` + `corepack pnpm release:publish`（`scripts/publish-release.mjs`），固定使用语义化标签 `vX.Y.Z`，只上传 `portable.exe` / `x64-setup.exe`，只通过 GitHub Contents API 更新远程孤立分支 `updates/app.json`。
+  - **数据库轨道**：仅使用 `corepack pnpm release:db`（`scripts/publish-db.mjs`），固定使用 UTC 标签 `db-YYYYMMDD-HHmmss`，只上传 `.tpr`，只通过 GitHub Contents API 更新远程孤立分支 `updates/db.json`。
+- **禁止项（防止新开对话或并行 worktree 冲突）**：
+  1. **严禁在本地执行 `git checkout updates`**，也不得把 `app.json` / `db.json` 提交到 `main` 或功能分支。
+  2. 发布程序时严禁修改 `updates/db.json` 或使用 `db-*` 标签；发布数据库时严禁修改 `updates/app.json`、严禁使用 `vX.Y.Z` 标签、严禁再从其他 Release 复制 `.exe`。
+  3. 发布数据库前必须保持 `databaseId` 与上一版一致（脚本默认强校验，除非明确需要换库并显式传入 `--allow-new-database-id`）。

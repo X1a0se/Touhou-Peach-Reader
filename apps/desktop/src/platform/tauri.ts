@@ -2,9 +2,13 @@ import { Channel, convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { appDataDir } from '@tauri-apps/api/path';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import type {
+  AppUpdateApplyMode,
   BlobSource,
   DirEntry,
+  DownloadFileOptions,
+  DownloadFileResult,
   FileStat,
+  IAppUpdater,
   IFileSystem,
   INetwork,
   ISql,
@@ -308,13 +312,20 @@ function makePathTools(dataDir: string) {
 }
 
 const network: INetwork = {
-  async fetchJson<T>(url: string, opts?: { headers?: Record<string, string> }): Promise<T> {
-    const init: RequestInit = opts?.headers ? { headers: opts.headers } : {};
-    const response = await fetch(url, init);
-    if (!response.ok) {
-      throw new PlatformError('EIO', `请求失败（HTTP ${response.status}）：${url}`);
+  async fetchJson<T>(
+    url: string,
+    opts?: { headers?: Record<string, string>; allowCustomHttps?: boolean },
+  ): Promise<T> {
+    const text = await call<string>('network_fetch_text', {
+      url,
+      headers: opts?.headers ?? null,
+      allowCustomHttps: opts?.allowCustomHttps === true,
+    });
+    try {
+      return JSON.parse(text) as T;
+    } catch (cause) {
+      throw new PlatformError('EIO', `响应不是合法 JSON：${url}`, cause);
     }
-    return (await response.json()) as T;
   },
 
   async download(
@@ -327,6 +338,38 @@ const network: INetwork = {
     };
     const buffer = await call<ArrayBuffer>('network_download', { url, progress: channel });
     return new Uint8Array(buffer);
+  },
+
+  async downloadToFile(
+    url: string,
+    destPath: string,
+    opts?: DownloadFileOptions,
+  ): Promise<DownloadFileResult> {
+    const channel = new Channel<{ received: number; total: number | null }>();
+    channel.onmessage = ({ received, total }) => {
+      opts?.onProgress?.(received, total ?? undefined);
+    };
+    const downloadId =
+      opts?.downloadId ?? `dl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    return call<DownloadFileResult>('network_download_to_file', {
+      downloadId,
+      url,
+      destPath,
+      expectedSha256: opts?.expectedSha256 ?? null,
+      maxBytes: opts?.maxBytes ?? null,
+      allowCustomHttps: opts?.allowCustomHttps === true,
+      progress: channel,
+    });
+  },
+
+  async cancelDownload(downloadId: string): Promise<boolean> {
+    return call<boolean>('network_cancel_download', { downloadId });
+  },
+};
+
+const updater: IAppUpdater = {
+  async applyUpdate(downloadedPath: string, mode: AppUpdateApplyMode): Promise<void> {
+    await call<void>('apply_app_update', { downloadedPath, mode });
   },
 };
 
@@ -375,5 +418,6 @@ export async function createTauriPlatform(): Promise<Platform> {
     },
     network,
     wallpapers,
+    updater,
   };
 }

@@ -5,6 +5,7 @@ export const DB_LAYOUT = {
   workspaceDir: 'workspace',
   importsDir: 'imports',
   exportsDir: 'exports',
+  updatesDir: 'updates',
   userDir: 'user',
   activeFile: 'active.json',
 } as const;
@@ -110,4 +111,91 @@ export async function removeTree(platform: Platform, path: string): Promise<void
   if (await platform.fs.exists(path)) {
     await platform.fs.remove(path, { recursive: true }).catch(() => undefined);
   }
+}
+
+/**
+ * 把旧数据库的个人数据文件（收藏、分组、阅读足迹、书签、屏蔽标签）复制到新 `databaseId`。
+ * 保留旧文件不删除，目标采用 tmp + rename 原子写入；若源不存在则返回 false。
+ */
+export async function migrateUserData(
+  platform: Platform,
+  fromDatabaseId: string,
+  toDatabaseId: string,
+): Promise<boolean> {
+  if (fromDatabaseId === toDatabaseId) return false;
+  const source = userPath(platform, fromDatabaseId);
+  if (!(await platform.fs.exists(source))) return false;
+  const target = userPath(platform, toDatabaseId);
+  await platform.fs.mkdir(platform.paths.dirname(target));
+  const text = await platform.fs.readText(source);
+  const tmp = `${target}.tmp`;
+  await platform.fs.writeText(tmp, text);
+  await platform.fs.rename(tmp, target);
+  return true;
+}
+
+export interface StaleCleanupResult {
+  readonly removedImports: number;
+  readonly removedUpdates: number;
+  readonly removedBackups: number;
+}
+
+/**
+ * 启动时垃圾回收：清理崩溃或目录占用导致的临时残留（`imports/*`、`updates/*`、`workspace/*.bak-*`）。
+ * 默认保留最近 1 小时内创建的文件，避免误删刚刚触发的任务；所有清理均为尽力而为，不阻塞启动。
+ */
+export async function cleanupStaleArtifacts(
+  platform: Platform,
+  opts: { maxAgeMs?: number; nowMs?: number } = {},
+): Promise<StaleCleanupResult> {
+  const maxAgeMs = opts.maxAgeMs ?? 60 * 60 * 1000;
+  const nowMs = opts.nowMs ?? Date.now();
+  let removedImports = 0;
+  let removedUpdates = 0;
+  let removedBackups = 0;
+
+  async function isStale(path: string): Promise<boolean> {
+    try {
+      const stat = await platform.fs.stat(path);
+      return nowMs - stat.mtimeMs >= maxAgeMs;
+    } catch {
+      return false;
+    }
+  }
+
+  const importsRoot = platform.paths.join(platform.paths.dataDir, DB_LAYOUT.importsDir);
+  if (await platform.fs.exists(importsRoot)) {
+    for (const entry of await platform.fs.listDir(importsRoot).catch(() => [])) {
+      if (await isStale(entry.path)) {
+        await platform.fs
+          .remove(entry.path, { recursive: entry.isDirectory })
+          .catch(() => undefined);
+        removedImports += 1;
+      }
+    }
+  }
+
+  const updatesRoot = platform.paths.join(platform.paths.dataDir, DB_LAYOUT.updatesDir);
+  if (await platform.fs.exists(updatesRoot)) {
+    for (const entry of await platform.fs.listDir(updatesRoot).catch(() => [])) {
+      if (await isStale(entry.path)) {
+        await platform.fs
+          .remove(entry.path, { recursive: entry.isDirectory })
+          .catch(() => undefined);
+        removedUpdates += 1;
+      }
+    }
+  }
+
+  const workspaceRoot = platform.paths.join(platform.paths.dataDir, DB_LAYOUT.workspaceDir);
+  if (await platform.fs.exists(workspaceRoot)) {
+    for (const entry of await platform.fs.listDir(workspaceRoot).catch(() => [])) {
+      if (entry.isDirectory && entry.name.includes('.bak-') && (await isStale(entry.path))) {
+        await platform.fs.remove(entry.path, { recursive: true }).catch(() => undefined);
+        removedBackups += 1;
+      }
+    }
+  }
+
+  return { removedImports, removedUpdates, removedBackups };
 }

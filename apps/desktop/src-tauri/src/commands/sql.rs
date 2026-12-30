@@ -100,6 +100,8 @@ fn open_connection(path: &Path, create: bool) -> Result<Connection, String> {
     connection
         .busy_timeout(Duration::from_secs(5))
         .map_err(sql_err)?;
+    // WAL 模式提升并发读写安全性；只读/特殊文件系统下忽略失败不阻塞打开。
+    let _ = connection.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;");
     Ok(connection)
 }
 
@@ -160,9 +162,11 @@ pub fn evict_connections_under(path: &Path) {
             .filter_map(|key| guard.remove(&key))
             .collect()
     };
-    // 等正在执行中的查询释放锁后再 drop，确保返回时 OS 文件句柄已关闭。
+    // 等正在执行中的查询释放锁，并把 WAL 刷回主库后再 drop，确保 Windows 下无句柄与 -wal/-shm 残留。
     for handle in evicted {
-        let _guard = handle.lock();
+        if let Ok(conn) = handle.lock() {
+            let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        }
     }
 }
 

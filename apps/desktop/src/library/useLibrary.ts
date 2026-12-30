@@ -72,6 +72,11 @@ export interface LibraryState {
   error: string | null;
   warnings: Issue[];
   importBytes(bytes: Uint8Array): Promise<ImportBytesOutcome>;
+  /** 直接导入已下载到 app data 内的 .tpr 文件（流式落盘路径，不经 JS Base64 往返），导入后自动清理临时文件 */
+  importDownloadedFile(
+    stagedPath: string,
+    opts?: { sha256?: string | null; migrateUserDataFrom?: string | null; cleanup?: boolean },
+  ): Promise<ImportBytesOutcome>;
   importPath(path: string): Promise<void>;
   exportAll(): Promise<boolean>;
   /** 导出单篇/选中（Goal 10）。返回是否成功写出文件。 */
@@ -255,6 +260,52 @@ export function useLibrary(services: Services): LibraryState {
     [busy, publishReceipt, services],
   );
 
+  const importDownloadedFile = useCallback(
+    async (
+      stagedPath: string,
+      opts?: { sha256?: string | null; migrateUserDataFrom?: string | null; cleanup?: boolean },
+    ): Promise<ImportBytesOutcome> => {
+      if (busy) {
+        return { ok: false, error: '正在导入另一个数据库，请稍候再试' };
+      }
+      setBusy(true);
+      setError(null);
+      setProgress(null);
+      try {
+        const outcome = await services.library.importZip(stagedPath, {
+          onProgress: setProgress,
+          ...(opts?.sha256 ? { sha256: opts.sha256 } : {}),
+          ...(opts?.migrateUserDataFrom ? { migrateUserDataFrom: opts.migrateUserDataFrom } : {}),
+        });
+        imported.current = true;
+        setSnapshot(outcome.snapshot);
+        setWarnings([...outcome.report.warnings]);
+        setStatus('ready');
+        publishReceipt(
+          'import',
+          importReceiptText(
+            outcome.snapshot.manifest.name,
+            outcome.snapshot.articles.length,
+            outcome.snapshot.series.length,
+            outcome.mergedTags,
+          ),
+        );
+        return { ok: true, error: null };
+      } catch (cause) {
+        const message = describe(cause);
+        setError(message);
+        return { ok: false, error: message };
+      } finally {
+        if (opts?.cleanup !== false) {
+          await services.platform.fs.remove(stagedPath).catch(() => undefined);
+        }
+        setProgress(null);
+        setBusy(false);
+      }
+    },
+    [busy, publishReceipt, services],
+  );
+
   const importPath = useCallback(
     async (path: string) => {
       if (busy) return;
@@ -373,6 +424,7 @@ export function useLibrary(services: Services): LibraryState {
     error,
     warnings,
     importBytes,
+    importDownloadedFile,
     importPath,
     exportAll,
     exportSelection,

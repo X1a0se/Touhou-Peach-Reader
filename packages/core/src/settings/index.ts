@@ -6,6 +6,7 @@
  */
 
 import type { Platform, ZipLimits } from '@tpr/platform';
+import { normalizeMirrorPrefix } from '../github/manifest.js';
 import { DEFAULT_DATABASE_SOURCE } from '../repo.js';
 import {
   DEFAULT_READING_TYPOGRAPHY,
@@ -67,6 +68,10 @@ export interface AppSettings {
   defaultSource: string;
   /** 上传图片时是否在浏览器端压缩（Goal 25；默认开启，减少数据库体积） */
   compressImages: boolean;
+  /** 启动时自动检查程序更新（默认开启） */
+  autoCheckAppUpdate: boolean;
+  /** 可选 GitHub 镜像加速前缀（如 https://gh-proxy.com），空串表示直连 */
+  mirrorUrl: string;
   /** 启动时自动检查数据库更新（默认开启） */
   autoCheckDatabaseUpdate: boolean;
   /** 发现数据库更新后自动下载并导入（默认关闭；会覆盖当前库的内容） */
@@ -95,6 +100,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   language: 'zh-CN',
   defaultSource: DEFAULT_DATABASE_SOURCE,
   compressImages: true,
+  autoCheckAppUpdate: true,
+  mirrorUrl: '',
   autoCheckDatabaseUpdate: true,
   autoImportDatabaseUpdate: false,
   showArticleEditorLink: false,
@@ -202,6 +209,11 @@ export function parseSettings(value: unknown): AppSettings | null {
       typeof raw.compressImages === 'boolean'
         ? raw.compressImages
         : DEFAULT_SETTINGS.compressImages,
+    autoCheckAppUpdate:
+      typeof raw.autoCheckAppUpdate === 'boolean'
+        ? raw.autoCheckAppUpdate
+        : DEFAULT_SETTINGS.autoCheckAppUpdate,
+    mirrorUrl: normalizeMirrorPrefix(raw.mirrorUrl as string | undefined),
     autoCheckDatabaseUpdate:
       typeof raw.autoCheckDatabaseUpdate === 'boolean'
         ? raw.autoCheckDatabaseUpdate
@@ -294,6 +306,11 @@ function sanitize(input: AppSettings): AppSettings {
       typeof input.compressImages === 'boolean'
         ? input.compressImages
         : DEFAULT_SETTINGS.compressImages,
+    autoCheckAppUpdate:
+      typeof input.autoCheckAppUpdate === 'boolean'
+        ? input.autoCheckAppUpdate
+        : DEFAULT_SETTINGS.autoCheckAppUpdate,
+    mirrorUrl: normalizeMirrorPrefix(input.mirrorUrl),
     autoCheckDatabaseUpdate:
       typeof input.autoCheckDatabaseUpdate === 'boolean'
         ? input.autoCheckDatabaseUpdate

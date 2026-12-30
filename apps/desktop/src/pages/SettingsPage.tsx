@@ -10,6 +10,7 @@ import type {
   UpdateCheck,
 } from '@tpr/core';
 import {
+  DB_LAYOUT,
   DEFAULT_DATABASE_SOURCE,
   DEFAULT_READING_TYPOGRAPHY,
   formatLogEntry,
@@ -22,6 +23,7 @@ import {
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { useBlocklist } from '../blocklist/BlocklistProvider.js';
+import { useAppUpdate } from '../components/AppUpdateModal.js';
 import { useDatabaseUpdate } from '../components/DatabaseUpdateModal.js';
 import { useServices } from '../context.js';
 import { useFavorites } from '../favorites/FavoritesProvider.js';
@@ -164,7 +166,9 @@ export function SettingsPage() {
   const currentVersion = snapshot?.manifest.version ?? null;
 
   const [source, setSource] = useState(settings.defaultSource);
+  const [mirrorUrl, setMirrorUrl] = useState(settings.mirrorUrl);
   const [status, setStatus] = useState<string | null>(null);
+  const appUpdateController = useAppUpdate();
   const dbUpdate = useDatabaseUpdate();
   const [error, setError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
@@ -259,7 +263,8 @@ export function SettingsPage() {
   useEffect(() => {
     if (!ready) return;
     setSource(settings.defaultSource);
-  }, [ready, settings.defaultSource]);
+    setMirrorUrl(settings.mirrorUrl);
+  }, [ready, settings.defaultSource, settings.mirrorUrl]);
 
   useEffect(() => {
     setDatabaseName(snapshot?.manifest.name ?? '');
@@ -311,6 +316,9 @@ export function SettingsPage() {
     try {
       const result = await services.github.checkUpdate(target, currentVersion, {
         localUpdatedAt: snapshot?.manifest.updatedAt ?? null,
+        localSha256: library.localEditState.lastImportedSha256 ?? null,
+        currentAppVersion: appVersion,
+        mirrorUrl: mirrorUrl.trim() || settings.mirrorUrl,
       });
       setUpdate(result);
       if (!result.upToDate && result.assetName !== null) {
@@ -330,8 +338,13 @@ export function SettingsPage() {
     setAppError(null);
     setAppUpdate(null);
     try {
-      const result = await services.github.checkAppUpdate(REPOSITORY_URL, appVersion);
+      const result = await services.github.checkAppUpdate(REPOSITORY_URL, appVersion, {
+        mirrorUrl: mirrorUrl.trim() || settings.mirrorUrl,
+      });
       setAppUpdate(result);
+      if (!result.upToDate) {
+        appUpdateController?.openAppUpdate(result);
+      }
     } catch (cause) {
       setAppError(describe(cause));
     } finally {
@@ -438,8 +451,14 @@ export function SettingsPage() {
   const executeRedownload = async (target: string): Promise<void> => {
     setError(null);
     setStatus('正在下载…');
+    const destPath = services.platform.paths.join(
+      services.platform.paths.dataDir,
+      DB_LAYOUT.importsDir,
+      `redownload-${Date.now()}.tpr`,
+    );
     try {
-      const result = await services.github.download(target, {
+      const result = await services.github.downloadToFile(target, destPath, {
+        mirrorUrl: mirrorUrl.trim() || settings.mirrorUrl,
         onProgress: (received, total) => {
           const mb = (received / 1024 / 1024).toFixed(1);
           setStatus(
@@ -449,7 +468,9 @@ export function SettingsPage() {
           );
         },
       });
-      const outcome = await library.importBytes(result.bytes);
+      const outcome = await library.importDownloadedFile(result.path, {
+        sha256: result.sha256,
+      });
       if (!outcome.ok) {
         setStatus(null);
         setError(outcome.error);
@@ -1793,11 +1814,36 @@ export function SettingsPage() {
               </div>
             </div>
 
+            <div>
+              <label
+                htmlFor="dbMirrorInput"
+                className="mb-2 block text-[13.5px] font-semibold text-[var(--tpr-fg)]"
+              >
+                GitHub 镜像加速前缀（可选）
+              </label>
+              <input
+                id="dbMirrorInput"
+                aria-label="GitHub 镜像加速前缀"
+                type="text"
+                className="tpr-paper-input tpr-font-mono-num text-[13px]"
+                value={mirrorUrl}
+                onChange={(event) => setMirrorUrl(event.target.value)}
+                placeholder="留空直连 GitHub；或填 https://镜像域名（失败时自动回退直连）"
+                disabled={!ready}
+              />
+              <div className="mt-1.5 text-[12px] text-[var(--tpr-muted)]">
+                同时作用于程序更新与数据库更新；仅接受 HTTPS 地址，镜像不可达时自动回退直连。
+              </div>
+            </div>
+
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 disabled={!ready}
-                onClick={() => setSource(DEFAULT_DATABASE_SOURCE)}
+                onClick={() => {
+                  setSource(DEFAULT_DATABASE_SOURCE);
+                  setMirrorUrl('');
+                }}
                 className="tpr-btn-ghost min-h-[36px]"
               >
                 恢复内置默认
@@ -1805,7 +1851,7 @@ export function SettingsPage() {
               <button
                 type="button"
                 disabled={!ready}
-                onClick={() => void persist({ defaultSource: source })}
+                onClick={() => void persist({ defaultSource: source, mirrorUrl })}
                 className="tpr-btn-primary min-h-[36px] px-4 text-[13.5px]"
               >
                 保存
@@ -1991,6 +2037,26 @@ export function SettingsPage() {
             </button>
           </div>
 
+          <div className="mt-4">
+            <label className="flex cursor-pointer select-none items-start gap-2.5">
+              <input
+                type="checkbox"
+                className="tpr-checkbox mt-0.5"
+                checked={settings.autoCheckAppUpdate}
+                disabled={!ready}
+                onChange={(event) => void persist({ autoCheckAppUpdate: event.target.checked })}
+              />
+              <span className="grid gap-0.5">
+                <span className="text-[13.5px] font-medium text-[var(--tpr-fg)]">
+                  启动时自动检查程序更新
+                </span>
+                <span className="text-[12.5px] text-[var(--tpr-muted)]">
+                  静默读取静态清单，发现新版本后弹窗提示并支持应用内一键下载校验更新。
+                </span>
+              </span>
+            </label>
+          </div>
+
           {appError !== null ? (
             <div className="tpr-status-banner tpr-status-banner--danger mt-4">{appError}</div>
           ) : null}
@@ -2029,6 +2095,15 @@ export function SettingsPage() {
                   当前版本 {appUpdate.current ?? '未知'}，可前往发布页或直接下载新版安装包。
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
+                  {services.platform.updater ? (
+                    <button
+                      type="button"
+                      onClick={() => appUpdateController?.openAppUpdate(appUpdate)}
+                      className="tpr-btn-primary min-h-[34px] px-3.5 text-[13px]"
+                    >
+                      应用内一键更新
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     onClick={() => void openAppLink(appUpdate.releaseUrl)}

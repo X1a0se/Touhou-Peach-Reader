@@ -101,6 +101,10 @@ pub fn run() {
             commands::app::app_info,
             commands::app::install_info,
             commands::network::network_download,
+            commands::network::network_fetch_text,
+            commands::network::network_download_to_file,
+            commands::network::network_cancel_download,
+            commands::updater::apply_app_update,
         ])
         .run(tauri::generate_context!())
         .expect("启动 Tauri 应用失败");

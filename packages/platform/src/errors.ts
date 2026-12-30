@@ -16,6 +16,8 @@ export type PlatformErrorCode =
   | 'ENOT_IMPLEMENTED'
   | 'EZIP_SLIP'
   | 'E_TOO_LARGE'
+  | 'E_CHECKSUM'
+  | 'ECANCELLED'
   | 'EUNSUPPORTED';
 
 export class PlatformError extends Error {
@@ -42,6 +44,8 @@ const KNOWN: readonly PlatformErrorCode[] = [
   'ENOT_IMPLEMENTED',
   'EZIP_SLIP',
   'E_TOO_LARGE',
+  'E_CHECKSUM',
+  'ECANCELLED',
   'EUNSUPPORTED',
 ];
 

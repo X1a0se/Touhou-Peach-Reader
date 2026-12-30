@@ -1,6 +1,6 @@
 import { PlatformError } from '../errors.js';
 import { basenamePath, dirnamePath, joinPath } from '../paths.js';
-import type { INetwork, Platform } from '../types.js';
+import type { IAppUpdater, INetwork, Platform } from '../types.js';
 import { InMemoryFileSystem } from './fs.js';
 import { createMemorySql } from './sql.js';
 import { createMemoryWallpapers } from './wallpaper.js';
@@ -15,6 +15,8 @@ export interface MemoryPlatformOptions {
   files?: Record<string, string | Uint8Array>;
   /** 注入假的网络实现（测试 GitHub 下载用）；缺省一律 ENOT_IMPLEMENTED */
   network?: Partial<INetwork>;
+  /** 注入假的应用内更新执行器（测试程序更新闭环用） */
+  updater?: IAppUpdater;
 }
 
 /**
@@ -60,7 +62,10 @@ export function createMemoryPlatform(opts: MemoryPlatformOptions = {}): Platform
         (async () => {
           throw new PlatformError('ENOT_IMPLEMENTED', '内存平台不支持网络请求');
         }),
+      ...(opts.network?.downloadToFile ? { downloadToFile: opts.network.downloadToFile } : {}),
+      ...(opts.network?.cancelDownload ? { cancelDownload: opts.network.cancelDownload } : {}),
     },
     wallpapers: createMemoryWallpapers(fs),
+    ...(opts.updater ? { updater: opts.updater } : {}),
   };
 }

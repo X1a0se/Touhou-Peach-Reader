@@ -11,6 +11,8 @@ export interface LocalEditState {
   readonly lastEditedAt: string | null;
   readonly lastExportedAt: string | null;
   readonly lastImportedAt: string | null;
+  /** 最近一次整库导入包的 SHA-256 指纹（用于精确去重与原地替换感知） */
+  readonly lastImportedSha256?: string | null;
 }
 
 export const EMPTY_LOCAL_EDIT_STATE: LocalEditState = {
@@ -39,14 +41,22 @@ function normalizeIso(value: unknown): string | null {
   return parseTimestamp(trimmed) !== null ? trimmed : null;
 }
 
+function normalizeSha256(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim().toLowerCase();
+  return /^[0-9a-f]{64}$/.test(trimmed) ? trimmed : null;
+}
+
 /** 宽容解析本地持久化文件：缺失或损坏字段一律安全回退为 null。 */
 export function normalizeLocalEditState(value: unknown): LocalEditState {
   if (typeof value !== 'object' || value === null) return EMPTY_LOCAL_EDIT_STATE;
   const raw = value as Partial<Record<keyof LocalEditState, unknown>>;
+  const sha = normalizeSha256(raw.lastImportedSha256);
   return {
     lastEditedAt: normalizeIso(raw.lastEditedAt),
     lastExportedAt: normalizeIso(raw.lastExportedAt),
     lastImportedAt: normalizeIso(raw.lastImportedAt),
+    ...(sha !== null ? { lastImportedSha256: sha } : {}),
   };
 }
 
@@ -94,15 +104,21 @@ export function recordFullExport(state: LocalEditState, at: string): LocalEditSt
   };
 }
 
-/** 记录一次整库导入成功（覆盖本地书库后重置未导出警告标记）。 */
-export function recordFullImport(state: LocalEditState, at: string): LocalEditState {
+/** 记录一次整库导入成功（覆盖本地书库后重置未导出警告标记，并可选记录 SHA-256 指纹）。 */
+export function recordFullImport(
+  state: LocalEditState,
+  at: string,
+  sha256?: string | null,
+): LocalEditState {
   const atMs = parseTimestamp(at);
   if (atMs === null) return state;
   const editedMs = parseTimestamp(state.lastEditedAt);
   const nextIso = editedMs !== null && atMs < editedMs ? new Date(editedMs).toISOString() : at;
+  const normalizedSha = normalizeSha256(sha256) ?? normalizeSha256(state.lastImportedSha256);
   return {
     ...state,
     lastImportedAt: nextIso,
+    ...(normalizedSha !== null ? { lastImportedSha256: normalizedSha } : {}),
   };
 }
 

@@ -1,5 +1,6 @@
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { Outlet, useLocation } from 'react-router';
+import { AppUpdateProvider, useAppUpdate } from '../components/AppUpdateModal.js';
 import { BackButton } from '../components/BackButton.js';
 import { DatabaseUpdateProvider, useDatabaseUpdate } from '../components/DatabaseUpdateModal.js';
 import { LocalEditGuardModal } from '../components/LocalEditGuardModal.js';
@@ -70,6 +71,7 @@ function LayoutInner() {
   const favorites = useFavorites();
   const location = useLocation();
   const { settings, save } = useSettingsContext();
+  const appUpdate = useAppUpdate();
   const dbUpdate = useDatabaseUpdate();
   const { collapsed, toggle } = useSidebarCollapse();
   const reportedLoadingCount = useRouteLoadingCount();
@@ -193,6 +195,15 @@ function LayoutInner() {
 
             {/* Right: Reopen Update Chip & Theme Switcher (日间宣纸 / 夜间墨韵) */}
             <div className="flex shrink-0 items-center gap-2">
+              {appUpdate?.canReopen ? (
+                <button
+                  type="button"
+                  onClick={appUpdate.reopenModal}
+                  className="tpr-update-topbar-reopen"
+                >
+                  <span>{appUpdate.reopenLabel}</span>
+                </button>
+              ) : null}
               {dbUpdate?.canReopen ? (
                 <button
                   type="button"
@@ -302,9 +313,11 @@ function LayoutInner() {
 export function Layout() {
   return (
     <RouteLoadingProvider>
-      <DatabaseUpdateProvider>
-        <LayoutInner />
-      </DatabaseUpdateProvider>
+      <AppUpdateProvider>
+        <DatabaseUpdateProvider>
+          <LayoutInner />
+        </DatabaseUpdateProvider>
+      </AppUpdateProvider>
     </RouteLoadingProvider>
   );
 }
