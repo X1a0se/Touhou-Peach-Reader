@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "databaseId": null,
+  "name": "东方桃图吧大书库",
+  "version": "纯文字文章1220-2026-12-20-134157",
+  "tag": "v纯文字文章1220-2026-12-20-134157",
+  "publishedAt": "2026-12-20T05:42:05Z",
+  "minAppVersion": "0.3.7",
+  "asset": {
+    "name": "TouhouPeachReader-DB-2026-12-20-134157.tpr",
+    "url": "https://github.com/X1a0se/Touhou-Peach-Reader/releases/download/v%E7%BA%AF%E6%96%87%E5%AD%97%E6%96%87%E7%AB%A01220-2026-12-20-134157/TouhouPeachReader-DB-2026-12-20-134157.tpr",
+    "size": 50992700,
+    "sha256": null
+  }
+}
