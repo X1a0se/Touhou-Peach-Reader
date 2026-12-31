@@ -214,21 +214,47 @@ export function FavoritesProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const value: FavoritesContextValue = {
-    entries,
-    groups,
-    isFavorite: (kind, id) =>
+  const isFavorite = useCallback(
+    (kind: FavoriteKind, id: string) =>
       (kind === 'article' ? entries.articles : entries.series).some((entry) => entry.id === id),
-    groupsOf: (kind, id) => services.favorites.groupsOf(kind, id),
-    toggle,
-    remove,
-    createGroup,
-    renameGroup,
-    deleteGroup,
-    setItemGroups,
-    toggleItemGroup,
-    refresh,
-  };
+    [entries],
+  );
+
+  const groupsOf = useCallback(
+    (kind: FavoriteKind, id: string) => services.favorites.groupsOf(kind, id),
+    [services],
+  );
+
+  const value = useMemo<FavoritesContextValue>(
+    () => ({
+      entries,
+      groups,
+      isFavorite,
+      groupsOf,
+      toggle,
+      remove,
+      createGroup,
+      renameGroup,
+      deleteGroup,
+      setItemGroups,
+      toggleItemGroup,
+      refresh,
+    }),
+    [
+      entries,
+      groups,
+      isFavorite,
+      groupsOf,
+      toggle,
+      remove,
+      createGroup,
+      renameGroup,
+      deleteGroup,
+      setItemGroups,
+      toggleItemGroup,
+      refresh,
+    ],
+  );
 
   const promptDialog = promptTarget ? (
     <div className="tpr-dialog-backdrop z-[90]" role="presentation">

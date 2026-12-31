@@ -1,6 +1,15 @@
 import type { AppSettings, Services, SettingsPatch } from '@tpr/core';
 import { DEFAULT_READING_TYPOGRAPHY, DEFAULT_SETTINGS } from '@tpr/core';
-import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from 'react';
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useServices } from '../context.js';
 import { fontStack, READING_FONT_STACKS, syncFontFaces } from '../fonts/fonts.js';
 import { consumeLegacyReaderLayoutPrefs } from '../reading/readerPrefs.js';
@@ -110,22 +119,24 @@ export function SettingsProvider({
     applyReadingTypography(settings.reading, fontStack(settings.reading));
   }, [settings.reading, fontRevision]);
 
-  const save = async (patch: SettingsPatch): Promise<void> => {
-    const next = await services.settings.save(patch);
-    setSettings(next);
-  };
-
-  const syncFromService = (): void => {
-    setSettings(services.settings.get());
-  };
-
-  return (
-    <SettingsContext.Provider
-      value={{ settings, ready, readFailed, fontRevision, save, syncFromService }}
-    >
-      {children}
-    </SettingsContext.Provider>
+  const save = useCallback(
+    async (patch: SettingsPatch): Promise<void> => {
+      const next = await services.settings.save(patch);
+      setSettings(next);
+    },
+    [services],
   );
+
+  const syncFromService = useCallback((): void => {
+    setSettings(services.settings.get());
+  }, [services]);
+
+  const value = useMemo<SettingsState>(
+    () => ({ settings, ready, readFailed, fontRevision, save, syncFromService }),
+    [settings, ready, readFailed, fontRevision, save, syncFromService],
+  );
+
+  return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>;
 }
 
 export function useSettingsContext(): SettingsState {

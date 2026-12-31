@@ -121,19 +121,37 @@ export function ReadingProvider({ children }: { children: ReactNode }) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: version 用于在阅读记录变更后重算
   const history = useMemo(() => services.reading.history(snapshot), [services, snapshot, version]);
 
-  const value: ReadingContextValue = {
-    ready,
-    history,
-    article: (id) => services.reading.article(id),
-    series: (id) => services.reading.series(id),
-    visit,
-    recordProgress,
-    removeHistory,
-    removeHistoryMany,
-    clearHistory,
-    flush,
-    refresh,
-  };
+  const article = useCallback((id: string) => services.reading.article(id), [services]);
+  const series = useCallback((id: string) => services.reading.series(id), [services]);
+
+  const value = useMemo<ReadingContextValue>(
+    () => ({
+      ready,
+      history,
+      article,
+      series,
+      visit,
+      recordProgress,
+      removeHistory,
+      removeHistoryMany,
+      clearHistory,
+      flush,
+      refresh,
+    }),
+    [
+      ready,
+      history,
+      article,
+      series,
+      visit,
+      recordProgress,
+      removeHistory,
+      removeHistoryMany,
+      clearHistory,
+      flush,
+      refresh,
+    ],
+  );
 
   return <ReadingContext.Provider value={value}>{children}</ReadingContext.Provider>;
 }

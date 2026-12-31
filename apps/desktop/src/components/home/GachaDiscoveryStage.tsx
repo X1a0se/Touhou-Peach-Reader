@@ -9,7 +9,7 @@ import {
   tenPull,
 } from '@tpr/core';
 import type { ArticleMeta } from '@tpr/schema';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useBlocklist } from '../../blocklist/BlocklistProvider.js';
 import { useServices } from '../../context.js';
@@ -31,8 +31,30 @@ import {
 import { R18Summary } from '../work/R18Summary.js';
 import { WorkStatusBadge } from '../work/WorkStatusBadge.js';
 
-type PoolFilter = 'all' | 'oneshot' | 'series';
-type ReadingPoolFilter = 'all' | 'exclude-done' | 'unread';
+export type PoolFilter = 'all' | 'oneshot' | 'series';
+export type ReadingPoolFilter = 'all' | 'exclude-done' | 'unread';
+
+/**
+ * 计算当前抽卡池的稳定签名：仅在数据库、筛选条件或卡池文章集合真正变化时改变，
+ * 避免上层 Provider 无关重渲染（或屏蔽集合空重建）误把十连结果重置回单抽框。
+ */
+export function buildGachaPoolSignature(params: {
+  databaseId: string;
+  poolFilter: PoolFilter;
+  readingFilter: ReadingPoolFilter;
+  showR18: boolean;
+  displayMode: string;
+  articleIds: readonly string[];
+}): string {
+  return [
+    params.databaseId,
+    params.poolFilter,
+    params.readingFilter,
+    params.showR18 ? '1' : '0',
+    params.displayMode,
+    params.articleIds.join('\u0000'),
+  ].join('\u0001');
+}
 
 export interface GachaDiscoveryStageProps {
   snapshot: DBSnapshot;
@@ -61,6 +83,9 @@ export function GachaDiscoveryStage({ snapshot }: GachaDiscoveryStageProps) {
   const isR18Overridden = r18Override !== null && r18Override !== settings.showR18;
   const displayMode = settings.blockedDisplayMode;
 
+  const readingHistoryForFilter = readingFilter === 'all' ? null : reading.history;
+  const readingArticle = reading.article;
+
   const filteredSnapshot = useMemo<DBSnapshot>(() => {
     const base =
       displayMode === 'hide'
@@ -78,16 +103,46 @@ export function GachaDiscoveryStage({ snapshot }: GachaDiscoveryStageProps) {
               : Boolean(article.seriesId) || article.type === 'series-entry',
           );
     const filtered =
-      readingFilter === 'all'
+      readingFilter === 'all' || readingHistoryForFilter === null
         ? byPool
         : byPool.filter((article) => {
-            const mark = reading.article(article.id);
+            const mark = readingArticle(article.id);
             const pct = mark ? Math.round(mark.progress * 100) : 0;
             if (readingFilter === 'unread') return pct === 0;
             return pct < 99;
           });
     return { ...snapshot, articles: filtered };
-  }, [snapshot, poolFilter, readingFilter, reading, blocklist.idSet, showR18, displayMode]);
+  }, [
+    snapshot,
+    poolFilter,
+    readingFilter,
+    readingHistoryForFilter,
+    readingArticle,
+    blocklist.idSet,
+    showR18,
+    displayMode,
+  ]);
+
+  const poolSignature = useMemo(
+    () =>
+      buildGachaPoolSignature({
+        databaseId: snapshot.manifest.databaseId,
+        poolFilter,
+        readingFilter,
+        showR18,
+        displayMode,
+        articleIds: filteredSnapshot.articles.map((article) => article.id),
+      }),
+    [
+      snapshot.manifest.databaseId,
+      poolFilter,
+      readingFilter,
+      showR18,
+      displayMode,
+      filteredSnapshot.articles,
+    ],
+  );
+  const prevPoolSignatureRef = useRef(poolSignature);
 
   const toggleTempExpand = (articleId: string) => {
     setTempExpandedIds((prev) => {
@@ -106,13 +161,15 @@ export function GachaDiscoveryStage({ snapshot }: GachaDiscoveryStageProps) {
   const [drawCount, setDrawCount] = useState(() => (filteredSnapshot.articles.length > 0 ? 1 : 0));
   const [drawKey, setDrawKey] = useState(0);
 
-  // 切换数据库或筛选条件时刷新当前展示
+  // 仅在数据库或筛选结果真正变化时刷新当前展示，避免上层无关重渲染打断十连结果或首屏二次闪切
   useEffect(() => {
+    if (prevPoolSignatureRef.current === poolSignature) return;
+    prevPoolSignatureRef.current = poolSignature;
     setMode('single');
     setSinglePick(randomOne(filteredSnapshot));
     setTenResult(null);
     setDrawKey((value) => value + 1);
-  }, [filteredSnapshot]);
+  }, [poolSignature, filteredSnapshot]);
 
   const handleSingleDraw = () => {
     const picked = randomOne(filteredSnapshot);

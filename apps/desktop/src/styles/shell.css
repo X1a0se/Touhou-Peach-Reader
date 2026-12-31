@@ -730,6 +730,21 @@
   animation-delay: calc(var(--stagger-i, 0) * 40ms);
 }
 
+[data-reduce-motion="true"] .tpr-gacha-reveal,
+[data-motion="reduced"] .tpr-gacha-reveal {
+  animation: none;
+  opacity: 1;
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tpr-gacha-reveal {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+}
+
 /* Responsive grids for 1024px & narrow windows */
 .tpr-gacha-ten-grid {
   display: grid;
