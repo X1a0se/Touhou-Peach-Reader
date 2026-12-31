@@ -1,22 +1,22 @@
 {
   "schemaVersion": 1,
-  "version": "0.3.7",
-  "tag": "v0.3.7",
-  "publishedAt": "2026-12-30T13:47:40Z",
-  "releaseUrl": "https://github.com/X1a0se/Touhou-Peach-Reader/releases/tag/v0.3.7",
-  "notes": "# 东方桃图吧大书库 v0.3.7 更新说明\n\n本次 `v0.3.7` 带来**程序与数据库双轨更新机制重构**，同时全面升级了**多库合并核心引擎与标签/作者别名智能归并**。\n\n---\n\n## 核心新增与修复\n\n### 1. 程序与数据库双轨更新机制\n- **双轨解耦清单**：程序更新与 `.tpr` 数据库更新拆分为独立轨道（`updates/app.json` 与 `updates/db.json`），客户端与数据库可各自独立发版、检测与升级，互不阻塞。\n- **应用内更新弹窗**：新增桌面端应用更新弹窗，支持检测新版本、查看更新说明、流式下载进度、SHA256 完整性校验，以及安装版拉起安装器 / 便携版安全自替换重启。\n- **下载安全与数据库更新增强**：加强远端下载 URL 校验与 SSRF 防护，优化数据库更新弹窗状态流与工作区导入流程。\n\n### 2. 标签与作者别名智能归并\n- **无损并集与空字段互补**：同 ID 或跨 ID 的标签/作者合并时，无论时间戳缺失或对方无别名，均自动无损取别名并集并互补空字段（`notes` / `sourceUrl`）；双边非空异值 `notes` 仍进入冲突裁决，不悄悄覆盖。\n- **跨 ID 别名自动归结**：无别名主名唯一命中同分类另一实体别名时自动归结到规范实体；同时命中多个别名时保留原样并写入警告，避免误合并。\n\n### 3. 多库合并防误判与连载追更\n- **文章分级判重**：区分「非空正文一致（默认跳过）」「同名同作者异文（不默认跳过）」与「仅同 `sourceUrl`（不误判）」，修复全新多章系列共用同一贴吧原贴链接、不同系列《序章》撞名、以及纯空白正文纯图贴被误判跳过的问题。\n- **异 ID 同名系列连载追更**：跳过重复系列壳子与旧章节后，新章节自动按序追更并入本地已有系列，同时保留两侧各自新增章节并合并精选推荐。\n\n### 4. 合并引擎健壮性与桌面端预览体验\n- **消除幽灵差异与坏包容错**：归一化空数组 `[]` 与 `undefined`，忽略仅 `CRLF` / `LF` 换行符差异导致的伪正文冲突；面对缺失 `.md` 正文的坏包时优雅容错。\n- **统计与预览增强**：冲突裁决选择「采用对方」时声明式重算 `updated` 统计；桌面端合并预览新增作者疑似重复原因标签与图片冲突本地体积展示。\n\n---\n\n## 下载与升级指引\n\n| 文件 | 适用场景 | SHA256 校验和 |\n| :--- | :--- | :--- |\n| `TouhouPeachReader-0.3.7-portable.exe` | **绿色免安装便携版**（推荐）：下载后直接双击运行，升级时覆盖旧 `.exe` 即可，不会影响本地书库与阅读进度。 | `3ED84E8B268FD716EA25B829B6A0ADAF2D9B1A8E5210F14039557B1C9DB33FE5` |\n| `TouhouPeachReader-0.3.7-x64-setup.exe` | **Windows 安装包**：提供开始菜单快捷方式与标准安装体验，老版本用户直接覆盖安装即可。 | `57D2B54AE1CEA45A942556846CCE14FBDF443E58994E49918029766672C5E9D9` |\n| `SHA256SUMS.txt` | **校验文件**：包含本版本客户端安装包的 SHA256 校验和，用于核对文件完整性。 | — |\n\n> **提示**：自 `v0.3.7` 起客户端采用程序与数据库双轨发布；已有书库、收藏、阅读进度与本地设置均自动保留。完整历史记录见仓库内 `CHANGELOG.md`。\n\n---\n\n<details>\n<summary>查看历史版本更新摘要（v0.3.6 / v0.3.3）</summary>\n\n### 东方桃图吧大书库 v0.3.6（含 v0.3.5 – v0.3.6 累计更新）\n- **首页与「随便看看」精修**：双层紧凑抽卡设置条（单抽/十连 + 实时卡池计数 + 篇幅/阅读状态/R18/屏蔽标签过滤）、等宽续读操作栏与书尾清册概览。\n- **全文搜索与文章库升级**：新增 `-#` 排除标签语法、自定义快捷标签、搜索历史与撤销清空、字数区间筛选/排序及文章库筛选状态记忆。\n- **阅读器与个人书房扩展**：升级 Markdown 渲染、新增文内查找、阅读批注笔记、R18 与屏蔽标签全局过滤（占位折叠/彻底隐藏）、收藏夹自定义分组与个人数据一键备份迁移。\n- **内置编辑器与书库维护**：双行紧凑顶栏、可折叠列表栏、长文正文折叠、章节/鸣谢拖拽排序、`.md`/`.docx` 批量导入（含内嵌图片提取与按章拆分）、批量编辑/删除、孤儿图片清洗与重复作者合并。\n- **数据库导入与合并安全护栏**：本地未导出编辑防覆盖拦截确认、合并去重跳过与冲突条目逐行文本 Diff 对比视图。\n- **全站页头精简与首屏视觉统一**：精简各功能页顶部冗余眉标与静态说明，统一主标题字号与首屏留白。\n\n### 东方桃图吧大书库 v0.3.3\n- **五态数据库更新弹窗**：以实色纸面五态模态弹窗取代旧版顶部更新横幅，支持版本说明、实时进度与失败重试。\n- **全局右侧滑出任务进度抽屉**：导入 / 合并 / 导出 / 下载任务不阻断左侧主界面操作，支持一键收起与完成回执 Toast 自动避让。\n- **导出 / 导入与合并体验升级**：重构导出页布局与冲突确认弹窗，保持原子事务与异常自动回滚保障。\n\n</details>",
+  "version": "0.3.8",
+  "tag": "v0.3.8",
+  "publishedAt": "2026-12-31T18:00:57Z",
+  "releaseUrl": "https://github.com/X1a0se/Touhou-Peach-Reader/releases/tag/v0.3.8",
+  "notes": "## 东方桃图吧大书库 v0.3.8\n\n### 修复（Fixed）\n- **首页「随便看看」十连抽展示稳定性**：\n  - 为抽卡池引入稳定签名（`buildGachaPoolSignature`），仅在数据库、筛选条件、R18 开关、屏蔽模式或卡池文章集合真正变化时重置展示，修复上层 Provider 无关重渲染误将十连抽网格重置回单抽框或触发首屏二次闪切的问题。\n  - 对 `FavoritesProvider`、`ReadingProvider`、`SettingsProvider` 的 Context 值与回调进行 memo 化，减少无关重渲染对子组件状态的干扰。\n  - 完善减少动效（`prefers-reduced-motion` / `data-reduce-motion` / `data-motion=\"reduced\"`）场景下抽卡卡片入场动画的降级显示，避免卡片在关闭动效时保持透明不可见。\n\n### 安装与升级说明\n- **安装版（推荐）**：`TouhouPeachReader-0.3.8-x64-setup.exe`（Windows x64 标准安装程序，直接覆盖升级即可，不丢失本地书库与收藏）\n- **免安装版（便携版）**：`TouhouPeachReader-0.3.8-portable.exe`（Windows x64 单文件免安装版，下载后双击即可运行）\n- 已安装 `v0.3.7` 及以上版本的用户，也可在软件内「设置 → 检查更新」直接一键升级。",
   "assets": {
     "portable": {
-      "name": "TouhouPeachReader-0.3.7-portable.exe",
-      "url": "https://github.com/X1a0se/Touhou-Peach-Reader/releases/download/v0.3.7/TouhouPeachReader-0.3.7-portable.exe",
-      "size": 6281728,
-      "sha256": "3ed84e8b268fd716ea25b829b6a0adaf2d9b1a8e5210f14039557b1c9db33fe5"
+      "name": "TouhouPeachReader-0.3.8-portable.exe",
+      "url": "https://github.com/X1a0se/Touhou-Peach-Reader/releases/download/v0.3.8/TouhouPeachReader-0.3.8-portable.exe",
+      "size": 6282240,
+      "sha256": "cfab16e627fd4402e6314ae3abcdd3f1dd604b2eaec0e967e4cd0856f6150d22"
     },
     "setup": {
-      "name": "TouhouPeachReader-0.3.7-x64-setup.exe",
-      "url": "https://github.com/X1a0se/Touhou-Peach-Reader/releases/download/v0.3.7/TouhouPeachReader-0.3.7-x64-setup.exe",
-      "size": 2963561,
-      "sha256": "57d2b54ae1cea45a942556846cce14fbdf443e58994e49918029766672c5e9d9"
+      "name": "TouhouPeachReader-0.3.8-x64-setup.exe",
+      "url": "https://github.com/X1a0se/Touhou-Peach-Reader/releases/download/v0.3.8/TouhouPeachReader-0.3.8-x64-setup.exe",
+      "size": 2963847,
+      "sha256": "972c44abd708ab8545b7d73be9c0cf7fef149bc6b63402672c5626ff3918678a"
     }
   }
 }
