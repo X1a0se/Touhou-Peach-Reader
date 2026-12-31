@@ -2,6 +2,16 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/) 规范记录重要版本变更。
 
+## [0.3.9] - 2027-01-01
+
+### 性能优化（Performance）
+- **阅读器与 Markdown 渲染加速**：`Markdown` 组件引入 `React.memo` 与行内 token 预解析缓存，大幅降低长文阅读时的重渲染开销；文章阅读页对滚动同步与批注悬停检测使用 `requestAnimationFrame` 节流，并对回调与派生状态全面 memo 化。
+- **启动与数据库加载提速**：SQLite 元数据表改为并行查询以减少冷启动串行 IPC 往返；`createLibrary` 缓存 `snapshot` 并在元数据编辑时仅对新增文章补正文空行，消除全库冗余查询；`useLibrary` 返回值 memo 化以减少无关重渲染。
+- **搜索建索引与全局搜索防卡顿**：`buildSearchIndex` 引入约 12ms 时间片切分并让出主线程，避免批量建索引阻塞界面帧率；顶栏 `GlobalSearch` 延后至首次打开下拉框时再构建全库检索串与热门标签。
+- **大书库列表渲染优化**：文章库卡片与列表行启用 `React.memo` 并收窄阅读进度依赖；编辑器文章列表改用分批渲染，避免大书库下一次性挂载过多 DOM 节点。
+
+---
+
 ## [0.3.8] - 2027-01-01
 
 ### 修复（Fixed）
