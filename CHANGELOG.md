@@ -2,6 +2,16 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/) 规范记录重要版本变更。
 
+## [0.3.8] - 2027-01-01
+
+### 修复（Fixed）
+- **首页「随便看看」十连抽展示稳定性**：
+  - 为抽卡池引入稳定签名（`buildGachaPoolSignature`），仅在数据库、筛选条件、R18 开关、屏蔽模式或卡池文章集合真正变化时重置展示，修复上层 Provider 无关重渲染误将十连抽网格重置回单抽框或触发首屏二次闪切的问题。
+  - 对 `FavoritesProvider`、`ReadingProvider`、`SettingsProvider` 的 Context 值与回调进行 memo 化，避免无关重渲染级联影响子组件状态。
+  - 完善减少动效（`prefers-reduced-motion` / `data-reduce-motion` / `data-motion="reduced"`）场景下抽卡卡片入场动画的降级显示，避免卡片在关闭动效时保持透明不可见。
+
+---
+
 ## [0.3.7] - 2026-12-30
 
 ### 新增（Added）
