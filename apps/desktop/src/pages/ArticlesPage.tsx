@@ -15,7 +15,7 @@ import {
   type WorkBlockStatus,
 } from '@tpr/core';
 import type { ArticleMeta } from '@tpr/schema';
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { useBlocklist } from '../blocklist/BlocklistProvider.js';
 import { DelayedSkeleton } from '../components/motion/PaperSkeletons.js';
@@ -84,7 +84,7 @@ function articleStatusKind(
   return series?.status === 'completed' ? 'completed' : 'ongoing';
 }
 
-function LibraryArticleCard({
+const LibraryArticleCard = memo(function LibraryArticleCard({
   article,
   position,
   snapshot,
@@ -215,9 +215,9 @@ function LibraryArticleCard({
       </div>
     </article>
   );
-}
+});
 
-function LibraryArticleListRow({
+const LibraryArticleListRow = memo(function LibraryArticleListRow({
   article,
   position,
   snapshot,
@@ -304,7 +304,7 @@ function LibraryArticleListRow({
       </div>
     </article>
   );
-}
+});
 
 function LibrarySeriesGroup({
   row,
@@ -574,6 +574,11 @@ export function ArticlesPage() {
     };
   }, [snapshot]);
 
+  const readingArticle = reading.article;
+  const readingHistoryForFilter =
+    progressFilter !== 'all' || sortMode === 'recent' ? reading.history : null;
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: readingHistoryForFilter 仅在按阅读进度筛选或最近阅读排序时触发重算
   const candidates = useMemo(() => {
     if (!snapshot) return [];
     const needle = query.trim().toLowerCase();
@@ -594,7 +599,7 @@ export function ArticlesPage() {
       })
       .filter((article) => {
         if (progressFilter === 'all') return true;
-        const mark = reading.article(article.id);
+        const mark = readingArticle(article.id);
         const pct = mark ? Math.round(mark.progress * 100) : 0;
         if (progressFilter === 'unread') return pct === 0;
         if (progressFilter === 'done') return pct >= 99;
@@ -619,8 +624,8 @@ export function ArticlesPage() {
     return filtered.slice().sort((a, b) => {
       if (sortMode === 'title-asc') return a.title.localeCompare(b.title, 'zh-CN');
       if (sortMode === 'recent') {
-        const ra = reading.article(a.id)?.lastReadAt ?? '';
-        const rb = reading.article(b.id)?.lastReadAt ?? '';
+        const ra = readingArticle(a.id)?.lastReadAt ?? '';
+        const rb = readingArticle(b.id)?.lastReadAt ?? '';
         if (ra !== rb) return ra < rb ? 1 : -1;
       }
       return a.updatedAt < b.updatedAt
@@ -629,7 +634,16 @@ export function ArticlesPage() {
           ? -1
           : a.id.localeCompare(b.id);
     });
-  }, [snapshot, query, statusFilter, progressFilter, onlyTranslated, sortMode, reading]);
+  }, [
+    snapshot,
+    query,
+    statusFilter,
+    progressFilter,
+    onlyTranslated,
+    sortMode,
+    readingArticle,
+    readingHistoryForFilter,
+  ]);
 
   const partitioned = useMemo(() => {
     if (!snapshot) {

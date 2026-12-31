@@ -103,8 +103,6 @@ interface SelectionPopoverState {
 interface HoveredBlockState {
   blockIndex: number;
   top: number;
-  excerpt: string;
-  progress: number;
 }
 
 function findBlockElement(node: Node | null, root: HTMLElement): HTMLElement | null {
@@ -214,6 +212,8 @@ export function ArticlePage() {
   const prevScrollTopRef = useRef(0);
   const overlayOpenRef = useRef(false);
   const toastTimerRef = useRef<number | null>(null);
+  const hoveredBlockElRef = useRef<HTMLElement | null>(null);
+  const hoverRafRef = useRef<number>(0);
 
   overlayOpenRef.current = tocOpen || typoOpen || notesOpen || findOpen || focusMode;
 
@@ -230,6 +230,7 @@ export function ArticlePage() {
     return () => {
       if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
       if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+      if (hoverRafRef.current !== 0) cancelAnimationFrame(hoverRafRef.current);
     };
   }, []);
 
@@ -239,10 +240,14 @@ export function ArticlePage() {
   );
 
   const loaded = services.library.current();
-  const view =
-    snapshot && loaded
-      ? getArticleView(snapshot, id, { dir: loaded.dir, join: services.platform.paths.join })
-      : null;
+  const loadedDir = loaded?.dir;
+  const view = useMemo(
+    () =>
+      snapshot && loadedDir !== undefined
+        ? getArticleView(snapshot, id, { dir: loadedDir, join: services.platform.paths.join })
+        : null,
+    [snapshot, loadedDir, id, services.platform.paths.join],
+  );
   const hasView = view !== null;
   const seriesId = view?.series?.id ?? null;
   const seriesIndex = view?.series?.index ?? null;
@@ -577,6 +582,7 @@ export function ArticlePage() {
     setTocOpen(false);
     setNotesOpen(false);
     setSelectionPop(null);
+    hoveredBlockElRef.current = null;
     setHoveredBlock(null);
     setFindOpen(false);
     setFindQuery('');
@@ -704,19 +710,15 @@ export function ArticlePage() {
     const container = scrollRef.current;
     if (!container) return;
     let frame = 0;
-    const record = () => {
+    const syncScroll = () => {
       frame = 0;
-      recordProgress(id, lastProgressRef.current, lastScrollRef.current);
-      setLivePct(Math.round(lastProgressRef.current * 100));
-    };
-    const onScroll = () => {
       const scrollTop = container.scrollTop;
       const delta = scrollTop - prevScrollTopRef.current;
       prevScrollTopRef.current = scrollTop;
       if (scrollTop > 140 && delta > 10 && !overlayOpenRef.current) {
-        setTopbarHidden(true);
+        setTopbarHidden((prev) => (prev ? prev : true));
       } else if (delta < -6 || scrollTop <= 80) {
-        setTopbarHidden(false);
+        setTopbarHidden((prev) => (prev ? false : prev));
       }
       const element = bodyRef.current;
       if (!element) return;
@@ -724,7 +726,12 @@ export function ArticlePage() {
       const progress = readingProgress(scrollTop, range.top, range.height, container.clientHeight);
       lastProgressRef.current = progress;
       lastScrollRef.current = scrollTop;
-      if (frame === 0) frame = requestAnimationFrame(record);
+      recordProgress(id, progress, scrollTop);
+      const nextPct = Math.round(progress * 100);
+      setLivePct((prev) => (prev === nextPct ? prev : nextPct));
+    };
+    const onScroll = () => {
+      if (frame === 0) frame = requestAnimationFrame(syncScroll);
     };
     const saveNow = () => {
       recordProgress(id, lastProgressRef.current, lastScrollRef.current);
@@ -821,27 +828,56 @@ export function ArticlePage() {
     });
   }, [progressForBlockElement]);
 
-  const handleProseMouseMove = useCallback(
-    (event: React.MouseEvent<HTMLDivElement>) => {
-      const bodyEl = bodyRef.current;
-      const articleEl = articleRef.current;
-      if (!bodyEl || !articleEl) return;
-      const blockEl = findBlockElement(event.target as Node | null, bodyEl);
-      if (!blockEl) return;
-      const rawIdx = blockEl.dataset.blockIndex;
-      const blockIndex = rawIdx !== undefined ? Number.parseInt(rawIdx, 10) : Number.NaN;
-      if (!Number.isFinite(blockIndex)) return;
+  const handleProseMouseMove = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+    const bodyEl = bodyRef.current;
+    const articleEl = articleRef.current;
+    if (!bodyEl || !articleEl) return;
+    const blockEl = findBlockElement(event.target as Node | null, bodyEl);
+    if (!blockEl || blockEl === hoveredBlockElRef.current) return;
+    const rawIdx = blockEl.dataset.blockIndex;
+    const blockIndex = rawIdx !== undefined ? Number.parseInt(rawIdx, 10) : Number.NaN;
+    if (!Number.isFinite(blockIndex)) return;
+    hoveredBlockElRef.current = blockEl;
+    if (hoverRafRef.current !== 0) cancelAnimationFrame(hoverRafRef.current);
+    hoverRafRef.current = requestAnimationFrame(() => {
+      hoverRafRef.current = 0;
+      const currentArticleEl = articleRef.current;
+      if (!currentArticleEl || !blockEl.isConnected) return;
       const top = Math.max(
         16,
-        blockEl.getBoundingClientRect().top - articleEl.getBoundingClientRect().top,
+        blockEl.getBoundingClientRect().top - currentArticleEl.getBoundingClientRect().top,
       );
-      const excerpt = (blockEl.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 140);
-      const progress = progressForBlockElement(blockEl);
       setHoveredBlock((prev) =>
         prev && prev.blockIndex === blockIndex && Math.abs(prev.top - top) < 2
           ? prev
-          : { blockIndex, top, excerpt, progress },
+          : { blockIndex, top },
       );
+    });
+  }, []);
+
+  const handleProseMouseLeave = useCallback(() => {
+    hoveredBlockElRef.current = null;
+    if (hoverRafRef.current !== 0) {
+      cancelAnimationFrame(hoverRafRef.current);
+      hoverRafRef.current = 0;
+    }
+    setHoveredBlock(null);
+  }, []);
+
+  const resolveAnchorForBlock = useCallback(
+    (blockIndex: number): AnchorSelection => {
+      const blockEl = bodyRef.current?.querySelector<HTMLElement>(
+        `[data-block-index="${blockIndex}"]`,
+      );
+      const excerpt = (blockEl?.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 140);
+      const progress = blockEl ? progressForBlockElement(blockEl) : lastProgressRef.current;
+      return {
+        blockIndex,
+        selection: null,
+        excerpt,
+        progress,
+        source: 'click',
+      };
     },
     [progressForBlockElement],
   );
@@ -1020,12 +1056,56 @@ export function ArticlePage() {
     navigate,
   ]);
 
-  const openExternal = (url: string) => {
-    setActionError(null);
-    void services.platform.opener.openExternal(url).catch((cause: unknown) => {
-      setActionError(cause instanceof Error ? cause.message : String(cause));
-    });
-  };
+  const openExternal = useCallback(
+    (url: string) => {
+      setActionError(null);
+      void services.platform.opener.openExternal(url).catch((cause: unknown) => {
+        setActionError(cause instanceof Error ? cause.message : String(cause));
+      });
+    },
+    [services.platform.opener],
+  );
+
+  const toUrl = useCallback(
+    (image: ImageRef) => (loadedDir ? imageSource(services.platform, loadedDir, image) : ''),
+    [loadedDir, services.platform],
+  );
+
+  const annotatedBlockIndices = useMemo(() => {
+    const indices = new Set<number>();
+    for (const entry of articleAnnotations) {
+      if (entry.blockIndex !== null) indices.add(entry.blockIndex);
+    }
+    return indices;
+  }, [articleAnnotations]);
+
+  const lightboxById = useMemo(() => {
+    const map = new Map<string, { image: ImageRef; index: number }>();
+    for (let i = 0; i < lightboxImages.length; i++) {
+      const image = lightboxImages[i];
+      if (image) map.set(image.id, { image, index: i });
+    }
+    return map;
+  }, [lightboxImages]);
+
+  const resolveMarkdownImage = useCallback(
+    (imageId: string): ResolvedMarkdownImage | null => {
+      const found = lightboxById.get(imageId)?.image;
+      if (!found) return null;
+      const src = toUrl(found);
+      if (!src) return null;
+      return { src, caption: found.caption ?? undefined };
+    },
+    [lightboxById, toUrl],
+  );
+
+  const handleMarkdownImageClick = useCallback(
+    (imageId: string, _resolved: ResolvedMarkdownImage, trigger: HTMLElement | null) => {
+      const entry = lightboxById.get(imageId);
+      if (entry) openLightbox(entry.index, trigger);
+    },
+    [lightboxById, openLightbox],
+  );
 
   const updateReading = (patch: Partial<typeof settings.reading>) => {
     void save({ reading: { ...settings.reading, ...patch } });
@@ -1100,8 +1180,6 @@ export function ArticlePage() {
     );
   }
 
-  const toUrl = (image: ImageRef) =>
-    loaded ? imageSource(services.platform, loaded.dir, image) : '';
   const coverUrl = view.cover ? toUrl(view.cover) : null;
   const r18 = snapshot ? hasR18PlotTag(snapshot, article.plotTagIds) : false;
   const isFav = favorites.isFavorite('article', article.id);
@@ -1135,32 +1213,10 @@ export function ArticlePage() {
   const currentLightboxImage =
     lightboxIndex !== null ? (lightboxImages[lightboxIndex] ?? null) : null;
 
-  const annotatedBlockIndices = new Set<number>();
-  for (const entry of articleAnnotations) {
-    if (entry.blockIndex !== null) annotatedBlockIndices.add(entry.blockIndex);
-  }
-
   const filteredAnnotations =
     notesFilter === 'all'
       ? articleAnnotations
       : articleAnnotations.filter((entry) => entry.kind === notesFilter);
-
-  const resolveMarkdownImage = (imageId: string): ResolvedMarkdownImage | null => {
-    const found = lightboxImages.find((img) => img.id === imageId);
-    if (!found) return null;
-    const src = toUrl(found);
-    if (!src) return null;
-    return { src, caption: found.caption ?? undefined };
-  };
-
-  const handleMarkdownImageClick = (
-    imageId: string,
-    _resolved: ResolvedMarkdownImage,
-    trigger: HTMLElement | null,
-  ) => {
-    const idx = lightboxImages.findIndex((img) => img.id === imageId);
-    if (idx >= 0) openLightbox(idx, trigger);
-  };
 
   const handleAddBookmark = async (override?: AnchorSelection) => {
     const anchor = override ?? (notesOpen ? anchorBlock : captureCurrentAnchor());
@@ -1980,7 +2036,7 @@ export function ArticlePage() {
             ref={articleRef}
             className="tpr-reader-article"
             aria-labelledby="chapter-title"
-            onMouseLeave={() => setHoveredBlock(null)}
+            onMouseLeave={handleProseMouseLeave}
           >
             {/* Paragraph Hover Gutter Quick Actions */}
             {hoveredBlock && !selectionPop ? (
@@ -1994,15 +2050,7 @@ export function ArticlePage() {
                   type="button"
                   title={`在第 ${hoveredBlock.blockIndex + 1} 段添加书签`}
                   aria-label={`在第 ${hoveredBlock.blockIndex + 1} 段添加书签`}
-                  onClick={() =>
-                    void handleAddBookmark({
-                      blockIndex: hoveredBlock.blockIndex,
-                      selection: null,
-                      excerpt: hoveredBlock.excerpt,
-                      progress: hoveredBlock.progress,
-                      source: 'click',
-                    })
-                  }
+                  onClick={() => void handleAddBookmark(resolveAnchorForBlock(hoveredBlock.blockIndex))}
                   className="tpr-para-gutter-btn"
                 >
                   <svg
@@ -2025,13 +2073,7 @@ export function ArticlePage() {
                   onClick={(event) =>
                     openNotes(
                       event.currentTarget,
-                      {
-                        blockIndex: hoveredBlock.blockIndex,
-                        selection: null,
-                        excerpt: hoveredBlock.excerpt,
-                        progress: hoveredBlock.progress,
-                        source: 'click',
-                      },
+                      resolveAnchorForBlock(hoveredBlock.blockIndex),
                       true,
                     )
                   }

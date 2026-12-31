@@ -27,6 +27,12 @@ export function GlobalSearch() {
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
+  // 下拉框未曾打开过时跳过全库检索串与热门标签预计算，避免启动或切库时阻塞主线程。
+  const [activated, setActivated] = useState(false);
+  const openDropdown = () => {
+    setActivated(true);
+    setOpen(true);
+  };
   const [r18Override, setR18Override] = useState<boolean | null>(null);
   const showR18 = r18Override ?? settings.showR18;
   const isR18Overridden = r18Override !== null && r18Override !== settings.showR18;
@@ -40,6 +46,7 @@ export function GlobalSearch() {
         event.preventDefault();
         inputRef.current?.focus();
         inputRef.current?.select();
+        setActivated(true);
         setOpen(true);
       } else if (event.key === 'Escape' && open) {
         setOpen(false);
@@ -63,16 +70,16 @@ export function GlobalSearch() {
   }, [open]);
 
   const visibleArticles = useMemo(() => {
-    if (!snapshot) return [];
+    if (!activated || !snapshot) return [];
     return filterArticles(snapshot, snapshot.articles, {
       blockedTagIds: blocklist.ids,
       hideR18: !showR18,
     });
-  }, [snapshot, blocklist.ids, showR18]);
+  }, [activated, snapshot, blocklist.ids, showR18]);
 
   // 统计当前书库高频角色标签与剧情标签（排除屏蔽标签与隐藏时的 R18 标签）
   const { popularCharTags, popularPlotTags } = useMemo(() => {
-    if (!snapshot) return { popularCharTags: [], popularPlotTags: [] };
+    if (!activated || !snapshot) return { popularCharTags: [], popularPlotTags: [] };
     const counts = new Map<string, number>();
     for (const article of visibleArticles) {
       for (const id of article.characterTagIds) counts.set(id, (counts.get(id) ?? 0) + 1);
@@ -91,10 +98,10 @@ export function GlobalSearch() {
       .sort((a, b) => (counts.get(b.id) ?? 0) - (counts.get(a.id) ?? 0))
       .slice(0, 7);
     return { popularCharTags: charList, popularPlotTags: plotList };
-  }, [snapshot, visibleArticles, blocklist.ids, showR18]);
+  }, [activated, snapshot, visibleArticles, blocklist.ids, showR18]);
 
   const visibleSeries = useMemo(() => {
-    if (!snapshot) return [];
+    if (!activated || !snapshot) return [];
     return snapshot.series.filter(
       (series) =>
         !evaluateWorkBlockStatus(series, snapshot, {
@@ -102,21 +109,21 @@ export function GlobalSearch() {
           hideR18: !showR18,
         }).blocked,
     );
-  }, [snapshot, blocklist.idSet, showR18]);
+  }, [activated, snapshot, blocklist.idSet, showR18]);
 
   // 预计算顶栏轻量检索串，避免每次按键对全库重复 resolveTags / formatCreators
   const searchableSeries = useMemo(() => {
-    if (!snapshot) return [];
+    if (!activated || !snapshot) return [];
     return visibleSeries.map((series) => {
       const tags = resolveTags(snapshot, [...series.characterTagIds, ...series.plotTagIds]);
       const creators = formatCreators(snapshot, series.authorIds, series.translatorIds);
       const haystack = [series.title, creators, ...tags.map((t) => t.name)].join(' ').toLowerCase();
       return { series, haystack };
     });
-  }, [snapshot, visibleSeries]);
+  }, [activated, snapshot, visibleSeries]);
 
   const searchableArticles = useMemo(() => {
-    if (!snapshot) return [];
+    if (!activated || !snapshot) return [];
     return visibleArticles.map((article) => {
       const tags = resolveTags(snapshot, [...article.characterTagIds, ...article.plotTagIds]);
       const creators = formatCreators(snapshot, article.authorIds, article.translatorIds);
@@ -125,11 +132,11 @@ export function GlobalSearch() {
         .toLowerCase();
       return { article, haystack };
     });
-  }, [snapshot, visibleArticles]);
+  }, [activated, snapshot, visibleArticles]);
 
   // 实时轻量匹配本地书库（同时覆盖系列与文章，遵循屏蔽标签与 R18 过滤）
   const { matchedSeries, matchedArticles } = useMemo(() => {
-    if (!snapshot) return { matchedSeries: [], matchedArticles: [] };
+    if (!activated || !snapshot) return { matchedSeries: [], matchedArticles: [] };
     const cleaned = query.trim().replace(/^-?#/, '').toLowerCase();
     if (!cleaned) {
       return {
@@ -152,7 +159,15 @@ export function GlobalSearch() {
       }
     }
     return { matchedSeries: seriesOut, matchedArticles: articlesOut };
-  }, [snapshot, visibleSeries, visibleArticles, searchableSeries, searchableArticles, query]);
+  }, [
+    activated,
+    snapshot,
+    visibleSeries,
+    visibleArticles,
+    searchableSeries,
+    searchableArticles,
+    query,
+  ]);
 
   const submitSearch = () => {
     const trimmed = query.trim();
@@ -191,9 +206,9 @@ export function GlobalSearch() {
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
-            setOpen(true);
+            openDropdown();
           }}
-          onFocus={() => setOpen(true)}
+          onFocus={openDropdown}
           onKeyDown={(event) => {
             if (event.key === 'Enter') {
               event.preventDefault();

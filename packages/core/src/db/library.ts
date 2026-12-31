@@ -160,6 +160,7 @@ export function createLibrary(platform: Platform, options?: LibraryOptions): Lib
   const now = options?.now ?? (() => new Date().toISOString());
   let loaded: LoadedDatabase | null = null;
   let revision = 0;
+  let cachedSnapshot: { loaded: LoadedDatabase; revision: number; value: DBSnapshot } | null = null;
   let writeQueue: Promise<void> = Promise.resolve();
   let editState: LocalEditState = EMPTY_LOCAL_EDIT_STATE;
   const editStateListeners = new Set<() => void>();
@@ -276,8 +277,10 @@ export function createLibrary(platform: Platform, options?: LibraryOptions): Lib
     const error = report.errors[0];
     if (error) throw new Error(`${error.code}: ${error.message}`);
 
-    // 正文独立存表：没有行的文章先补空行，编辑后删除的文章由差异事务清掉。
+    // 正文独立存表：仅对本次新增的文章补空行，避免每次元数据编辑都对全库文章串行执行 N 次 SQL 查询。
+    const existingArticleIds = new Set(current.db.articles.map((article) => article.id));
     for (const article of draft.articles) {
+      if (existingArticleIds.has(article.id)) continue;
       if (!(await current.contents.has(article.id))) await current.contents.write(article.id, '');
     }
     await saveDatabase(platform, current.dir, current.db, draft);
@@ -375,7 +378,22 @@ export function createLibrary(platform: Platform, options?: LibraryOptions): Lib
   return {
     current: () => loaded,
 
-    snapshot: () => (loaded ? toSnapshot(loaded.db) : null),
+    snapshot: () => {
+      if (!loaded) {
+        cachedSnapshot = null;
+        return null;
+      }
+      if (
+        cachedSnapshot !== null &&
+        cachedSnapshot.loaded === loaded &&
+        cachedSnapshot.revision === revision
+      ) {
+        return cachedSnapshot.value;
+      }
+      const value = toSnapshot(loaded.db);
+      cachedSnapshot = { loaded, revision, value };
+      return value;
+    },
 
     async restore(): Promise<DBSnapshot | null> {
       void cleanupStaleArtifacts(platform).catch(() => undefined);

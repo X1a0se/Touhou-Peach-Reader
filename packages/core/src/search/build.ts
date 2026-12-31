@@ -110,6 +110,9 @@ export async function buildSearchIndex(
   const total = snapshot.articles.length;
   let done = 0;
   let missingContent = 0;
+  // 按 ~12ms 时间片把分词与写入索引切开，避免单次批处理 200 篇长文阻塞 UI 渲染帧。
+  const SLICE_BUDGET_MS = 12;
+  const yieldToMain = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
   for (let offset = 0; offset < total; offset += chunk) {
     if (opts.signal?.aborted) break;
@@ -118,8 +121,12 @@ export async function buildSearchIndex(
     const bodies = await content.readMany(batch.map((article) => article.id));
     if (opts.signal?.aborted) break;
 
-    const batchDocs: SearchDoc[] = [];
-    for (const article of batch) {
+    let sliceDocs: SearchDoc[] = [];
+    let sliceStart = performance.now();
+    for (let i = 0; i < batch.length; i++) {
+      if (opts.signal?.aborted) break;
+      const article = batch[i];
+      if (!article) continue;
       const body = bodies.get(article.id);
       if (body === undefined) missingContent += 1;
 
@@ -128,7 +135,7 @@ export async function buildSearchIndex(
         .filter(Boolean);
       const virtual: string[] = [article.type === 'short' ? 'v:short' : 'v:series-entry'];
 
-      batchDocs.push({
+      sliceDocs.push({
         rid: `a:${article.id}`,
         kind: 'article',
         id: article.id,
@@ -148,13 +155,22 @@ export async function buildSearchIndex(
           tags: tokenizeZh([...tags, ...virtualLabels(virtual)].join(' ')),
         },
       });
+
+      if (i + 1 < batch.length && performance.now() - sliceStart >= SLICE_BUDGET_MS) {
+        engine.add(sliceDocs);
+        sliceDocs = [];
+        await yieldToMain();
+        if (opts.signal?.aborted) break;
+        sliceStart = performance.now();
+      }
     }
 
-    engine.add(batchDocs);
+    if (opts.signal?.aborted) break;
+    if (sliceDocs.length > 0) engine.add(sliceDocs);
     done += batch.length;
     opts.onProgress?.(done, total);
     if (done < total) {
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await yieldToMain();
     }
   }
 

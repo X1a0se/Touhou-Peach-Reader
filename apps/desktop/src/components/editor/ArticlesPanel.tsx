@@ -67,6 +67,8 @@ export interface ArticleDraftPayload {
   sourceUrl: string;
 }
 
+const LIST_PAGE_SIZE = 80;
+
 const EMPTY_ARTICLE_PAYLOAD: ArticleDraftPayload = {
   title: '',
   summary: '',
@@ -176,6 +178,7 @@ export function ArticlesPanel({
   const [draftsExpanded, setDraftsExpanded] = useState(false);
   const [listQuery, setListQuery] = useState('');
   const [seriesFilter, setSeriesFilter] = useState<string>('all');
+  const [visibleLimit, setVisibleLimit] = useState(LIST_PAGE_SIZE);
   const [draftNotice, setDraftNotice] = useState<string | null>(null);
   const [batchMode, setBatchMode] = useState(false);
   const [batchSelected, setBatchSelected] = useState<Set<string>>(new Set());
@@ -264,9 +267,13 @@ export function ArticlesPanel({
       batchRequest.articleIds[batchRequest.articleIds.length - 1] ?? null;
   }, [batchRequest, box]);
 
-  const baseArticles = visibleIds
-    ? snapshot.articles.filter((article) => visibleIds.has(article.id))
-    : snapshot.articles;
+  const baseArticles = useMemo(
+    () =>
+      visibleIds
+        ? snapshot.articles.filter((article) => visibleIds.has(article.id))
+        : snapshot.articles,
+    [snapshot.articles, visibleIds],
+  );
   const scopeFiltered = useMemo(() => {
     if (seriesFilter === 'all') return baseArticles;
     if (seriesFilter === 'short') return baseArticles.filter((article) => !article.seriesId);
@@ -281,18 +288,37 @@ export function ArticlesPanel({
     });
   }, [baseArticles, seriesFilter, snapshot.maps.series]);
 
-  const queryFiltered = filterByQuery(scopeFiltered, listQuery, (article) =>
-    joinSearchParts([
-      article.title,
-      article.summary,
-      article.seriesId ? snapshot.maps.series.get(article.seriesId)?.title : undefined,
-    ]),
+  const queryFiltered = useMemo(
+    () =>
+      filterByQuery(scopeFiltered, listQuery, (article) =>
+        joinSearchParts([
+          article.title,
+          article.summary,
+          article.seriesId ? snapshot.maps.series.get(article.seriesId)?.title : undefined,
+        ]),
+      ),
+    [scopeFiltered, listQuery, snapshot.maps.series],
   );
   // 选中特定系列时保留系列章节顺序，方便按序核对与批量编辑；其余情况按更新时间倒序
-  const visible =
-    seriesFilter !== 'all' && seriesFilter !== 'short'
-      ? queryFiltered
-      : sortByUpdatedAtDesc(queryFiltered);
+  const visible = useMemo(
+    () =>
+      seriesFilter !== 'all' && seriesFilter !== 'short'
+        ? queryFiltered
+        : sortByUpdatedAtDesc(queryFiltered),
+    [queryFiltered, seriesFilter],
+  );
+
+  // 切换筛选条件或搜索词时重置分批渲染上限，大书库下避免一次挂载数千个列表项 DOM。
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 筛选条件或搜索词变化时重置首屏渲染条数
+  useEffect(() => {
+    setVisibleLimit(LIST_PAGE_SIZE);
+  }, [listQuery, seriesFilter]);
+
+  const renderedArticles = useMemo(
+    () => visible.slice(0, visibleLimit),
+    [visible, visibleLimit],
+  );
+  const remainingArticles = visible.length - renderedArticles.length;
 
   const handleListRowClick = (article: ArticleMeta, event: MouseEvent<HTMLButtonElement>) => {
     const isRangeKey = event.shiftKey;
@@ -410,7 +436,11 @@ export function ArticlesPanel({
 
   useFocusJump(focus, (id) => {
     const target = snapshot.articles.find((article) => article.id === id);
-    if (target) openExisting(target);
+    if (target) {
+      const idx = visible.findIndex((article) => article.id === id);
+      if (idx >= visibleLimit) setVisibleLimit(idx + LIST_PAGE_SIZE);
+      openExisting(target);
+    }
   });
 
   const collapsedBar =
@@ -725,7 +755,8 @@ export function ArticlesPanel({
               当前筛选条件下无匹配文章。
             </div>
           ) : (
-            visible.map((article) => {
+            <>
+              {renderedArticles.map((article) => {
               const checked = batchSelected.has(article.id);
               const active = batchMode ? checked : editing?.id === article.id && !creating;
               const position = articleSeriesPosition(snapshot, article.id);
@@ -782,7 +813,17 @@ export function ArticlesPanel({
                   </span>
                 </button>
               );
-            })
+            })}
+              {remainingArticles > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setVisibleLimit((prev) => prev + LIST_PAGE_SIZE)}
+                  className="tpr-btn-ghost mt-1 min-h-[32px] w-full text-[12px]"
+                >
+                  加载更多文章（还有 {remainingArticles} 篇）
+                </button>
+              ) : null}
+            </>
           )}
         </div>
       </aside>

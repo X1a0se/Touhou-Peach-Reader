@@ -1,7 +1,9 @@
-import { Fragment, type ReactNode, useId, useMemo } from 'react';
+import { Fragment, memo, type ReactNode, useId, useMemo } from 'react';
 import { cn } from '../lib/cn.js';
 import {
   type InlineToken,
+  type MarkdownBlock,
+  type MarkdownFootnote,
   parseInlineTokens,
   parseMarkdownDocument,
   splitHighlightSegments,
@@ -222,8 +224,55 @@ function renderTokens(
   });
 }
 
-function renderInline(text: string, keyPrefix: string, ctx: RenderContext): ReactNode[] {
-  return renderTokens(parseInlineTokens(text), keyPrefix, ctx);
+type PreparsedBlock =
+  | { kind: 'heading'; level: number; tokens: InlineToken[] }
+  | { kind: 'code'; lang: string; text: string }
+  | { kind: 'quote'; lines: InlineToken[][] }
+  | { kind: 'list'; ordered: boolean; items: InlineToken[][] }
+  | { kind: 'rule' }
+  | { kind: 'image'; imageId: string; alt: string }
+  | { kind: 'paragraph'; lines: InlineToken[][] };
+
+interface PreparsedFootnote {
+  id: string;
+  number: number;
+  tokens: InlineToken[];
+}
+
+interface PreparsedDocument {
+  blocks: PreparsedBlock[];
+  footnotes: PreparsedFootnote[];
+  footnoteNumbers: ReadonlyMap<string, number>;
+}
+
+function preparseBlock(block: MarkdownBlock): PreparsedBlock {
+  switch (block.kind) {
+    case 'heading':
+      return { kind: 'heading', level: block.level, tokens: parseInlineTokens(block.text) };
+    case 'code':
+      return block;
+    case 'quote':
+      return { kind: 'quote', lines: block.lines.map((line) => parseInlineTokens(line)) };
+    case 'list':
+      return {
+        kind: 'list',
+        ordered: block.ordered,
+        items: block.items.map((item) => parseInlineTokens(item)),
+      };
+    case 'rule':
+    case 'image':
+      return block;
+    case 'paragraph':
+      return { kind: 'paragraph', lines: block.lines.map((line) => parseInlineTokens(line)) };
+  }
+}
+
+function preparseFootnote(fn: MarkdownFootnote): PreparsedFootnote {
+  return {
+    id: fn.id,
+    number: fn.number,
+    tokens: parseInlineTokens(fn.text),
+  };
 }
 
 const headingClass: Record<number, string> = {
@@ -238,8 +287,11 @@ const headingClass: Record<number, string> = {
 /**
  * 受控的 Markdown 渲染：绝不注入原始 HTML。
  * 支持标题/段落/列表/引用/代码/分割线/本地插图/脚注 + 粗斜体/粗体/斜体/删除线/注音/链接。
+ *
+ * 使用 React.memo 并在 useMemo 中一次性预解析全部行内 token，
+ * 避免父组件因滚动进度、顶栏显隐等局部状态重渲染时重复对全文执行正则解析。
  */
-export function Markdown({
+export const Markdown = memo(function Markdown({
   source,
   onLink,
   resolveImage,
@@ -251,10 +303,14 @@ export function Markdown({
   className,
 }: MarkdownProps) {
   const scopeId = useId();
-  const doc = useMemo(
-    () => parseMarkdownDocument(source, { singleLineBreakParagraphs }),
-    [source, singleLineBreakParagraphs],
-  );
+  const doc = useMemo<PreparsedDocument>(() => {
+    const parsed = parseMarkdownDocument(source, { singleLineBreakParagraphs });
+    return {
+      blocks: parsed.blocks.map(preparseBlock),
+      footnotes: parsed.footnotes.map(preparseFootnote),
+      footnoteNumbers: parsed.footnoteNumbers,
+    };
+  }, [source, singleLineBreakParagraphs]);
 
   const ctx: RenderContext = {
     scopeId,
@@ -282,7 +338,7 @@ export function Markdown({
                 data-block-index={blockIndexAttr}
                 className={cn(headingClass[block.level] ?? headingClass[6], annotatedClass)}
               >
-                {renderInline(block.text, key, ctx)}
+                {renderTokens(block.tokens, key, ctx)}
               </Tag>
             );
           }
@@ -309,11 +365,11 @@ export function Markdown({
                   annotatedClass,
                 )}
               >
-                {block.lines.map((line, lineIndex) => (
+                {block.lines.map((lineTokens, lineIndex) => (
                   // biome-ignore lint/suspicious/noArrayIndexKey: Markdown 静态引用行按渲染顺序定位
                   <Fragment key={`${key}-q${lineIndex}`}>
                     {lineIndex > 0 ? <br /> : null}
-                    {renderInline(line, `${key}-q${lineIndex}`, ctx)}
+                    {renderTokens(lineTokens, `${key}-q${lineIndex}`, ctx)}
                   </Fragment>
                 ))}
               </blockquote>
@@ -330,10 +386,10 @@ export function Markdown({
                   annotatedClass,
                 )}
               >
-                {block.items.map((item, itemIndex) => (
+                {block.items.map((itemTokens, itemIndex) => (
                   // biome-ignore lint/suspicious/noArrayIndexKey: Markdown 静态列表项按渲染顺序定位
                   <li key={`${key}-${itemIndex}`}>
-                    {renderInline(item, `${key}-${itemIndex}`, ctx)}
+                    {renderTokens(itemTokens, `${key}-${itemIndex}`, ctx)}
                   </li>
                 ))}
               </List>
@@ -353,11 +409,11 @@ export function Markdown({
                 data-block-index={blockIndexAttr}
                 className={annotatedClass || undefined}
               >
-                {block.lines.map((line, lineIndex) => (
+                {block.lines.map((lineTokens, lineIndex) => (
                   // biome-ignore lint/suspicious/noArrayIndexKey: Markdown 静态段落行按渲染顺序定位
                   <Fragment key={`${key}-${lineIndex}`}>
                     {lineIndex > 0 ? <br /> : null}
-                    {renderInline(line, `${key}-${lineIndex}`, ctx)}
+                    {renderTokens(lineTokens, `${key}-${lineIndex}`, ctx)}
                   </Fragment>
                 ))}
               </p>
@@ -373,7 +429,7 @@ export function Markdown({
               const refId = `${scopeId}-fnref-${fn.id}`;
               return (
                 <li key={fn.id} id={fnId} className="tpr-md-footnote-item">
-                  <span>{renderInline(fn.text, `fn-${fn.id}`, ctx)}</span>
+                  <span>{renderTokens(fn.tokens, `fn-${fn.id}`, ctx)}</span>
                   <a
                     href={`#${refId}`}
                     className="tpr-md-fn-back"
@@ -393,4 +449,4 @@ export function Markdown({
       ) : null}
     </div>
   );
-}
+});

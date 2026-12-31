@@ -8,7 +8,7 @@ import {
   suggestExportFileName,
 } from '@tpr/core';
 import type { Issue } from '@tpr/schema';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   downloadTprFile,
   onTauriDrop,
@@ -412,32 +412,60 @@ export function useLibrary(services: Services): LibraryState {
     setLocalEditState(services.library.localEditState());
   }, [services]);
 
-  return {
-    status,
-    snapshot,
-    busy,
-    localEditState,
-    hasUnexportedLocalEdits,
-    pendingOverwriteGuard,
-    progress: effectiveProgress,
-    receipt: receipts.current,
-    error,
-    warnings,
-    importBytes,
-    importDownloadedFile,
-    importPath,
-    exportAll,
-    exportSelection,
-    pickAndImport,
-    guardOverwrite,
-    dismissOverwriteGuard,
-    refresh,
-    publishReceipt,
-    dismissReceipt: dismiss,
-    reportProgress,
-    registerDropHandler,
-    dispatchDrop,
-  };
+  return useMemo<LibraryState>(
+    () => ({
+      status,
+      snapshot,
+      busy,
+      localEditState,
+      hasUnexportedLocalEdits,
+      pendingOverwriteGuard,
+      progress: effectiveProgress,
+      receipt: receipts.current,
+      error,
+      warnings,
+      importBytes,
+      importDownloadedFile,
+      importPath,
+      exportAll,
+      exportSelection,
+      pickAndImport,
+      guardOverwrite,
+      dismissOverwriteGuard,
+      refresh,
+      publishReceipt,
+      dismissReceipt: dismiss,
+      reportProgress,
+      registerDropHandler,
+      dispatchDrop,
+    }),
+    [
+      status,
+      snapshot,
+      busy,
+      localEditState,
+      hasUnexportedLocalEdits,
+      pendingOverwriteGuard,
+      effectiveProgress,
+      receipts.current,
+      error,
+      warnings,
+      importBytes,
+      importDownloadedFile,
+      importPath,
+      exportAll,
+      exportSelection,
+      pickAndImport,
+      guardOverwrite,
+      dismissOverwriteGuard,
+      refresh,
+      publishReceipt,
+      dismiss,
+      reportProgress,
+      registerDropHandler,
+      dispatchDrop,
+    ],
+  );
 }
 
 /** 桌面端原生拖拽 → 路径导入（Tauri 拦截了 HTML5 drop）。 */

@@ -124,14 +124,96 @@ export async function readSqliteFromFile(platform: Platform, dbPath: string): Pr
     ...(description !== undefined ? { description } : {}),
   };
 
-  const authorRows = await platform.sql.query(
-    dbPath,
-    'SELECT position, id, canonical_name, notes, source_url, updated_at FROM authors ORDER BY position',
-  );
-  const authorAliasRows = await platform.sql.query(
-    dbPath,
-    'SELECT author_id AS parent, alias AS value FROM author_aliases ORDER BY author_id, position',
-  );
+  // 元数据表之间无依赖，并行发出查询减少冷启动串行 IPC 往返。
+  const [
+    authorRows,
+    authorAliasRows,
+    tagRows,
+    tagAliasRows,
+    imageRows,
+    articleRows,
+    articleAuthorRows,
+    articleTagRows,
+    articleIllustrationRows,
+    seriesRows,
+    seriesArticleRows,
+    seriesAuthorRows,
+    seriesTagRows,
+    seriesIllustrationRows,
+    featuredRows,
+    recommendationRows,
+    creditRows,
+  ] = await Promise.all([
+    platform.sql.query(
+      dbPath,
+      'SELECT position, id, canonical_name, notes, source_url, updated_at FROM authors ORDER BY position',
+    ),
+    platform.sql.query(
+      dbPath,
+      'SELECT author_id AS parent, alias AS value FROM author_aliases ORDER BY author_id, position',
+    ),
+    platform.sql.query(
+      dbPath,
+      'SELECT position, id, category, name, aliases_present, updated_at FROM tags ORDER BY position',
+    ),
+    platform.sql.query(
+      dbPath,
+      'SELECT tag_id AS parent, alias AS value FROM tag_aliases ORDER BY tag_id, position',
+    ),
+    platform.sql.query(
+      dbPath,
+      'SELECT position, id, file, kind, caption, updated_at FROM images ORDER BY position',
+    ),
+    platform.sql.query(
+      dbPath,
+      'SELECT position, id, type, title, summary, series_id, cover_image_id, source_url, created_at, updated_at, illustration_ids_present FROM articles ORDER BY position',
+    ),
+    platform.sql.query(
+      dbPath,
+      'SELECT article_id AS parent, author_id AS id, role AS role FROM article_authors ORDER BY article_id, role, position',
+    ),
+    platform.sql.query(
+      dbPath,
+      'SELECT article_id AS parent, tag_id AS id, category AS category FROM article_tags ORDER BY article_id, category, position',
+    ),
+    platform.sql.query(
+      dbPath,
+      'SELECT article_id AS parent, image_id AS id FROM article_illustrations ORDER BY article_id, position',
+    ),
+    platform.sql.query(
+      dbPath,
+      'SELECT position, id, title, summary, status, cover_image_id, source_url, created_at, updated_at, illustration_ids_present, auto_fill_fields FROM series ORDER BY position',
+    ),
+    platform.sql.query(
+      dbPath,
+      'SELECT series_id AS parent, article_id AS value FROM series_articles ORDER BY series_id, position',
+    ),
+    platform.sql.query(
+      dbPath,
+      'SELECT series_id AS parent, author_id AS id, role AS role FROM series_authors ORDER BY series_id, role, position',
+    ),
+    platform.sql.query(
+      dbPath,
+      'SELECT series_id AS parent, tag_id AS id, category AS category FROM series_tags ORDER BY series_id, category, position',
+    ),
+    platform.sql.query(
+      dbPath,
+      'SELECT series_id AS parent, image_id AS id FROM series_illustrations ORDER BY series_id, position',
+    ),
+    platform.sql.query(
+      dbPath,
+      'SELECT position, target_type, target_id, updated_at FROM featured ORDER BY position',
+    ),
+    platform.sql.query(
+      dbPath,
+      'SELECT target_type, target_id, position, author, text FROM featured_recommendations ORDER BY target_type, target_id, position',
+    ),
+    platform.sql.query(
+      dbPath,
+      'SELECT position, name, role, link, note FROM credits ORDER BY position',
+    ),
+  ]);
+
   const authorAliases = groupText(
     authorAliasRows as unknown as { parent: string; value: string }[],
   );
@@ -150,14 +232,6 @@ export async function readSqliteFromFile(platform: Platform, dbPath: string): Pr
     };
   });
 
-  const tagRows = await platform.sql.query(
-    dbPath,
-    'SELECT position, id, category, name, aliases_present, updated_at FROM tags ORDER BY position',
-  );
-  const tagAliasRows = await platform.sql.query(
-    dbPath,
-    'SELECT tag_id AS parent, alias AS value FROM tag_aliases ORDER BY tag_id, position',
-  );
   const tagAliases = groupText(tagAliasRows as unknown as { parent: string; value: string }[]);
   const tags: Tag[] = tagRows.map((row) => {
     const id = rowText(row, 'id');
@@ -173,10 +247,6 @@ export async function readSqliteFromFile(platform: Platform, dbPath: string): Pr
     };
   });
 
-  const imageRows = await platform.sql.query(
-    dbPath,
-    'SELECT position, id, file, kind, caption, updated_at FROM images ORDER BY position',
-  );
   const images: ImageAsset[] = imageRows.map((row) => {
     const caption = rowNullableText(row, 'caption');
     const updatedAt = rowNullableText(row, 'updated_at');
@@ -188,23 +258,6 @@ export async function readSqliteFromFile(platform: Platform, dbPath: string): Pr
       ...(updatedAt !== undefined ? { updatedAt } : {}),
     };
   });
-
-  const articleRows = await platform.sql.query(
-    dbPath,
-    'SELECT position, id, type, title, summary, series_id, cover_image_id, source_url, created_at, updated_at, illustration_ids_present FROM articles ORDER BY position',
-  );
-  const articleAuthorRows = await platform.sql.query(
-    dbPath,
-    'SELECT article_id AS parent, author_id AS id, role AS role FROM article_authors ORDER BY article_id, role, position',
-  );
-  const articleTagRows = await platform.sql.query(
-    dbPath,
-    'SELECT article_id AS parent, tag_id AS id, category AS category FROM article_tags ORDER BY article_id, category, position',
-  );
-  const articleIllustrationRows = await platform.sql.query(
-    dbPath,
-    'SELECT article_id AS parent, image_id AS id FROM article_illustrations ORDER BY article_id, position',
-  );
 
   const articleAuthors = new Map<string, { author: string[]; translator: string[] }>();
   for (const row of articleAuthorRows) {
@@ -259,26 +312,6 @@ export async function readSqliteFromFile(platform: Platform, dbPath: string): Pr
     };
   });
 
-  const seriesRows = await platform.sql.query(
-    dbPath,
-    'SELECT position, id, title, summary, status, cover_image_id, source_url, created_at, updated_at, illustration_ids_present, auto_fill_fields FROM series ORDER BY position',
-  );
-  const seriesArticleRows = await platform.sql.query(
-    dbPath,
-    'SELECT series_id AS parent, article_id AS value FROM series_articles ORDER BY series_id, position',
-  );
-  const seriesAuthorRows = await platform.sql.query(
-    dbPath,
-    'SELECT series_id AS parent, author_id AS id, role AS role FROM series_authors ORDER BY series_id, role, position',
-  );
-  const seriesTagRows = await platform.sql.query(
-    dbPath,
-    'SELECT series_id AS parent, tag_id AS id, category AS category FROM series_tags ORDER BY series_id, category, position',
-  );
-  const seriesIllustrationRows = await platform.sql.query(
-    dbPath,
-    'SELECT series_id AS parent, image_id AS id FROM series_illustrations ORDER BY series_id, position',
-  );
   const seriesArticles = groupText(
     seriesArticleRows.map((row) => ({
       parent: rowText(row, 'parent'),
@@ -337,14 +370,6 @@ export async function readSqliteFromFile(platform: Platform, dbPath: string): Pr
     };
   });
 
-  const featuredRows = await platform.sql.query(
-    dbPath,
-    'SELECT position, target_type, target_id, updated_at FROM featured ORDER BY position',
-  );
-  const recommendationRows = await platform.sql.query(
-    dbPath,
-    'SELECT target_type, target_id, position, author, text FROM featured_recommendations ORDER BY target_type, target_id, position',
-  );
   const recommendations = new Map<string, { author?: string; text: string }[]>();
   for (const row of recommendationRows) {
     const key = rowText(row, 'target_type') + '\u0000' + rowText(row, 'target_id');
@@ -365,10 +390,6 @@ export async function readSqliteFromFile(platform: Platform, dbPath: string): Pr
     };
   });
 
-  const creditRows = await platform.sql.query(
-    dbPath,
-    'SELECT position, name, role, link, note FROM credits ORDER BY position',
-  );
   const credits: CreditsEntry[] = creditRows.map((row) => {
     const role = rowNullableText(row, 'role');
     const link = rowNullableText(row, 'link');
