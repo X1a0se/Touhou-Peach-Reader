@@ -1,22 +1,22 @@
 {
   "schemaVersion": 1,
-  "version": "0.3.9",
-  "tag": "v0.3.9",
-  "publishedAt": "2026-12-31T18:23:54Z",
-  "releaseUrl": "https://github.com/X1a0se/Touhou-Peach-Reader/releases/tag/v0.3.9",
-  "notes": "## 东方桃图吧大书库 v0.3.9\n\n### 性能优化（Performance）\n- **阅读器与 Markdown 渲染加速**：\n  - `Markdown` 组件启用 `React.memo` 并在 `useMemo` 中一次性预解析行内 token，大幅降低长文阅读时的重渲染开销。\n  - 文章阅读页对滚动同步与段落悬停批注计算采用 `requestAnimationFrame` 节流，并对图片映射、批注索引与事件回调全面 memo 化。\n- **冷启动与数据库加载提速**：\n  - SQLite 元数据表改为并行查询，显著减少启动阶段的串行 IPC 往返耗时。\n  - `createLibrary` 缓存 `snapshot` 并在编辑元数据时仅对新增文章补正文空行，消除全库 N 次冗余 SQL 查询；`useLibrary` 返回值 memo 化，减少上下文级联重渲染。\n- **搜索建索引与全局搜索防卡顿**：\n  - `buildSearchIndex` 引入 ~12ms 时间片切分并主动让出主线程，避免批量分词建索引阻塞 UI 渲染帧。\n  - 顶栏 `GlobalSearch` 延后至首次展开下拉框时再预计算全库检索串与热门标签，减轻启动与切库主线程压力。\n- **大书库列表渲染优化**：\n  - 文章库卡片与列表行启用 `React.memo` 并收窄阅读历史依赖，避免阅读状态更新触发整页重绘。\n  - 编辑器文章列表改用分批渐进渲染，避免大书库下一次性挂载数千条 DOM 节点导致卡顿。\n\n### 安装与升级说明\n- **安装版（推荐）**：`TouhouPeachReader-0.3.9-x64-setup.exe`（Windows x64 标准安装程序，直接覆盖升级即可，不丢失本地书库与收藏）\n- **免安装版（便携版）**：`TouhouPeachReader-0.3.9-portable.exe`（Windows x64 单文件免安装版，下载后双击即可运行）\n- 已安装 `v0.3.7` 及以上版本的用户，也可在软件内「设置 → 检查更新」直接一键升级。",
+  "version": "0.3.10",
+  "tag": "v0.3.10",
+  "publishedAt": "2027-01-02T06:27:18Z",
+  "releaseUrl": "https://github.com/X1a0se/Touhou-Peach-Reader/releases/tag/v0.3.10",
+  "notes": "## 东方桃图吧大书库 v0.3.10\n\n### 修复（Fixed）\n- **系列详情页章节标签支持展开/收起**：`DualTagList` 新增紧凑模式并复用至系列详情页章节列表，修复系列目录中章节标签超出折叠上限后无法点击 `+N` 就地展开查看的问题。\n- **Windows 下 SQLite WAL 连接释放与伴生文件清理**：新增 `ISql.close`（Tauri 端执行 `wal_checkpoint(TRUNCATE)` 并释放连接池句柄），在数据库导入覆盖、工作区提交重命名、旧库迁移及失败回滚前显式关闭连接并一并清理 `-wal` / `-shm` / `-journal` 伴生文件，修复 Windows 文件占用冲突与残留 WAL 导致的操作失败问题。\n\n### 安装与升级说明\n- **安装版（推荐）**：`TouhouPeachReader-0.3.10-x64-setup.exe`（Windows x64 标准安装程序，直接覆盖升级，保留原有书库与个人数据）\n- **免安装版（便携版）**：`TouhouPeachReader-0.3.10-portable.exe`（Windows x64 单文件免安装，直接替换原有可执行文件即可）\n- 本次为程序轨道更新（`updates/app.json`），不改动现有 `.tpr` 数据库内容。\n\n### 校验和（SHA256）\n| 文件名 | 大小 | SHA256 |\n|---|---|---|\n| `TouhouPeachReader-0.3.10-x64-setup.exe` | 2,967,657 字节 | `1031F0FADE31C567DDC4DB5B6E19E4E24769C6FA6F5C53C5EB150670058FC285` |\n| `TouhouPeachReader-0.3.10-portable.exe` | 6,298,624 字节 | `3C109343F19C52AA4C3891B77690F8449C8808B4F45EE932C0DE7DB2B2A2BA79` |",
   "assets": {
     "portable": {
-      "name": "TouhouPeachReader-0.3.9-portable.exe",
-      "url": "https://github.com/X1a0se/Touhou-Peach-Reader/releases/download/v0.3.9/TouhouPeachReader-0.3.9-portable.exe",
-      "size": 6283264,
-      "sha256": "d45c10594842693cb97ef0321501a557ae7ff904235d5a89fadb84f57168fb05"
+      "name": "TouhouPeachReader-0.3.10-portable.exe",
+      "url": "https://github.com/X1a0se/Touhou-Peach-Reader/releases/download/v0.3.10/TouhouPeachReader-0.3.10-portable.exe",
+      "size": 6298624,
+      "sha256": "3c109343f19c52aa4c3891b77690f8449c8808b4f45ee932c0de7db2b2a2ba79"
     },
     "setup": {
-      "name": "TouhouPeachReader-0.3.9-x64-setup.exe",
-      "url": "https://github.com/X1a0se/Touhou-Peach-Reader/releases/download/v0.3.9/TouhouPeachReader-0.3.9-x64-setup.exe",
-      "size": 2964980,
-      "sha256": "0fe224bdeb59a9abbf6460b3e41bc476cf0698292093b0bd3c200fc704f96c11"
+      "name": "TouhouPeachReader-0.3.10-x64-setup.exe",
+      "url": "https://github.com/X1a0se/Touhou-Peach-Reader/releases/download/v0.3.10/TouhouPeachReader-0.3.10-x64-setup.exe",
+      "size": 2967657,
+      "sha256": "1031f0fade31c567ddc4db5b6e19e4e24769c6fa6f5c53c5eb150670058fc285"
     }
   }
 }
