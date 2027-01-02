@@ -137,6 +137,11 @@ export interface ISql {
     statements: SqlBulkStatement[],
     opts?: SqlBulkOptions,
   ): Promise<SqlBulkResult>;
+  /**
+   * 关闭指定数据库文件（或目录下全部数据库）的缓存连接并把 WAL 刷回主库。
+   * 在删除、重命名或替换数据库文件/目录前调用；无连接池实现可为 no-op。
+   */
+  close(path: string): Promise<void>;
 }
 
 export interface IZip {

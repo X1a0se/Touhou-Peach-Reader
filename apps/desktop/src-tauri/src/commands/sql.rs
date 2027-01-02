@@ -18,7 +18,7 @@ use tauri::{AppHandle, Manager};
 
 use super::zip::EntryProgress;
 
-use super::fs::{resolve, resolve_for_write};
+use super::fs::{resolve, resolve_for_write, resolve_without_creating};
 
 #[derive(Deserialize)]
 pub struct SqlStatement {
@@ -145,17 +145,59 @@ fn with_connection<T>(
     run(&mut conn)
 }
 
+/// 若路径指向 SQLite 伴生文件（`-wal` / `-shm` / `-journal`），返回其对应的主库路径。
+fn sqlite_companion_main_path(path: &Path) -> Option<PathBuf> {
+    let file_name = path.file_name()?.to_str()?;
+    let lower = file_name.to_ascii_lowercase();
+    for suffix in ["-wal", "-shm", "-journal"] {
+        if lower.ends_with(suffix) && file_name.len() > suffix.len() {
+            let main_name = &file_name[..file_name.len() - suffix.len()];
+            return Some(path.with_file_name(main_name));
+        }
+    }
+    None
+}
+
+fn normalized_for_match(path: &Path) -> PathBuf {
+    let plain = sqlite_path(path);
+    #[cfg(windows)]
+    {
+        PathBuf::from(plain.to_string_lossy().to_ascii_lowercase())
+    }
+    #[cfg(not(windows))]
+    {
+        plain
+    }
+}
+
+fn should_evict_cached(cached: &Path, target: &Path, companion_main: Option<&Path>) -> bool {
+    let cached_norm = normalized_for_match(cached);
+    let target_norm = normalized_for_match(target);
+    if cached_norm == target_norm || cached_norm.starts_with(&target_norm) {
+        return true;
+    }
+    if let Some(main) = companion_main {
+        let main_norm = normalized_for_match(main);
+        if cached_norm == main_norm {
+            return true;
+        }
+    }
+    false
+}
+
 /// 在删除或重命名文件/目录前关闭该路径下所有已缓存的 SQLite 连接，
 /// 避免 Windows 因文件句柄未释放而触发共享冲突。
+/// 同时识别 `-wal` / `-shm` / `-journal` 伴生文件，自动驱逐对应主库连接。
 pub fn evict_connections_under(path: &Path) {
     let target = sqlite_path(path);
+    let companion_main = sqlite_companion_main_path(&target);
     let evicted: Vec<Arc<Mutex<Connection>>> = {
         let Ok(mut guard) = pool().lock() else {
             return;
         };
         let keys: Vec<PathBuf> = guard
             .keys()
-            .filter(|cached| *cached == &target || cached.starts_with(&target))
+            .filter(|cached| should_evict_cached(cached, &target, companion_main.as_deref()))
             .cloned()
             .collect();
         keys.into_iter()
@@ -168,6 +210,18 @@ pub fn evict_connections_under(path: &Path) {
             let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
         }
     }
+}
+
+/// 显式关闭单个 SQLite 文件或整个目录下的全部缓存连接，并执行 WAL checkpoint(TRUNCATE)。
+#[tauri::command]
+pub async fn sql_close(app: AppHandle, path: String) -> Result<(), String> {
+    let path = resolve_without_creating(&app, &path)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        evict_connections_under(&path);
+    })
+    .await
+    .map_err(|e| format!("EIO: {e}"))?;
+    Ok(())
 }
 
 fn bind_value(value: &serde_json::Value) -> Result<rusqlite::types::Value, String> {
@@ -358,6 +412,7 @@ fn bulk_write_blocking(
         result.statements += 1;
     }
     transaction.commit().map_err(sql_err)?;
+    let _ = connection.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
     if let Some(callback) = on_progress {
         callback(total_statements, total_statements);
     }
@@ -809,6 +864,154 @@ mod bulk_write_tests {
         assert_eq!(value, "ok");
 
         // 驱逐父目录后，Windows 上可直接删除整个目录而不触发文件占用错误。
+        super::evict_connections_under(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn wal_close_flushes_and_allows_staging_cleanup_and_rename() {
+        let root = temp_dir("wal-staging-commit");
+        let staging = root.join("imports").join("1001");
+        let target = root.join("workspace").join("db_test");
+        std::fs::create_dir_all(staging.join("articles")).unwrap();
+        std::fs::create_dir_all(root.join("workspace")).unwrap();
+        std::fs::write(staging.join("manifest.json"), "{}").unwrap();
+        std::fs::write(staging.join("articles").join("a1.md"), "hello").unwrap();
+
+        let db = staging.join("database.sqlite");
+        super::with_connection(&db, true, |conn| {
+            conn.execute_batch(
+                "CREATE TABLE items(id INTEGER PRIMARY KEY, val TEXT);
+                 INSERT INTO items(id, val) VALUES (1, 'from-wal');",
+            )
+            .map_err(super::sql_err)
+        })
+        .unwrap();
+
+        // 模拟读回校验：连接保持在池中，WAL 模式下会产生 -wal / -shm。
+        let mode: String = super::with_connection(&db, false, |conn| {
+            conn.query_row("PRAGMA journal_mode", [], |row| row.get(0))
+                .map_err(super::sql_err)
+        })
+        .unwrap();
+        assert_eq!(mode.to_ascii_lowercase(), "wal");
+        assert!(
+            staging.join("database.sqlite-wal").exists()
+                || staging.join("database.sqlite-shm").exists(),
+            "WAL 模式下打开连接时应当生成 -wal/-shm 伴生文件"
+        );
+
+        // 显式关闭（等同 sql_close）后，清理其他解压文件并 rename 整个 staging 目录均不应撞锁。
+        super::evict_connections_under(&db);
+        std::fs::remove_file(staging.join("manifest.json")).unwrap();
+        std::fs::remove_dir_all(staging.join("articles")).unwrap();
+        std::fs::rename(&staging, &target).unwrap();
+
+        // 读回校验目标库数据完整无丢失。
+        let target_db = target.join("database.sqlite");
+        let val: String = super::with_connection(&target_db, false, |conn| {
+            conn.query_row("SELECT val FROM items WHERE id = 1", [], |row| row.get(0))
+                .map_err(super::sql_err)
+        })
+        .unwrap();
+        assert_eq!(val, "from-wal");
+
+        super::evict_connections_under(&root);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn evict_companion_wal_shm_path_releases_parent_connection() {
+        let dir = temp_dir("wal-companion-evict");
+        let db = dir.join("database.sqlite");
+        super::with_connection(&db, true, |conn| {
+            conn.execute_batch(
+                "CREATE TABLE items(id INTEGER PRIMARY KEY, val TEXT);
+                 INSERT INTO items(id, val) VALUES (1, 'locked');",
+            )
+            .map_err(super::sql_err)
+        })
+        .unwrap();
+
+        // 直接对 -shm 路径调用 evict（模拟 fs_remove 清理伴生文件），应能自动驱逐主库连接。
+        let shm = dir.join("database.sqlite-shm");
+        super::evict_connections_under(&shm);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn overwrite_workspace_replace_with_open_wal_connections() {
+        let root = temp_dir("wal-overwrite-replace");
+        let old_dir = root.join("workspace").join("db_a");
+        let bak_dir = root.join("workspace").join("db_a.bak-1");
+        let new_dir = root.join("imports").join("2002");
+        std::fs::create_dir_all(&old_dir).unwrap();
+        std::fs::create_dir_all(&new_dir).unwrap();
+
+        let old_db = old_dir.join("database.sqlite");
+        let new_db = new_dir.join("database.sqlite");
+
+        super::with_connection(&old_db, true, |conn| {
+            conn.execute_batch(
+                "CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT);
+                 INSERT INTO meta(k, v) VALUES ('ver', 'v1');",
+            )
+            .map_err(super::sql_err)
+        })
+        .unwrap();
+        super::with_connection(&new_db, true, |conn| {
+            conn.execute_batch(
+                "CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT);
+                 INSERT INTO meta(k, v) VALUES ('ver', 'v2');",
+            )
+            .map_err(super::sql_err)
+        })
+        .unwrap();
+
+        // 模拟同 databaseId 覆盖导入：驱逐新旧连接 -> 旧目录改名 .bak -> 新目录就位 -> 删除 .bak。
+        super::evict_connections_under(&new_db);
+        super::evict_connections_under(&old_db);
+        std::fs::rename(&old_dir, &bak_dir).unwrap();
+        std::fs::rename(&new_dir, &old_dir).unwrap();
+        std::fs::remove_dir_all(&bak_dir).unwrap();
+
+        // 重新打开 workspace/db_a 必须读到新库 v2，不能命中指向旧路径的僵尸连接。
+        let version: String = super::with_connection(&old_db, false, |conn| {
+            conn.query_row("SELECT v FROM meta WHERE k = 'ver'", [], |row| row.get(0))
+                .map_err(super::sql_err)
+        })
+        .unwrap();
+        assert_eq!(version, "v2");
+
+        super::evict_connections_under(&root);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn migrating_sqlite_wal_close_then_rename_preserves_data() {
+        let dir = temp_dir("wal-migrating-rename");
+        let migrating = dir.join("database.sqlite.migrating");
+        let final_db = dir.join("database.sqlite");
+
+        super::with_connection(&migrating, true, |conn| {
+            conn.execute_batch(
+                "CREATE TABLE docs(id INTEGER PRIMARY KEY, body TEXT);
+                 INSERT INTO docs(id, body) VALUES (1, 'migrated-content');",
+            )
+            .map_err(super::sql_err)
+        })
+        .unwrap();
+
+        super::evict_connections_under(&migrating);
+        std::fs::rename(&migrating, &final_db).unwrap();
+
+        let body: String = super::with_connection(&final_db, false, |conn| {
+            conn.query_row("SELECT body FROM docs WHERE id = 1", [], |row| row.get(0))
+                .map_err(super::sql_err)
+        })
+        .unwrap();
+        assert_eq!(body, "migrated-content");
+
         super::evict_connections_under(&dir);
         std::fs::remove_dir_all(&dir).unwrap();
     }

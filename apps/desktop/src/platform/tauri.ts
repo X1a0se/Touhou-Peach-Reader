@@ -202,6 +202,10 @@ class TauriSql implements ISql {
       onProgress: entryChannel(opts?.onProgress),
     });
   }
+
+  async close(path: string): Promise<void> {
+    return call('sql_close', { path });
+  }
 }
 
 class TauriZip implements IZip {

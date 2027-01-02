@@ -98,6 +98,7 @@ pub fn run() {
             commands::sql::sql_read_blob,
             commands::sql::sql_read_blob_to_file,
             commands::sql::sql_write_blob,
+            commands::sql::sql_close,
             commands::app::app_info,
             commands::app::install_info,
             commands::network::network_download,

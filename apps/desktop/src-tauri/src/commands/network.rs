@@ -40,7 +40,7 @@ pub struct DownloadProgress {
 }
 
 /// 流式落盘下载结果。
-#[derive(Clone, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DownloadFileResult {
     pub path: String,

@@ -296,4 +296,104 @@ describe('library: 导入 / 持久化 / 导出 round-trip', () => {
     expect(await library.wordCount(target)).toBe(countWords('改过的正文'));
     expect((await library.wordCounts([target])).get(target)).toBe(countWords('改过的正文'));
   });
+
+  it('import-commit-wal-companions: 导入 commit 先关闭连接且不删除 database.sqlite 及 -wal/-shm', async () => {
+    const db = makeDatabase();
+    const { bytes } = await packDatabase(db, '/seed');
+    const platform = createMemoryPlatform({ dataDir: '/app' });
+
+    const events: string[] = [];
+    const removedPaths: string[] = [];
+    let stagingDbPath = '';
+
+    const origBulkWrite = platform.sql.bulkWrite.bind(platform.sql);
+    platform.sql.bulkWrite = async (path, statements, opts) => {
+      const result = await origBulkWrite(path, statements, opts);
+      // 模拟桌面端 WAL 模式在 staging 目录生成伴生文件
+      stagingDbPath = path;
+      await platform.fs.writeBytes(`${path}-wal`, new Uint8Array([1, 2, 3]));
+      await platform.fs.writeBytes(`${path}-shm`, new Uint8Array([4, 5, 6]));
+      return result;
+    };
+
+    const origClose = platform.sql.close.bind(platform.sql);
+    platform.sql.close = async (path) => {
+      events.push(`close:${path}`);
+      return origClose(path);
+    };
+
+    const origRemove = platform.fs.remove.bind(platform.fs);
+    platform.fs.remove = async (path, opts) => {
+      events.push(`remove:${path}`);
+      removedPaths.push(path);
+      return origRemove(path, opts);
+    };
+
+    const origRename = platform.fs.rename.bind(platform.fs);
+    platform.fs.rename = async (from, to) => {
+      events.push(`rename:${from}->${to}`);
+      return origRename(from, to);
+    };
+
+    const outcome = await createLibrary(platform).importBytes(bytes);
+    expect(outcome.report.ok).toBe(true);
+    expect(stagingDbPath).toMatch(/\/imports\/\d+\/database\.sqlite$/);
+
+    // 不得尝试删除 SQLite 主文件或其 -wal/-shm 伴生文件
+    expect(removedPaths).not.toContain(stagingDbPath);
+    expect(removedPaths).not.toContain(`${stagingDbPath}-wal`);
+    expect(removedPaths).not.toContain(`${stagingDbPath}-shm`);
+
+    // 必须在清理 staging 文件及重命名 staging 目录之前调用 sql.close(stagingDbPath)
+    const closeIdx = events.indexOf(`close:${stagingDbPath}`);
+    expect(closeIdx).toBeGreaterThanOrEqual(0);
+    const stagingDir = platform.paths.dirname(stagingDbPath);
+    const firstStagingCleanupIdx = events.findIndex((entry) =>
+      entry.startsWith(`remove:${stagingDir}/`),
+    );
+    expect(firstStagingCleanupIdx).toBeGreaterThan(closeIdx);
+    const commitRenameIdx = events.findIndex((entry) => entry.startsWith(`rename:${stagingDir}->`));
+    expect(commitRenameIdx).toBeGreaterThan(closeIdx);
+  });
+
+  it('import-overwrite-same-database-id: 覆盖导入同 databaseId 前关闭新旧库连接', async () => {
+    const dbV1 = makeDatabase();
+    const dbV2: RawDatabase = {
+      ...dbV1,
+      manifest: { ...dbV1.manifest, name: '覆盖后的新库名' },
+    };
+    const packV1 = await packDatabase(dbV1, '/seed1');
+    const packV2 = await packDatabase(dbV2, '/seed2');
+    const platform = createMemoryPlatform({ dataDir: '/app' });
+    const library = createLibrary(platform);
+
+    await library.importBytes(packV1.bytes);
+
+    const events: string[] = [];
+    const origClose = platform.sql.close.bind(platform.sql);
+    platform.sql.close = async (path) => {
+      events.push(`close:${path}`);
+      return origClose(path);
+    };
+    const origRename = platform.fs.rename.bind(platform.fs);
+    platform.fs.rename = async (from, to) => {
+      events.push(`rename:${from}->${to}`);
+      return origRename(from, to);
+    };
+
+    const outcome = await library.importBytes(packV2.bytes);
+    expect(outcome.snapshot.manifest.name).toBe('覆盖后的新库名');
+
+    const targetDir = `/app/workspace/${dbV1.manifest.databaseId}`;
+    const targetDb = `${targetDir}/database.sqlite`;
+    const closeOldIdx = events.indexOf(`close:${targetDb}`);
+    const renameOldToBakIdx = events.findIndex((entry) =>
+      entry.startsWith(`rename:${targetDir}->${targetDir}.bak-`),
+    );
+    expect(closeOldIdx).toBeGreaterThanOrEqual(0);
+    expect(renameOldToBakIdx).toBeGreaterThan(closeOldIdx);
+
+    const restored = await createLibrary(platform).restore();
+    expect(restored?.manifest.name).toBe('覆盖后的新库名');
+  });
 });
