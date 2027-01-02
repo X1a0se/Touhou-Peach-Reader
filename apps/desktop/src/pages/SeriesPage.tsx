@@ -1,4 +1,3 @@
-import type { TagRef } from '@tpr/core';
 import { getSeriesView, hasR18PlotTag, resolveTags } from '@tpr/core';
 import { cn, R18Badge } from '@tpr/ui';
 import { useEffect, useRef, useState } from 'react';
@@ -8,55 +7,17 @@ import { FavoriteButton } from '../components/FavoriteButton.js';
 import { FavoriteGroupPopover } from '../components/FavoriteGroupPopover.js';
 import { DelayedSkeleton } from '../components/motion/PaperSkeletons.js';
 import { WordCount } from '../components/WordCount.js';
+import { DualTagList } from '../components/work/DualTagList.js';
 import { useServices } from '../context.js';
 import { imageSource } from '../lib/images.js';
 import { useLibraryContext } from '../library/LibraryProvider.js';
 import { useReading } from '../reading/ReadingProvider.js';
 import { personSearchState } from '../search/personIntent.js';
-import { tagSearchState } from '../search/tagIntent.js';
 
 const STATUS_LABEL: Record<string, string> = {
   ongoing: '连载中',
   completed: '已完结',
 };
-
-function SeriesTagLink({ tag, compact = false }: { tag: TagRef; compact?: boolean | undefined }) {
-  const isChar = tag.category === 'character';
-  return (
-    <Link
-      to={`/search?q=${encodeURIComponent(tag.name)}`}
-      state={tagSearchState(tag)}
-      onClick={(event) => event.stopPropagation()}
-      className={cn(
-        'tpr-tag-chip',
-        isChar ? 'tpr-tag-chip--character' : 'tpr-tag-chip--plot',
-        compact && 'tpr-tag-chip--sm',
-      )}
-      title={isChar ? `搜索角色标签：${tag.name}` : `搜索剧情标签：#${tag.name}`}
-    >
-      {isChar ? (
-        <svg
-          className="h-[11px] w-[11px] shrink-0"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <circle cx="12" cy="8" r="4" />
-          <path d="M5 20a7 7 0 0 1 14 0" />
-        </svg>
-      ) : (
-        <span className="tpr-tag-hash" aria-hidden="true">
-          #
-        </span>
-      )}
-      <span>{tag.name}</span>
-    </Link>
-  );
-}
 
 function SeriesNavBar() {
   return (
@@ -380,16 +341,11 @@ export function SeriesPage() {
             </dl>
 
             {/* 5. 合并标签区（角色标签在前，剧情标签在后） */}
-            {view.characterTags.length > 0 || view.plotTags.length > 0 ? (
-              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                {view.characterTags.map((tag) => (
-                  <SeriesTagLink key={tag.id} tag={tag} />
-                ))}
-                {view.plotTags.map((tag) => (
-                  <SeriesTagLink key={tag.id} tag={tag} />
-                ))}
-              </div>
-            ) : null}
+            <DualTagList
+              tags={[...view.characterTags, ...view.plotTags]}
+              maxVisible={Number.POSITIVE_INFINITY}
+              className="pt-0.5"
+            />
           </div>
         </div>
       </section>
@@ -443,10 +399,7 @@ export function SeriesPage() {
               const isLastRead = lastReadArticle?.id === article.id;
               const num = String(index + 1).padStart(2, '0');
               const articleTags = snapshot
-                ? resolveTags(snapshot, [...article.characterTagIds, ...article.plotTagIds]).slice(
-                    0,
-                    4,
-                  )
+                ? resolveTags(snapshot, [...article.characterTagIds, ...article.plotTagIds])
                 : [];
               const hasChapterR18 = Boolean(
                 snapshot && hasR18PlotTag(snapshot, article.plotTagIds),
@@ -492,13 +445,7 @@ export function SeriesPage() {
                       </p>
                     ) : null}
 
-                    {articleTags.length > 0 ? (
-                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                        {articleTags.map((tag) => (
-                          <SeriesTagLink key={tag.id} tag={tag} compact />
-                        ))}
-                      </div>
-                    ) : null}
+                    <DualTagList tags={articleTags} maxVisible={4} compact className="pt-0.5" />
                   </div>
 
                   <WordCount ids={[article.id]} className="tpr-series-chapter-words" />
