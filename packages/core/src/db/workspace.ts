@@ -1,5 +1,5 @@
 import { type Platform, PlatformError } from '@tpr/platform';
-import type { DbIo } from './layout.js';
+import { type DbIo, LAYOUT } from './layout.js';
 
 export const DB_LAYOUT = {
   workspaceDir: 'workspace',
@@ -81,7 +81,12 @@ export async function commitWorkspace(
   const target = workspacePath(platform, databaseId);
   const backup = `${target}.bak-${Date.now()}`;
   const hadTarget = await platform.fs.exists(target);
-  if (hadTarget) await withRetry(() => platform.fs.rename(target, backup));
+  // Windows 上重命名/覆盖包含 SQLite WAL 连接的目录前，显式释放新旧库的连接句柄，避免共享冲突或僵尸缓存。
+  await platform.sql.close(platform.paths.join(staging, LAYOUT.database)).catch(() => undefined);
+  if (hadTarget) {
+    await platform.sql.close(platform.paths.join(target, LAYOUT.database)).catch(() => undefined);
+    await withRetry(() => platform.fs.rename(target, backup));
+  }
   try {
     await withRetry(() => platform.fs.rename(staging, target));
   } catch (error) {

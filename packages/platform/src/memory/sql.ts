@@ -296,5 +296,9 @@ export function createMemorySql(fs: IFileSystem): ISql {
         db?.close();
       }
     },
+
+    async close(): Promise<void> {
+      // 内存实现每次操作都会立即关闭 sql.js Database，无需维护连接池。
+    },
   };
 }

@@ -4,7 +4,7 @@ import { articleMd, LAYOUT } from './layout.js';
 import { computeCounts, normalizeDatabase } from './normalize.js';
 import { readDatabaseDir } from './read.js';
 import { migrateSqlSchema } from './sql/migrate.js';
-import { databasePathOf, writeSqliteDatabase } from './sql/store.js';
+import { databasePathOf, removeSqliteFiles, writeSqliteDatabase } from './sql/store.js';
 import { ioFor } from './workspace.js';
 
 /** 迁移完成后移入 legacy/ 的旧格式根条目；不删除，留作人工备份。 */
@@ -23,10 +23,6 @@ const LEGACY_ENTRIES = [
 
 function migrationPathOf(platform: Platform, dir: string): string {
   return platform.paths.join(dir, `${LAYOUT.database}.migrating`);
-}
-
-async function removeIfExists(platform: Platform, path: string, recursive = false): Promise<void> {
-  if (await platform.fs.exists(path)) await platform.fs.remove(path, { recursive });
 }
 
 /**
@@ -89,19 +85,21 @@ export async function migrateLegacyWorkspace(platform: Platform, dir: string): P
   }
 
   const tempPath = migrationPathOf(platform, dir);
-  // 上次迁移可能中断在任一阶段；SQL 文件不存在时旧数据仍在，半成品直接丢弃重来。
-  await removeIfExists(platform, tempPath, true);
+  // 上次迁移可能中断在任一阶段；SQL 文件不存在时旧数据仍在，半成品（含 -wal/-shm）直接丢弃重来。
+  await removeSqliteFiles(platform, tempPath);
   try {
     await writeSqliteDatabase(platform, tempPath, candidate, markdown, imageSources);
+    // 先把 WAL 合并落盘并释放连接句柄，再原子改名为 database.sqlite，防止 Windows 撞锁或 WAL 数据滞留。
+    await platform.sql.close(tempPath);
   } catch (error) {
-    await removeIfExists(platform, tempPath, true);
+    await removeSqliteFiles(platform, tempPath);
     throw error;
   }
 
   try {
     await platform.fs.rename(tempPath, dbPath);
   } catch (error) {
-    await removeIfExists(platform, tempPath, true);
+    await removeSqliteFiles(platform, tempPath);
     if (!(await platform.fs.exists(dbPath))) throw error;
   }
   await cleanupLegacyFiles(platform, dir);

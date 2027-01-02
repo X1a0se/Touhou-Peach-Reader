@@ -250,4 +250,59 @@ describe('migrate: 旧 JSON 文件库 -> database.sqlite', () => {
     // 幂等：再次打开不会重复加列。
     await expect(ensureLocalDatabase(platform, dir)).resolves.toBeUndefined();
   });
+
+  it('migrate-closes-migrating-before-rename: 迁移写完 .migrating 后先 close 再改名', async () => {
+    const db = makeDatabase();
+    const platform = createMemoryPlatform({ dataDir: '/app' });
+    const dir = await seedLegacy(platform, db);
+    const tempPath = platform.paths.join(dir, `${LAYOUT.database}.migrating`);
+    const dbPath = databasePathOf(platform, dir);
+
+    const events: string[] = [];
+    const origClose = platform.sql.close.bind(platform.sql);
+    platform.sql.close = async (path) => {
+      events.push(`close:${path}`);
+      return origClose(path);
+    };
+    const origRename = platform.fs.rename.bind(platform.fs);
+    platform.fs.rename = async (from, to) => {
+      events.push(`rename:${from}->${to}`);
+      return origRename(from, to);
+    };
+
+    await createLibrary(platform).restore();
+
+    const closeIdx = events.lastIndexOf(`close:${tempPath}`);
+    const renameIdx = events.indexOf(`rename:${tempPath}->${dbPath}`);
+    expect(closeIdx).toBeGreaterThanOrEqual(0);
+    expect(renameIdx).toBeGreaterThan(closeIdx);
+  });
+
+  it('migrate-rollback-cleans-wal-companions: 写库失败回滚时先 close 并清理 -wal/-shm', async () => {
+    const db = makeDatabase();
+    const platform = createMemoryPlatform({ dataDir: '/app' });
+    const dir = await seedLegacy(platform, db);
+    const tempPath = platform.paths.join(dir, `${LAYOUT.database}.migrating`);
+
+    const closedPaths: string[] = [];
+    const origClose = platform.sql.close.bind(platform.sql);
+    platform.sql.close = async (path) => {
+      closedPaths.push(path);
+      return origClose(path);
+    };
+
+    // 模拟写库中途生成主库与 -wal/-shm 后失败
+    platform.sql.bulkWrite = async (path) => {
+      await platform.fs.writeBytes(path, new Uint8Array([1]));
+      await platform.fs.writeBytes(`${path}-wal`, new Uint8Array([2]));
+      await platform.fs.writeBytes(`${path}-shm`, new Uint8Array([3]));
+      throw new Error('simulated disk error');
+    };
+
+    await expect(createLibrary(platform).restore()).rejects.toThrow(/写入 database\.sqlite 失败/);
+    expect(closedPaths).toContain(tempPath);
+    expect(await platform.fs.exists(tempPath)).toBe(false);
+    expect(await platform.fs.exists(`${tempPath}-wal`)).toBe(false);
+    expect(await platform.fs.exists(`${tempPath}-shm`)).toBe(false);
+  });
 });

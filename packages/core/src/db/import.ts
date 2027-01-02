@@ -11,7 +11,12 @@ import { articleMd } from './layout.js';
 import { computeCounts, normalizeDatabase } from './normalize.js';
 import { readDatabaseDir } from './read.js';
 import { type DBSnapshot, toSnapshot } from './snapshot.js';
-import { databasePathOf, type MarkdownSource, writeSqliteDatabase } from './sql/store.js';
+import {
+  databasePathOf,
+  isSqliteFileName,
+  type MarkdownSource,
+  writeSqliteDatabase,
+} from './sql/store.js';
 import { mergeDuplicateAuthors, mergeDuplicateTags } from './tag-merge.js';
 import { commitWorkspace, DB_LAYOUT, ioFor, removeTree } from './workspace.js';
 
@@ -163,17 +168,15 @@ async function runImport(
     for (const image of ready.images)
       imageSources.set(image.id, { file: io.join(staging, image.file) });
     run.begin('write');
-    const db = await writeSqliteDatabase(
-      platform,
-      databasePathOf(platform, staging),
-      ready,
-      sources,
-      imageSources,
-      { onProgress: (done, total) => run.progress(done, total) },
-    );
+    const stagingDbPath = databasePathOf(platform, staging);
+    const db = await writeSqliteDatabase(platform, stagingDbPath, ready, sources, imageSources, {
+      onProgress: (done, total) => run.progress(done, total),
+    });
     run.begin('commit');
+    // 读回校验会在桌面端缓存 SQLite WAL 连接，清理临时文件与切换目录前必须先 checkpoint 并释放句柄。
+    await platform.sql.close(stagingDbPath);
     for (const entry of await platform.fs.listDir(staging)) {
-      if (entry.name === 'database.sqlite') continue;
+      if (isSqliteFileName(entry.name)) continue;
       await platform.fs.remove(entry.path, { recursive: true });
     }
     await commitWorkspace(platform, staging, ready.manifest.databaseId);

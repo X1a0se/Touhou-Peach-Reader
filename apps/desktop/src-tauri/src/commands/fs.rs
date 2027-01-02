@@ -68,6 +68,57 @@ pub(crate) fn resolve_for_write(app: &AppHandle, path: &str) -> Result<PathBuf, 
     ensure_within(&app_data(app)?, path, true)
 }
 
+/// 解析用于关闭/驱逐 SQLite 连接的路径：校验位于 app data 目录内，但绝不创建缺失目录。
+pub(crate) fn resolve_without_creating(app: &AppHandle, path: &str) -> Result<PathBuf, String> {
+    let root = normalize_root(&app_data(app)?)?;
+    let candidate = Path::new(path);
+    if candidate.exists() {
+        let resolved = candidate.canonicalize().map_err(|e| format!("EIO: {e}"))?;
+        if !resolved.starts_with(&root) {
+            return Err(format!(
+                "EACCES: 路径越界（只允许 app data 目录）：{}",
+                resolved.display()
+            ));
+        }
+        return Ok(resolved);
+    }
+
+    let mut missing_segments = Vec::new();
+    let mut current = candidate;
+    while !current.exists() {
+        let Some(name) = current.file_name() else {
+            return Err(format!("ENOENT: 路径不存在：{}", candidate.display()));
+        };
+        missing_segments.push(name.to_os_string());
+        let Some(parent) = current.parent() else {
+            return Err(format!("ENOENT: 路径不存在：{}", candidate.display()));
+        };
+        if parent.as_os_str().is_empty() {
+            current = &root;
+            break;
+        }
+        current = parent;
+    }
+
+    let mut resolved = current.canonicalize().map_err(|e| format!("EIO: {e}"))?;
+    if !resolved.starts_with(&root) {
+        return Err(format!(
+            "EACCES: 路径越界（只允许 app data 目录）：{}",
+            resolved.display()
+        ));
+    }
+    for segment in missing_segments.into_iter().rev() {
+        resolved.push(segment);
+    }
+    if !resolved.starts_with(&root) {
+        return Err(format!(
+            "EACCES: 路径越界（只允许 app data 目录）：{}",
+            resolved.display()
+        ));
+    }
+    Ok(resolved)
+}
+
 fn io_err(e: std::io::Error) -> String {
     let code = match e.kind() {
         std::io::ErrorKind::NotFound => "ENOENT",
@@ -193,37 +244,45 @@ pub async fn fs_mkdir(app: AppHandle, path: String) -> Result<(), String> {
 #[tauri::command]
 pub async fn fs_remove(app: AppHandle, path: String, recursive: bool) -> Result<(), String> {
     let path = resolve(&app, &path)?;
-    super::sql::evict_connections_under(&path);
-    let meta = fs::symlink_metadata(&path).map_err(io_err)?;
-    if meta.is_dir() {
-        if recursive {
-            fs::remove_dir_all(&path).map_err(io_err)
+    tauri::async_runtime::spawn_blocking(move || {
+        super::sql::evict_connections_under(&path);
+        let meta = fs::symlink_metadata(&path).map_err(io_err)?;
+        if meta.is_dir() {
+            if recursive {
+                fs::remove_dir_all(&path).map_err(io_err)
+            } else {
+                fs::remove_dir(&path).map_err(io_err)
+            }
         } else {
-            fs::remove_dir(&path).map_err(io_err)
+            fs::remove_file(&path).map_err(io_err)
         }
-    } else {
-        fs::remove_file(&path).map_err(io_err)
-    }
+    })
+    .await
+    .map_err(|e| format!("EIO: {e}"))?
 }
 
 #[tauri::command]
 pub async fn fs_rename(app: AppHandle, from: String, to: String) -> Result<(), String> {
     let from = resolve(&app, &from)?;
     let to = resolve_for_write(&app, &to)?;
-    super::sql::evict_connections_under(&from);
-    super::sql::evict_connections_under(&to);
-    if to.exists() {
-        let meta = fs::symlink_metadata(&to).map_err(io_err)?;
-        if meta.is_dir() {
-            fs::remove_dir_all(&to).map_err(io_err)?;
-        } else {
-            fs::remove_file(&to).map_err(io_err)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        super::sql::evict_connections_under(&from);
+        super::sql::evict_connections_under(&to);
+        if to.exists() {
+            let meta = fs::symlink_metadata(&to).map_err(io_err)?;
+            if meta.is_dir() {
+                fs::remove_dir_all(&to).map_err(io_err)?;
+            } else {
+                fs::remove_file(&to).map_err(io_err)?;
+            }
         }
-    }
-    if let Some(parent) = to.parent() {
-        fs::create_dir_all(parent).map_err(io_err)?;
-    }
-    fs::rename(&from, &to).map_err(io_err)
+        if let Some(parent) = to.parent() {
+            fs::create_dir_all(parent).map_err(io_err)?;
+        }
+        fs::rename(&from, &to).map_err(io_err)
+    })
+    .await
+    .map_err(|e| format!("EIO: {e}"))?
 }
 
 #[tauri::command]

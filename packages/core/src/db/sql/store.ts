@@ -51,6 +51,27 @@ export function databasePathOf(platform: Platform, dir: string): string {
   return dbPathOf(platform, dir);
 }
 
+/** SQLite WAL/日志伴生文件后缀。 */
+const SQLITE_SIDE_SUFFIXES = ['-wal', '-shm', '-journal'] as const;
+
+/** 判断目录条目名是否为 SQLite 主文件或其 `-wal`/`-shm`/`-journal` 伴生文件。 */
+export function isSqliteFileName(name: string, baseName: string = LAYOUT.database): boolean {
+  const lower = name.toLowerCase();
+  const baseLower = baseName.toLowerCase();
+  if (lower === baseLower) return true;
+  return SQLITE_SIDE_SUFFIXES.some((suffix) => lower === `${baseLower}${suffix}`);
+}
+
+/** 先关闭并 checkpoint 连接，再尽力删除 SQLite 主文件及其 `-wal`/`-shm`/`-journal` 伴生文件。 */
+export async function removeSqliteFiles(platform: Platform, dbPath: string): Promise<void> {
+  await platform.sql.close(dbPath).catch(() => undefined);
+  for (const path of [dbPath, ...SQLITE_SIDE_SUFFIXES.map((suffix) => `${dbPath}${suffix}`)]) {
+    if (await platform.fs.exists(path).catch(() => false)) {
+      await platform.fs.remove(path, { recursive: true }).catch(() => undefined);
+    }
+  }
+}
+
 /** 按 parent id 分组；调用方已按 (parent, position) 排序。 */
 function groupText(rows: readonly { parent: string; value: string }[]): Map<string, string[]> {
   const out = new Map<string, string[]>();
@@ -832,7 +853,7 @@ export async function writeSqliteDatabase(
     }
     return await verifySqlite(platform, targetPath, db, markdown, imageSources, written);
   } catch (error) {
-    await platform.fs.remove(targetPath).catch(() => undefined);
+    await removeSqliteFiles(platform, targetPath);
     if (error instanceof PlatformError) throw error;
     throw new PlatformError('EIO', '写入 database.sqlite 失败：' + String(error), error);
   }
