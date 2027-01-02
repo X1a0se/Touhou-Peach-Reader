@@ -1,15 +1,25 @@
 {
   "schemaVersion": 1,
-  "databaseId": null,
-  "name": "东方桃图吧大书库",
-  "version": "纯文字文章1220-2026-12-20-134157",
-  "tag": "v纯文字文章1220-2026-12-20-134157",
-  "publishedAt": "2026-12-20T05:42:05Z",
+  "databaseId": "db_fixture0001",
+  "name": "纯文字文章0102",
+  "version": "2027-01-02T081535Z",
+  "tag": "db-20270102-081535",
+  "publishedAt": "2027-01-02T08:15:44Z",
   "minAppVersion": "0.3.7",
+  "contentSha256": "881f8bf63878cb8d6477cba1beeefa2e9d5263435e4f956f114bc74cf5366d3b",
+  "counts": {
+    "authors": 94,
+    "tags": 246,
+    "articles": 1654,
+    "series": 73,
+    "images": 157,
+    "featured": 3,
+    "credits": 6
+  },
   "asset": {
-    "name": "TouhouPeachReader-DB-2026-12-20-134157.tpr",
-    "url": "https://github.com/X1a0se/Touhou-Peach-Reader/releases/download/v%E7%BA%AF%E6%96%87%E5%AD%97%E6%96%87%E7%AB%A01220-2026-12-20-134157/TouhouPeachReader-DB-2026-12-20-134157.tpr",
-    "size": 50992700,
-    "sha256": null
+    "name": "TouhouPeachReader-DB-20270102-081535.tpr",
+    "url": "https://github.com/X1a0se/Touhou-Peach-Reader/releases/download/db-20270102-081535/TouhouPeachReader-DB-20270102-081535.tpr",
+    "size": 61233133,
+    "sha256": "3165ec0f4217aa777bae70b354158a27cb0d427282c7550f771cf616d0143607"
   }
 }
