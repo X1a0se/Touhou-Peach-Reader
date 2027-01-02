@@ -2,6 +2,14 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/) 规范记录重要版本变更。
 
+## [0.3.10] - 2027-01-02
+
+### 修复（Fixed）
+- **系列详情页章节标签支持展开/收起**：`DualTagList` 新增紧凑模式（`compact`）并复用至系列详情页章节列表，修复系列目录中章节标签超出折叠上限后点击 `+N` 无法就地展开查看的问题。
+- **Windows 下 SQLite WAL 连接释放与伴生文件清理**：新增 `ISql.close`（Tauri 端执行 `wal_checkpoint(TRUNCATE)` 并释放连接池句柄），在数据库导入覆盖、工作区提交重命名、旧库迁移及失败回滚前显式关闭连接并一并清理 `-wal` / `-shm` / `-journal` 伴生文件，修复 Windows 文件占用冲突与残留 WAL 导致的操作失败问题。
+
+---
+
 ## [0.3.9] - 2027-01-01
 
 ### 性能优化（Performance）
